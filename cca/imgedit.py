@@ -351,7 +351,7 @@ def target_for(value, fallback_name="image", prefix=None, name=None, ext="png"):
     return folder, fname, typ, sub
 
 
-SAVE_EXTS = ("png", "jpg", "webp", "pdf")
+SAVE_EXTS = ("png", "jpg", "webp", "pdf", "svg")
 
 
 def image_kind(data):
@@ -365,6 +365,9 @@ def image_kind(data):
         return "webp"
     if data[:5] == b"%PDF-":
         return "pdf"
+    head = data[:4096].lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+    if head.startswith(b"<svg") or (head.startswith(b"<?xml") and b"<svg" in head):
+        return "svg"
     return None
 
 
@@ -379,7 +382,7 @@ def save_edit(data, value, prefix=None, name=None, ext=None):
     rel = f"{sub}/{fname}" if sub else fname
     value_out = f"{rel} [{typ}]"
     try:
-        if kind != "pdf":
+        if kind not in ("pdf", "svg"):
             from .uploads import remember
             remember(value_out)
     except Exception:  # noqa: BLE001

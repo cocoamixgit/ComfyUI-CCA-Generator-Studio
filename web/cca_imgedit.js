@@ -350,7 +350,7 @@ function build() {
           <div class="row"><button data-c="wm" title="登録した透かし画像(ロゴなど)を、右下・左下・右上・左上・真ん中に入れます">💧 透かしを入れる…</button></div>
           <div class="note">透かしの画像を登録しておき、置く所・大きさ(画像に対しての %)・余白・不透明度を決めて「透かし追加」で入れます。</div></section>
         <section class="sec-folded" data-sec="output" data-c="outsec"><h4>書き出し(保存・ダウンロード)</h4>
-          <label class="fl">形式<select data-o="fmt"><option value="png">PNG(劣化なし・透明も)</option><option value="jpeg">JPEG(小さい・透明なし)</option><option value="webp">WebP(小さい・透明も)</option><option value="pdf">PDF(1 ページ・印刷や配布に)</option></select></label>
+          <label class="fl">形式<select data-o="fmt"><option value="png">PNG(劣化なし・透明も)</option><option value="jpeg">JPEG(小さい・透明なし)</option><option value="webp">WebP(小さい・透明も)</option><option value="pdf">PDF(1 ページ・印刷や配布に)</option><option value="svg">SVG(図形はベクターのまま)</option></select></label>
           <label class="fl" data-orow="q">画質(%)<input type="number" data-o="q" min="1" max="100" step="1"></label>
           <label class="fl">背景<select data-o="bg"><option value="transparent">透明</option><option value="white">白</option><option value="black">黒</option><option value="color">色を選ぶ</option></select></label>
           <label class="fl" data-orow="color">背景の色<input type="color" data-o="color"></label>
@@ -3158,7 +3158,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const OUT_LS = "cca_generator.imgedit.out";
 function loadOut() {
   try { const o = JSON.parse(localStorage.getItem(OUT_LS) || "{}"); if (o && typeof o === "object") Object.assign(st.out, { fmt: o.fmt, q: o.q, bg: o.bg, color: o.color }); } catch { }
-  if (!["png", "jpeg", "webp", "pdf"].includes(st.out.fmt)) st.out.fmt = "png";
+  if (!["png", "jpeg", "webp", "pdf", "svg"].includes(st.out.fmt)) st.out.fmt = "png";
   if (!["transparent", "white", "black", "color"].includes(st.out.bg)) st.out.bg = "transparent";
   st.out.q = clamp(Number(st.out.q) || 92, 1, 100);
   if (!/^#[0-9a-f]{6}$/i.test(st.out.color || "")) st.out.color = "#ffffff";
@@ -3181,6 +3181,7 @@ function refreshOut() {
   $('[data-orow="color"]').hidden = st.out.bg !== "color";
   const notes = [];
   if (st.out.fmt === "jpeg" && st.out.bg === "transparent") notes.push(T("JPEG は透明にできないので、透明な所は白になります。"));
+  if (st.out.fmt === "svg") notes.push(T("SVG: 図形(四角・丸・三角・パス)はベクターのまま保存し、画像・文字・線などは画像として中に入れます。保存した SVG は入力画像には使えません。"));
   if (st.out.fmt === "pdf") notes.push(T("PDF: 画像を 1 ページに入れます(96 dpi の大きさ)。画質 100 で劣化なし、それより下は JPEG で小さく。「入力画像1に使う」は PNG で保存します。"));
   notes.push(T("保存先: 生成パネルの「画像の保存先」のフォルダ。ファイル名: {0}.{1}(同じ名前があれば _1、_2 …)", outName(), outExt()));
   $('[data-c="outnote"]').textContent = notes.join(" ");
@@ -3195,7 +3196,97 @@ function onOutInput(e) {
   refreshOut();
   draw();
 }
+// ---------------------------------------------------------------- save as SVG: shapes stay vector, the other layers become embedded pictures
+const fx = (v) => +(+v || 0).toFixed(3);
+const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// a stand-in for a canvas context that writes the path as SVG path data
+function svgRecorder() {
+  let d = [];
+  const p = (...v) => v.map(fx).join(" ");
+  const arc = (cx, cy, rx, ry, a0, a1) => {
+    const full = Math.abs(a1 - a0) >= Math.PI * 2 - 1e-6;
+    const pt = (a) => [cx + rx * Math.cos(a), cy + ry * Math.sin(a)];
+    if (full) { const [x0, y0] = pt(a0), [xm, ym] = pt(a0 + Math.PI); d.push(`M${p(x0, y0)}A${p(rx, ry)} 0 1 1 ${p(xm, ym)}A${p(rx, ry)} 0 1 1 ${p(x0, y0)}`); return; }
+    const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+    d.push(`${d.length ? "L" : "M"}${p(x0, y0)}A${p(rx, ry)} 0 ${Math.abs(a1 - a0) > Math.PI ? 1 : 0} ${a1 > a0 ? 1 : 0} ${p(x1, y1)}`);
+  };
+  return {
+    beginPath() { d = []; }, closePath() { d.push("Z"); },
+    moveTo(x, y) { d.push(`M${p(x, y)}`); }, lineTo(x, y) { d.push(`L${p(x, y)}`); },
+    bezierCurveTo(a, b, c, e, x, y) { d.push(`C${p(a, b, c, e, x, y)}`); },
+    quadraticCurveTo(a, b, x, y) { d.push(`Q${p(a, b, x, y)}`); },
+    rect(x, y, w, h) { d.push(`M${p(x, y)}H${fx(x + w)}V${fx(y + h)}H${fx(x)}Z`); },
+    roundRect(x, y, w, h, r) {
+      r = Math.min(+r || 0, w / 2, h / 2);
+      d.push(`M${p(x + r, y)}H${fx(x + w - r)}A${p(r, r)} 0 0 1 ${p(x + w, y + r)}V${fx(y + h - r)}A${p(r, r)} 0 0 1 ${p(x + w - r, y + h)}H${fx(x + r)}A${p(r, r)} 0 0 1 ${p(x, y + h - r)}V${fx(y + r)}A${p(r, r)} 0 0 1 ${p(x + r, y)}Z`);
+    },
+    ellipse(cx, cy, rx, ry, rot, a0, a1) { arc(cx, cy, rx, ry, a0, a1); },
+    arc(cx, cy, r, a0, a1) { arc(cx, cy, r, r, a0, a1); },
+    d: () => d.join(""),
+  };
+}
+const SVG_VEC_SHAPES = ["rect", "rrect", "ellipse", "tri", "path"];
+function svgGradDef(l, id, fa) {
+  const gr = l.grad, w = l.w, h = l.h;
+  const stops = gr.stops.map((q) => ({ ...q, p: clamp(gr.reverse ? 1 - q.p : q.p, 0, 1) })).sort((a, b) => a.p - b.p)
+    .map((q) => `<stop offset="${fx(q.p)}" stop-color="${xmlEsc(q.c)}" stop-opacity="${fx(clamp(q.a ?? 1, 0, 1) * fa)}"/>`).join("");
+  if (gr.svg) {
+    const c = gr.svg.c, tf = `translate(${fx(-w / 2)} ${fx(-h / 2)}) scale(${fx(w)} ${fx(h)}) matrix(${gr.svg.m.map((v) => +(+v).toPrecision(8)).join(" ")})`;
+    return gr.type === "radial"
+      ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf}" fx="${c[0]}" fy="${c[1]}" cx="${c[2]}" cy="${c[3]}" r="${c[4]}">${stops}</radialGradient>`
+      : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf}" x1="${c[0]}" y1="${c[1]}" x2="${c[2]}" y2="${c[3]}">${stops}</linearGradient>`;
+  }
+  const s = clamp(+gr.scale || 100, 1, 1000) / 100, t = ((+gr.angle || 0) * Math.PI) / 180;
+  const tf = `translate(${fx(((+gr.x || 0) / 100) * w)} ${fx(((+gr.y || 0) / 100) * h)}) rotate(${fx(+gr.angle || 0)})`;
+  if (gr.type === "radial") {
+    return `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf} scale(1 ${fx(clamp(+gr.aspect || 100, 1, 1000) / 100)})" cx="0" cy="0" r="${fx(Math.max(1e-3, (Math.hypot(w, h) / 2) * s))}">${stops}</radialGradient>`;
+  }
+  const half = Math.max(1e-3, ((Math.abs(w * Math.cos(t)) + Math.abs(h * Math.sin(t))) / 2) * s);
+  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf}" x1="${fx(-half)}" y1="0" x2="${fx(half)}" y2="0">${stops}</linearGradient>`;
+}
+function shapeSvg(l, defs) {
+  const rec = svgRecorder();
+  if (l.shape === "path") {
+    tracePts(rec, shapePathPts(l), !!l.closed, !!l.smooth);
+    for (const sp of l.subs || []) tracePts(rec, shapePathPts(l, sp.pts), !!sp.closed, false, false);
+  } else shapePath(rec, l);
+  const d = rec.d();
+  if (!d) return "";
+  const fa = clamp(l.fillA ?? 1, 0, 1), filled = l.shape !== "path" || l.closed;
+  let fill = ' fill="none"';
+  if (filled && fa > 0) {
+    if (l.grad?.on && (l.grad.stops || []).length) { const id = `cg${defs.length}`; defs.push(svgGradDef(l, id, fa)); fill = ` fill="url(#${id})"`; }
+    else fill = ` fill="${xmlEsc(l.fill || "#4f8bff")}"${fa < 1 ? ` fill-opacity="${fx(fa)}"` : ""}`;
+  }
+  const sw = Math.max(0, Number(l.strokeW) || 0), sa = clamp(l.strokeA ?? 1, 0, 1);
+  const stroke = sw > 0 ? ` stroke="${xmlEsc(l.stroke || "#ffffff")}" stroke-width="${fx(sw)}" stroke-linejoin="round" stroke-linecap="round"${sa < 1 ? ` stroke-opacity="${fx(sa)}"` : ""}` : "";
+  const op = clamp(l.opacity ?? 1, 0, 1);
+  return `<path transform="translate(${fx(l.cx)} ${fx(l.cy)}) rotate(${fx(l.rot || 0)})" d="${d}"${fill}${l.rule === "evenodd" ? ' fill-rule="evenodd"' : ""}${stroke}${op < 1 ? ` opacity="${fx(op)}"` : ""}/>`;
+}
+// a shape is written as a vector when nothing in it needs the canvas (blend modes, clipping, a ring away from the edge)
+const svgVectorOk = (l, i) => l.kind === "shape" && SVG_VEC_SHAPES.includes(l.shape) && !blendOf(l) && !clipOf(l) && !clipGroup(i).length && !(Number(l.strokeGap) > 0);
+function exportSvg() {
+  const W = st.W, H = st.H, defs = [], body = [], bgc = outBg();
+  if (bgc) body.push(`<rect width="${W}" height="${H}" fill="${xmlEsc(bgc)}"/>`);
+  let bucket = [];
+  const flush = () => {
+    if (!bucket.some((l) => !l.hidden)) { bucket = []; return; }
+    const c = canvasOf(W, H), g = c.getContext("2d"), keep = st.layers;
+    st.layers = bucket;  // the layers between shapes are drawn together (clipping inside them still works)
+    try { drawLayers(g, 1, 0, 0, false); } finally { st.layers = keep; }
+    body.push(`<image width="${W}" height="${H}" href="${c.toDataURL("image/png")}"/>`);
+    bucket = [];
+  };
+  st.layers.forEach((l, i) => {
+    if (svgVectorOk(l, i)) { flush(); if (!l.hidden) body.push(shapeSvg(l, defs)); }
+    else bucket.push(l);
+  });
+  flush();
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`
+    + (defs.length ? `<defs>${defs.join("")}</defs>` : "") + body.join("\n") + "</svg>\n";
+}
 async function exportBlob(fmt = st.out.fmt) {
+  if (fmt === "svg") return { blob: new Blob([exportSvg()], { type: "image/svg+xml" }), ext: "svg", name: outName() };
   const c = renderComposite();
   if (fmt === "pdf") return { blob: await canvasToPdf(c, clamp(st.out.q, 1, 100)), ext: "pdf", name: outName() };
   const type = fmt === "jpeg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
@@ -4349,10 +4440,10 @@ async function save(btn, fmt) {
   const r = await api.fetchApi("/cca_generator/imgedit/save", { method: "POST", body });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
-  st.saved = ext === "pdf" ? null : j;
+  st.saved = ext === "pdf" || ext === "svg" ? null : j;
   st.dirty = false;
   refresh();
-  if (ext !== "pdf") ctx.onSaved?.(j);
+  if (ext !== "pdf" && ext !== "svg") ctx.onSaved?.(j);
   ctx.notify(`保存しました: ${j.path}`, "info", btn, { sticky: true, file: { filename: j.filename, subfolder: j.subfolder || "", type: j.type || "output" } });
   return j;
 }
@@ -4397,7 +4488,7 @@ function bind() {
     const b = e.currentTarget;
     try {
       busy("保存しています…");
-      const j = st.saved && !st.dirty ? st.saved : await save(b, st.out.fmt === "pdf" ? "png" : undefined);
+      const j = st.saved && !st.dirty ? st.saved : await save(b, st.out.fmt === "pdf" || st.out.fmt === "svg" ? "png" : undefined);
       await ctx.useAsImage1(j.value);
       ctx.notify("編集した画像を入力画像1にしました", "info");
       busy("");

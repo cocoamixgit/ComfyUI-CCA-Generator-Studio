@@ -57,6 +57,16 @@ For updates other than version 1.2 -> 1.3, simply overwrite all existing files.
 If you want to perform a clean installation, make sure to back up any custom themes you have created. They are stored in:
 `ComfyUI-CCA-Generator-Studio\web\themes`
 
+
+### Version 2.0 – Changes & Fixes - 2026/12/03
+* Added text generation functionality.
+* Added text editing functionality.
+* Added a Viewer feature.
+* Added support for Unlimited-SVG.
+* Added SVG support to image editing.
+* Fixed an issue where transparent areas were displayed in black during image editing.
+
+
 ### Version 1.7 – Changes & Fixes - 2026/11/28
 * Improved the Path Tool, including the ability to place and process multiple paths.
 * Improved the Mosaic/Blur Tool, including the ability to specify the target area.

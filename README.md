@@ -73,7 +73,7 @@ If you want to perform a clean installation, make sure to back up any custom the
 * Added a new in-place editing mode, similar to the old Lama Cleaner, allowing you to remove or modify objects by simply painting over them with a brush.
 
 
-### Version 1.6 – Changes & Fixes
+### Version 1.6 – Changes & Fixes - 2026/11/27
 * Added API connectivity.
 * Added a Low VRAM mode for SenseNova-U1.6 when available VRAM is insufficient.
 * Added support for SenseNova-U1.6 Turbo.

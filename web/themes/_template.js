@@ -7,7 +7,7 @@
 //        「このテンプレートと同じ形で、〇〇な感じの CCA Generator のテーマを作って」
 //        例: 「夜の海のような、紺と水色の落ち着いた暗いテーマ」「桜色の明るくやさしいテーマ」
 //   2. できたファイルを、生成パネルの「設定」→「テーマ」→「テーマのファイルを取り込む」で取り込みます。
-//      取り込むと「テーマカラー」で選べるようになります(保存先: web/themes/<id>.js)。
+//      取り込むと「テーマカラー」で選べるようになります(保存先: ComfyUI/user/default/cca_generator/themes/<id>.js)。
 //   3. 取り込む前に色を確かめたいときは、「設定」→「テーマ」から theme_view.html をダウンロードしてブラウザで開き、
 //      「テーマのファイルを開く」でそのファイルを開きます(生成パネル・画像編集・動画編集・各ダイアログを、その色で見られます)。
 //   ※ AI がファイルを作れないときは、AI が表示したコードブロックの中身をすべてコピーし、メモ帳などに貼り付けて
@@ -53,7 +53,7 @@
 // 以下、全項目の説明と、全項目を書いた例です。
 // ============================================================================
 
-// ---- 配色の項目(テーマのファイル 1 つ分。web/themes/<id>.js に export default { … } で書く)。色は #rgb・#rgba・#rrggbb・#rrggbbaa(最後の 2 桁が不透明度 00〜ff)で書ける
+// ---- 配色の項目(テーマのファイル 1 つ分。<id>.js に export default { … } で書く)。色は #rgb・#rgba・#rrggbb・#rrggbbaa(最後の 2 桁が不透明度 00〜ff)で書ける
 //   id      保存に使う名前(変えない)
 //   name    プルダウンに出す名前(英語などの表示は言語パックで訳す)
 //   light   true = 明るい配色(地が明るく文字が暗い)。もとの暗い配色の明るさを逆にして使う
@@ -70,7 +70,7 @@
 //           色は #rrggbb・rgba(...) などそのまま使われる(明るさの置き換えはしない)
 //             bg 閉じている時の箱の地 / fg その文字 / border その枠 / arrow ▾ の色
 //             menuBg 開いた一覧の地 / menuFg 一覧の文字 / menuBorder 一覧の枠
-//             hoverBg・hoverFg カーソルを乗せた・キーで選んでいる項目 / selectedBg・selectedFg 今選ばれている項目 / groupFg グループ見出し
+//             hoverBg・hoverFg カーソルを乗せた・キーで選んでいる項目 / selectedBg・selectedFg 今選ばれている項目 / groupFg グループ見出し / group1Bg〜group5Bg 一覧のセクターごとの薄い地色 / group1Bar〜group5Bar 一覧のセクターごとの左の色の帯(どちらも 画像・動画・音楽・3D・文章 の順)
 //           例: select: { bg: "#fffcf8", fg: "#2b1e16", border: "#c9b49b", menuBg: "#fffcf8", hoverBg: "#ead7c0", selectedBg: "#9c5c26", selectedFg: "#ffffff" }
 //   onFg    地が濃い色のボタン(選んでいるボタン(.on)・「開く」など)の文字色。スナップ以外。書いた配色だけ置き換わり、書かない配色はこれまで通り
 //   snapOn  スナップがオンの時の色: { bg 地 / fg 文字 / border 枠 }。書いた項目だけ置き換わる
@@ -100,7 +100,7 @@
 //             overlay 画像の上に重ねて出すもの(色。書いた色だけ置き換わる):
 //                       frame 選んだ物の枠 / handleBg・handleBorder 取っ手 / crop 切り取りの枠 / dim 切り取りの外の暗い部分 / guide 吸い付きの目印
 //                       artboard アートボードの枠 / remove オブジェクト除去の範囲 / brush・brush2 ブラシの円(外・内) / textedit 文字の編集枠 / caret 文字の入力位置
-//                       path パスの線 / pathhandle パスの曲線の取っ手 / volume 音量の線
+//                       path パスの線 / pathhandle パスの曲線の取っ手 / volume 音量の線 / checker・checker2 透明な所の市松模様(2 色)
 //             selection 文字を選んだときの色: { bg, fg }
 //           例: look: { block: { back: { gradation: ["#111", "#222", "#333", "#444", "#555", "#666", "#777", "#888", "#999"], angle: 135 }, radius: 12, opacity: 0.86 },
 //                       button: { radius: 8 } }
@@ -213,7 +213,7 @@ export default {
       text: { back: { gradation: ["#8a6a1c"] }, color: "#ffffff" }, shape: { back: { gradation: ["#7a5535"] }, color: "#ffffff" }, mosaic: { back: { gradation: ["#5b5148"] }, color: "#ffffff" },
       audio: { back: { gradation: ["#3b4a29"] }, color: "#ffffff" }, selected: { borderColor: "#ffd24d" } },
     overlay: { frame: "#4f8bff", handleBg: "#ffffff", handleBorder: "#4f8bff", crop: "#ffd24d", dim: "rgba(0,0,0,0.45)", guide: "#ffb020",
-      artboard: "#56606e", remove: "#ff5d5d", brush: "#ffffff", brush2: "#000000", textedit: "#ffb020", caret: "#ffb020", path: "#ffd24d", pathhandle: "#7bd3ff", volume: "#ffd24d" },
+      artboard: "#56606e", remove: "#ff5d5d", brush: "#ffffff", brush2: "#000000", textedit: "#ffb020", caret: "#ffb020", path: "#ffd24d", pathhandle: "#7bd3ff", volume: "#ffd24d", checker: "#eeeeee", checker2: "#bbbbbb" },
     selection: { bg: "#5c361b", fg: "#ffffff" }                                                    // 文字を選んだときの色
   },
   // 項目ごとの色(グラデーションもここから作る): accent=見出し・強調 / tint=グラデーションの地 / border=枠

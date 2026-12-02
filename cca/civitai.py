@@ -1,10 +1,3 @@
-"""Civitai から LoRA を探して取得する(LoRA エクスプローラの Civitai タブ用)。
-
-- 探す: Civitai の公開 API(GET /api/v1/models)。ログインしなくても使える
-- ログイン: Civitai には外部アプリ向けのパスワードログインが無いので、API キーで認証する
-  (civitai.com のアカウント設定 → API Keys で作る)。キーは ComfyUI の user/default/cca_generator/civitai.json に保存する
-- 取得: /api/download/models/{バージョンID}。models/loras/civitai/ に保存する(隣にプレビュー画像も保存する)
-"""
 import json
 import os
 import re
@@ -34,7 +27,6 @@ class CivitaiError(Exception):
     pass
 
 
-# ---------------- ログイン(API キー) ----------------
 def _saved():
     v = store._read(KEY_FILE, {})
     return v if isinstance(v, dict) else {}
@@ -76,7 +68,6 @@ def _api_json(path, params=None, key=""):
 
 
 def login(key):
-    """API キーを確かめて(GET /api/v1/me)、保存する。ユーザー名を返す"""
     key = str(key or "").strip()
     if not key or len(key) > 200 or re.search(r"\s", key):
         raise CivitaiError("API キーを入れてください")
@@ -90,7 +81,6 @@ def logout():
     store._write(KEY_FILE, {})
 
 
-# ---------------- 探す ----------------
 def _local_index():
     idx = {}
     for n in folder_paths.get_filename_list("loras") or []:
@@ -99,7 +89,6 @@ def _local_index():
 
 
 def _local_name(idx, file_name, size_kb):
-    """同じファイル名で、大きさもほぼ同じものが LoRA フォルダにあれば、その名前(取得済み)"""
     for n in idx.get(os.path.basename(str(file_name or "")).lower(), []):
         full = folder_paths.get_full_path("loras", n)
         try:
@@ -116,7 +105,7 @@ def search(q="", sort="Newest", nsfw=False, cursor="", bases=()):
         params["query"] = q
     if cursor:
         params["cursor"] = cursor
-    if bases:  # 関係のあるベースモデルだけ。名前が合わなくてエラーになったときは、絞らずに探す
+    if bases:
         try:
             data = _api_json("/api/v1/models", {**params, "baseModels": list(bases)}, get_key())
         except CivitaiError:
@@ -145,7 +134,6 @@ def search(q="", sort="Newest", nsfw=False, cursor="", bases=()):
     return {"items": items, "next": (data.get("metadata") or {}).get("nextCursor") or ""}
 
 
-# ---------------- 取得 ----------------
 def _safe_name(name):
     name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "_", os.path.basename(str(name or "")).strip().strip("."))
     return name[:180]
@@ -162,7 +150,6 @@ def _filename_from(disposition):
 
 
 def _save_preview(url, dest):
-    """LoRA の隣に、プレビュー画像を保存する(Forge の LoRA 一覧と同じ置き方。失敗しても LoRA の取得は成功にする)"""
     try:
         host = urllib.parse.urlparse(url).hostname or ""
         if not url.startswith("https://") or not (host == "civitai.com" or host.endswith(".civitai.com")):
@@ -178,7 +165,6 @@ def _save_preview(url, dest):
 
 
 def _save_note(dest, note):
-    """トリガーワード・ベースモデル・名前を、LoRA の隣の .json に残す(ⓘ の詳細に出す。無ければ作らない)"""
     if not note:
         return
     d = {"activation text": ", ".join(note.get("words") or []), "sd version": note.get("base") or "", "description": note.get("title") or ""}
@@ -196,7 +182,6 @@ def _download(job, version_id, key, image, note=None):
     tmp = ""
     try:
         url = f"{BASE}/api/download/models/{version_id}" + (("?token=" + urllib.parse.quote(key)) if key else "")
-        # キーは URL に付けて送る(ヘッダーで送ると、保存先の別サイトへのリダイレクトにも付いて行ってしまうため)
         with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": UA}), timeout=60) as r:
             if "text/html" in (r.headers.get("Content-Type") or "").lower():
                 raise CivitaiError("このモデルは、ログインが必要です。Civitai タブの上で、API キーでログインしてください。" if not key
@@ -208,7 +193,7 @@ def _download(job, version_id, key, image, note=None):
             folder = os.path.join(root, SUBDIR)
             os.makedirs(folder, exist_ok=True)
             dest = os.path.join(folder, fname)
-            if os.path.exists(dest):  # 同じ名前の別のファイルがあるときは、バージョン ID を付けて別名にする
+            if os.path.exists(dest):
                 stem, ext = os.path.splitext(fname)
                 dest = os.path.join(folder, f"{stem}_{version_id}{ext}")
             st["name"] = os.path.basename(dest)
@@ -228,7 +213,7 @@ def _download(job, version_id, key, image, note=None):
                     _save_preview(image, dest)
                 _save_note(dest, note)
         from . import model_dirs
-        model_dirs.invalidate_all()  # 新しいファイルを、ComfyUI の一覧に反映する
+        model_dirs.invalidate_all()
         st["name"] = os.path.relpath(dest, root)
         st["state"] = "done"
     except CivitaiError as e:
@@ -251,7 +236,7 @@ def start_download(version_id, image="", words=None, base="", title=""):
     version_id = int(version_id)
     job = uuid.uuid4().hex[:12]
     with _lock:
-        for k in [k for k, v in _jobs.items() if v["state"] != "running"][:-20]:  # 古い記録は捨てる
+        for k in [k for k, v in _jobs.items() if v["state"] != "running"][:-20]:
             _jobs.pop(k, None)
         _jobs[job] = {"state": "running", "received": 0, "total": 0, "name": "", "error": ""}
     threading.Thread(target=_download, args=(job, version_id, get_key(), str(image or ""),

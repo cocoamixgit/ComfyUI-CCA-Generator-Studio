@@ -1,6 +1,5 @@
-// CCA Generator: PDF を画像にして取り込む(画像編集・動画編集で共通)
-// - PDF の読み込みは pdf.js(Mozilla、Apache License 2.0。web/lib/pdfjs)。ブラウザの中で 1 ページずつ PNG にする
-// - ページが 2 つ以上なら、入れるページと解像度を選ぶ画面を出す(single: 1 ページだけ選ぶ)
+import "./cca_dbg.js";
+// Uses pdf.js (Mozilla, Apache License 2.0; web/lib/pdfjs).
 import { T } from "./cca_i18n.js";
 
 const LIB = new URL("./lib/pdfjs/", import.meta.url).href;
@@ -14,10 +13,9 @@ async function lib() {
 export const isPdf = (f) => !!f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
 export const PDF_ACCEPT = ".pdf,application/pdf";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-const MAX_SIDE = 8192; // 1 ページの絵の長い辺の上限(px)
+const MAX_SIDE = 8192;
 const DPI_KEY = "cca_generator.pdf_dpi";
 
-// ページを canvas に描く(紙の白で塗ってから)
 async function renderPage(doc, n, scale) {
   const page = await doc.getPage(n);
   let vp = page.getViewport({ scale });
@@ -60,7 +58,6 @@ function ensureCss() {
 }
 const dialog = () => document.getElementById("cca-pdfpick");
 export const isPdfPickOpen = () => !!dialog()?.classList.contains("open");
-// 編集画面のキー操作より先に: PDF のページを選ぶ画面が開いていれば、編集画面には渡さない
 export function pdfKey(e) {
   if (!isPdfPickOpen()) return false;
   e.stopPropagation();
@@ -68,13 +65,12 @@ export function pdfKey(e) {
   return true;
 }
 
-// ページを選ぶ画面。返り値 { pages: [番号…], dpi } / やめたら null
 function pickPages(doc, name, single) {
   ensureCss();
   let m = dialog();
   if (!m) { m = document.createElement("div"); m.id = "cca-pdfpick"; document.body.appendChild(m); }
   let dpi = 150;
-  try { const v = Number(localStorage.getItem(DPI_KEY)); if ([72, 150, 200, 300].includes(v)) dpi = v; } catch { /* 覚えていなくても使える */ }
+  try { const v = Number(localStorage.getItem(DPI_KEY)); if ([72, 150, 200, 300].includes(v)) dpi = v; } catch { }
   const n = doc.numPages;
   m.innerHTML = `<div class="pb"><div class="ph2"><b>${esc(T("PDF のページを選ぶ"))}: ${esc(name)}</b>
       <label>${esc(T("解像度"))} <select data-dpi>${[72, 150, 200, 300].map((d) => `<option value="${d}" ${d === dpi ? "selected" : ""}>${d} dpi</option>`).join("")}</select></label>
@@ -86,7 +82,6 @@ function pickPages(doc, name, single) {
   const cnt = m.querySelector("[data-cnt]"), ok = m.querySelector("[data-ok]");
   const count = () => { const k = grid.querySelectorAll(".pg.on").length; if (cnt) cnt.textContent = single ? "" : T("{0} ページを選んでいます", k); if (ok) ok.disabled = !k; };
   count();
-  // 小さな絵は見えているページから順に描く
   let stop = false;
   const io = new IntersectionObserver((ents) => {
     for (const en of ents) {
@@ -99,7 +94,7 @@ function pickPages(doc, name, single) {
           const vp0 = page.getViewport({ scale: 1 });
           const cv = await renderPage(doc, p, Math.min(2, 240 / Math.max(vp0.width, vp0.height)));
           if (!stop) en.target.querySelector(".th").replaceChildren(cv);
-        } catch { /* 描けないページは番号だけ */ }
+        } catch { }
       })();
     }
   }, { root: grid, rootMargin: "200px 0px" });
@@ -114,7 +109,7 @@ function pickPages(doc, name, single) {
     m._close = close;
     const result = (pages) => {
       const d = Number(m.querySelector("[data-dpi]").value) || 150;
-      try { localStorage.setItem(DPI_KEY, String(d)); } catch { /* 覚えられなくても使える */ }
+      try { localStorage.setItem(DPI_KEY, String(d)); } catch { }
       close({ pages, dpi: d });
     };
     grid.onclick = (e) => {
@@ -136,17 +131,15 @@ function pickPages(doc, name, single) {
   });
 }
 
-// PDF → ページごとの PNG(File)。やめたら []。single: 1 ページだけ選ぶ。busy(文字) で進み具合を知らせる(省略可)
 export async function pdfToImages(file, { single = false, busy } = {}) {
   const P = await lib();
   const data = new Uint8Array(await file.arrayBuffer());
   const doc = await P.getDocument({ data, cMapUrl: `${LIB}cmaps/`, cMapPacked: true, standardFontDataUrl: `${LIB}standard_fonts/`, isEvalSupported: false }).promise;
   try {
     const base = String(file.name || "pdf").replace(/\.pdf$/i, "") || "pdf";
-    // 1 ページだけなら選ばずに(解像度は前に選んだもの)
     let pick = { pages: [1], dpi: 150 };
     if (doc.numPages > 1) pick = await pickPages(doc, file.name || "PDF", single);
-    else { try { const v = Number(localStorage.getItem(DPI_KEY)); if ([72, 150, 200, 300].includes(v)) pick.dpi = v; } catch { /* なくてもよい */ } }
+    else { try { const v = Number(localStorage.getItem(DPI_KEY)); if ([72, 150, 200, 300].includes(v)) pick.dpi = v; } catch { } }
     if (!pick || !pick.pages.length) return [];
     const out = [];
     for (let i = 0; i < pick.pages.length; i++) {
@@ -161,9 +154,6 @@ export async function pdfToImages(file, { single = false, busy } = {}) {
   }
 }
 
-// ---------------------------------------------------------------- 画像を PDF にする(画像編集の書き出し)
-// canvas の絵を 1 ページに入れた PDF(Blob)。ページの大きさは 96 dpi(1px = 0.75pt)。
-// quality 100 は劣化なし(Flate)、それより下は JPEG。透明な所があれば、透明度も入れる(SMask)
 async function deflate(u8) {
   const cs = new CompressionStream("deflate");
   const out = new Response(new Blob([u8]).stream().pipeThrough(cs));
@@ -180,7 +170,6 @@ export async function canvasToPdf(cv, quality = 92) {
     for (let i = 0, j = 0; i < d.length; i += 4, j += 3) { rgb[j] = d[i]; rgb[j + 1] = d[i + 1]; rgb[j + 2] = d[i + 2]; }
     img = await deflate(rgb); filter = "/FlateDecode";
   } else {
-    // 透明な所の色はそのまま(透明度は SMask で付ける)、不透明にした写しを JPEG に
     const t = document.createElement("canvas");
     t.width = W; t.height = H;
     const tg = t.getContext("2d");
@@ -220,5 +209,80 @@ export async function canvasToPdf(cv, quality = 92) {
   push(`xref\n0 ${n}\n0000000000 65535 f \n`);
   for (let i = 1; i < n; i++) push(`${String(offs[i]).padStart(10, "0")} 00000 n \n`);
   push(`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+export async function canvasesToPdf(canvases, sizes, info = {}) {
+  const enc = new TextEncoder();
+  const parts = [], offs = [];
+  let len = 0;
+  const push = (x) => { const u = typeof x === "string" ? enc.encode(x) : x; parts.push(u); len += u.length; };
+  const obj = (n, head, stream) => {
+    offs[n] = len;
+    push(`${n} 0 obj\n${head}\n`);
+    if (stream) { push("stream\n"); push(stream); push("\nendstream\n"); }
+    push("endobj\n");
+  };
+  const hex = (t) => { let h = "FEFF"; for (let i = 0; i < t.length; i++) h += t.charCodeAt(i).toString(16).padStart(4, "0"); return `<${h}>`; };
+  const N = canvases.length;
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, `<< /Type /Pages /Kids [${canvases.map((_, i) => `${4 + i * 3} 0 R`).join(" ")}] /Count ${N} >>`);
+  obj(3, `<< /Title ${hex(String(info.title || ""))} /Author ${hex(String(info.author || ""))} /Producer ${hex("CCA Generator")} >>`);
+  for (let i = 0; i < N; i++) {
+    const cv = canvases[i], W = cv.width, H = cv.height;
+    const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+    const rgb = new Uint8Array(W * H * 3);
+    for (let a = 0, b = 0; a < d.length; a += 4, b += 3) { rgb[b] = d[a]; rgb[b + 1] = d[a + 1]; rgb[b + 2] = d[a + 2]; }
+    const img = await deflate(rgb);
+    const pw = +(sizes[i][0] * 72 / 25.4).toFixed(2), ph = +(sizes[i][1] * 72 / 25.4).toFixed(2);
+    const content = enc.encode(`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`);
+    obj(4 + i * 3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${6 + i * 3} 0 R >> >> /Contents ${5 + i * 3} 0 R >>`);
+    obj(5 + i * 3, `<< /Length ${content.length} >>`, content);
+    obj(6 + i * 3, `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${img.length} >>`, img);
+  }
+  const n = 4 + N * 3, xref = len;
+  push(`xref\n0 ${n}\n0000000000 65535 f \n`);
+  for (let i = 1; i < n; i++) push(`${String(offs[i]).padStart(10, "0")} 00000 n \n`);
+  push(`trailer\n<< /Size ${n} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
+  return new Blob(parts, { type: "application/pdf" });
+}
+
+export async function canvasFlate(cv) {
+  const W = cv.width, H = cv.height;
+  const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+  const rgb = new Uint8Array(W * H * 3);
+  for (let a = 0, b = 0; a < d.length; a += 4, b += 3) { rgb[b] = d[a]; rgb[b + 1] = d[a + 1]; rgb[b + 2] = d[a + 2]; }
+  return { W, H, data: await deflate(rgb) };
+}
+export async function pdfFromPages(pages, info = {}) {
+  const enc = new TextEncoder();
+  const parts = [], offs = [];
+  let len = 0;
+  const push = (x) => { const u = typeof x === "string" ? enc.encode(x) : x; parts.push(u); len += u.length; };
+  const obj = (n, head, stream) => {
+    offs[n] = len;
+    push(`${n} 0 obj\n${head}\n`);
+    if (stream) { push("stream\n"); push(stream); push("\nendstream\n"); }
+    push("endobj\n");
+  };
+  const hex = (t) => { let h = "FEFF"; for (let i = 0; i < t.length; i++) h += t.charCodeAt(i).toString(16).padStart(4, "0"); return `<${h}>`; };
+  const N = pages.length;
+  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(2, `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 3} 0 R`).join(" ")}] /Count ${N} >>`);
+  obj(3, `<< /Title ${hex(String(info.title || ""))} /Author ${hex(String(info.author || ""))} /Producer ${hex("CCA Generator")} >>`);
+  for (let i = 0; i < N; i++) {
+    const pg = pages[i];
+    const pw = +(pg.wmm * 72 / 25.4).toFixed(2), ph = +(pg.hmm * 72 / 25.4).toFixed(2);
+    const content = enc.encode(`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`);
+    obj(4 + i * 3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 ${6 + i * 3} 0 R >> >> /Contents ${5 + i * 3} 0 R >>`);
+    obj(5 + i * 3, `<< /Length ${content.length} >>`, content);
+    obj(6 + i * 3, `<< /Type /XObject /Subtype /Image /Width ${pg.W} /Height ${pg.H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length ${pg.data.length} >>`, pg.data);
+  }
+  const n = 4 + N * 3, xref = len;
+  push(`xref\n0 ${n}\n0000000000 65535 f \n`);
+  for (let i = 1; i < n; i++) push(`${String(offs[i]).padStart(10, "0")} 00000 n \n`);
+  push(`trailer\n<< /Size ${n} /Root 1 0 R /Info 3 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
   return new Blob(parts, { type: "application/pdf" });
 }

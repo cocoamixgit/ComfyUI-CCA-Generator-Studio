@@ -39,6 +39,10 @@
   "display_name": "CCA Kandinsky 6",
   "description": "Kandinsky 6(テキスト→動画 / 画像→動画、音声付き)。配布元のワークフローと同じ手順(追加ノード kandinsky6 が必要)。プロンプトの「Audio:」の行から下が音の説明。"
  },
+ "CCAPrism": {
+  "display_name": "CCA Prism-T8",
+  "description": "Prism-T8(テキスト→動画 / 画像→動画、音声付き)。追加ノード Comfyui-Prism-T8 の部品で作り、保存は CCA で行います(ffmpeg は使いません)。音は <sfx>…</sfx>・<speech>…</speech>・<music>…</music> でプロンプトに書きます。「Audio:」の行から下は、音だけに使う説明になります。"
+ },
  "CCAObjectRemove": {
   "display_name": "CCA オブジェクト除去(画像編集)",
   "description": "画像編集の「オブジェクト除去」。FLUX.2 Klein 4B とオブジェクト除去 LoRA で、四角の中のオブジェクトを除去して周りに合わせて埋めます(四角の外は元のまま)。"

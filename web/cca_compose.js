@@ -1,8 +1,3 @@
-// CCA Generator: 画像の合成(重ねる画像を切り抜いて、元の画像に配置する)
-// - 切り抜き: 四角で切り抜く / 消しゴム / 色で消す / 背景を自動で消す(ComfyUI 本体の BiRefNet。モデルが必要)
-// - 配置: ドラッグで移動・ホイールで拡大縮小・回転・左右反転・不透明度
-// - 仕上げ: 画像1として使う(input フォルダに保存して入力画像1にする)/ ダウンロード(ブラウザ)
-// 生成パネル(cca_ui.js)から openComposer() で開く。このファイル単体では何も登録しない。
 
 import { T } from "./cca_i18n.js";
 import { api } from "../../scripts/api.js";
@@ -10,15 +5,15 @@ import { api } from "../../scripts/api.js";
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const MAX_UNDO = 20;
 
-let ui = null;     // 画面
-let ctx = null;    // 開いたときに渡された関数・値
+let ui = null;
+let ctx = null;
 const fillColor = () => (st.fill.mode === "black" ? "#000000" : st.fill.mode === "color" ? st.fill.color : "#ffffff");
 const st = {
-  base: null,      // 元の画像(HTMLImageElement)
-  layer: null,     // 重ねる画像(切り抜き後。canvas)
+  base: null,
+  layer: null,
   undo: [],
-  t: { x: 0, y: 0, s: 1, r: 0, flip: false, a: 1 }, // 重ねる画像の中心(元の画像の画素)・倍率・回転(度)・反転・不透明度
-  fill: { mode: "white", color: "#ffffff" }, // 背景を塗りつぶす色(白・黒・色を選ぶ)
+  t: { x: 0, y: 0, s: 1, r: 0, flip: false, a: 1 },
+  fill: { mode: "white", color: "#ffffff" },
   tool: "move",
   brush: 30,
   tol: 32,
@@ -113,7 +108,6 @@ function busy(text) {
   b.classList.toggle("on", !!text);
 }
 
-// ---------------------------------------------------------------- 画像の読み込み
 function loadImg(src) {
   return new Promise((resolve, reject) => {
     const im = new Image();
@@ -147,7 +141,6 @@ async function setLayer(value) {
 function fitLayer() {
   if (!st.layer) return;
   const bw = st.base?.naturalWidth || st.layer.width, bh = st.base?.naturalHeight || st.layer.height;
-  // 元の画像の半分くらいの大きさで真ん中に置く
   const s = Math.min(1, (0.5 * Math.min(bw, bh)) / Math.max(st.layer.width, st.layer.height));
   st.t = { x: bw / 2, y: bh / 2, s, r: 0, flip: false, a: st.t.a ?? 1 };
   syncSliders();
@@ -159,7 +152,6 @@ function syncSliders() {
   set("alpha", Math.round(st.t.a * 100), `${Math.round(st.t.a * 100)}%`);
 }
 
-// ---------------------------------------------------------------- 描画
 function draw() {
   if (!ui) return;
   const cv = $("canvas");
@@ -208,7 +200,6 @@ function applyLayerTransform(g, k, ox, oy) {
   g.rotate((st.t.r * Math.PI) / 180);
   g.scale(st.t.s * k * (st.t.flip ? -1 : 1), st.t.s * k);
 }
-// 画面の点 → 元の画像の画素 → 重ねる画像の画素
 function toBase(sx, sy) { return { x: (sx - st.view.ox) / st.view.k, y: (sy - st.view.oy) / st.view.k }; }
 function toLayer(sx, sy) {
   const b = toBase(sx, sy);
@@ -220,7 +211,6 @@ function toLayer(sx, sy) {
   return { x: ux + st.layer.width / 2, y: uy + st.layer.height / 2 };
 }
 
-// ---------------------------------------------------------------- 切り抜き
 function pushUndo() {
   if (!st.layer) return;
   const c = document.createElement("canvas");
@@ -238,7 +228,6 @@ function cropTo(x0, y0, x1, y1) {
   const c = document.createElement("canvas");
   c.width = bx - ax; c.height = by - ay;
   c.getContext("2d").drawImage(L, ax, ay, c.width, c.height, 0, 0, c.width, c.height);
-  // 切り抜いた所が同じ場所に残るよう、中心をずらす
   let lx = (ax + bx) / 2 - L.width / 2;
   const ly = (ay + by) / 2 - L.height / 2;
   if (st.t.flip) lx = -lx;
@@ -257,7 +246,6 @@ function eraseAt(sx, sy) {
   g.fill();
   g.restore();
 }
-// クリックした所と似た色で、つながっている所を透明にする
 function wandAt(sx, sy) {
   const p = toLayer(sx, sy);
   const L = st.layer, w = L.width, h = L.height;
@@ -291,7 +279,6 @@ function wandAt(sx, sy) {
   return true;
 }
 
-// ---------------------------------------------------------------- 書き出し
 function flatten() {
   const bw = st.base?.naturalWidth || st.layer?.width, bh = st.base?.naturalHeight || st.layer?.height;
   if (!bw || !bh) throw new Error("元の画像を選んでください");
@@ -317,7 +304,6 @@ async function uploadCanvas(c, prefix) {
   return ctx.upload(new File([blob], `${prefix}_${stamp()}.png`, { type: "image/png" }), "cca_comp");
 }
 
-// 背景を消すときに渡す画像は temp/cca_edit に置き、終わったら結果の画像(temp)と一緒に消す
 async function uploadWork(c) {
   const body = new FormData();
   body.append("image", await toBlob(c), `cutout_src_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.png`);
@@ -333,7 +319,6 @@ function tempCleanup(files) {
   if (files.length) api.fetchApi("/cca_generator/temp_cleanup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) }).catch(() => {});
 }
 
-// ---------------------------------------------------------------- 背景を自動で消す(ComfyUI 本体の RemoveBackground)
 function bgGuide(show) {
   const el = $('[data-c="bgguide"]');
   el.style.display = show ? "" : "none";
@@ -385,7 +370,6 @@ async function removeBg(btn) {
   }
 }
 
-// ---------------------------------------------------------------- 操作
 function bind() {
   const cv = $("canvas");
   $('[data-c="close"]').onclick = () => close();
@@ -467,7 +451,6 @@ function bind() {
     } catch (err) { busy(""); ctx.notify(err.message, "error", e.target); }
   };
 
-  // キャンバスの操作
   const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   cv.addEventListener("pointerdown", (e) => {
     if (!st.layer) return;

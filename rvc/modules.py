@@ -1,5 +1,5 @@
-# RVC-Project/Retrieval-based-Voice-Conversion-WebUI の infer/module/modules.py(MIT License、同じフォルダの LICENSE)。
-# もとは VITS(MIT License、LICENSE-VITS)・HiFi-GAN(MIT License、LICENSE-HiFi-GAN)。変えたのは import の書き方(このフォルダの中を読む)だけ
+# From RVC-Project/Retrieval-based-Voice-Conversion-WebUI, infer/module/modules.py (MIT License, see LICENSE in this folder).
+# Originally from VITS (MIT License, see LICENSE-VITS) and HiFi-GAN (MIT License, see LICENSE-HiFi-GAN). Modified: import paths only.
 import copy
 import math
 from typing import Optional, Tuple

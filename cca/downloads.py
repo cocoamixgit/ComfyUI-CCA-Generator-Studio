@@ -1,29 +1,20 @@
-"""見つからないファイルのダウンロード先の案内。
-
-配布ページはネット検索で調べた候補(Hugging Face のリポジトリ/フォルダのページ)。直接ダウンロードの URL は
-確かめられないため、ファイルを選べるページへのリンクにしている。どれにも当てはまらないファイルは検索リンクだけを出す。
-"""
 from urllib.parse import quote
 
 HF = "https://huggingface.co/"
 WAN22 = HF + "Comfy-Org/Wan_2.2_ComfyUI_Repackaged/tree/main/split_files/"
 QWEN = HF + "Comfy-Org/Qwen-Image_ComfyUI/tree/main/split_files/"
 
-# (ファイル名に含まれる語(すべて), 含まれてはいけない語, [(ラベル, URL)])
 LTX = HF + "Lightricks/LTX-2.5/tree/main/"
 FLUX3 = HF + "black-forest-labs/flux-3-image-klein-comfy/tree/main"
 HUNYUAN = HF + "Comfy-Org/HunyuanVideo_repackaged/tree/main/split_files/"
 GATED = "(ライセンスへの同意とアクセス申請が必要)"
 
 RULES = [
-    # ---- 第14版: 画像編集の「オブジェクト除去」(FLUX.2 Klein 4B 用の LoRA。fal・Apache-2.0) ----
     (["kdekt5q7"], [], [("fal/flux-2-klein-4B-object-remove-lora", HF + "fal/flux-2-klein-4B-object-remove-lora/tree/main")]),
     (["object-remove"], [], [("fal/flux-2-klein-4B-object-remove-lora", HF + "fal/flux-2-klein-4B-object-remove-lora/tree/main")]),
-    # ---- 第42版: ACE-Step 1.5(Comfy-Org/ace_step_1.5_ComfyUI_files)----
     (["acestep_v1.5"], [], [("Comfy-Org/ace_step_1.5_ComfyUI_files (diffusion_models)", HF + "Comfy-Org/ace_step_1.5_ComfyUI_files/tree/main/split_files/diffusion_models")]),
     (["ace15"], [], [("Comfy-Org/ace_step_1.5_ComfyUI_files (text_encoders)", HF + "Comfy-Org/ace_step_1.5_ComfyUI_files/tree/main/split_files/text_encoders")]),
     (["ace_1.5_vae"], [], [("Comfy-Org/ace_step_1.5_ComfyUI_files (vae)", HF + "Comfy-Org/ace_step_1.5_ComfyUI_files/tree/main/split_files/vae")]),
-    # ---- 第9版: FLUX.2 Klein / FLUX.3 Klein / LTX-2.5 / Kandinsky 6 ----
     (["flux-2-klein-base-4b"], [], [("black-forest-labs/FLUX.2-klein-base-4b-fp8", HF + "black-forest-labs/FLUX.2-klein-base-4b-fp8/tree/main")]),
     (["flux-2-klein-4b"], [], [("black-forest-labs/FLUX.2-klein-4b-fp8", HF + "black-forest-labs/FLUX.2-klein-4b-fp8/tree/main")]),
     (["flux-2-klein-base-9b"], [], [("black-forest-labs/FLUX.2-klein-base-9b-fp8" + GATED, HF + "black-forest-labs/FLUX.2-klein-base-9b-fp8")]),
@@ -48,6 +39,9 @@ RULES = [
     (["kandinsky-6.0"], [], [("kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers(transformer フォルダごと)",
                               HF + "kandinskylab/Kandinsky-6.0-Pro-distill-5s-Diffusers/tree/main/transformer"),
                              ("kandinsky6 の説明(置き場所の一覧)", "https://github.com/kandinskylab/kandinsky-6/tree/main/comfyui")]),
+    (["lightx2v", "260412"], [], [("Kijai/WanVideo_comfy(LoRAs/Wan22_Lightx2v)", HF + "Kijai/WanVideo_comfy/tree/main/LoRAs/Wan22_Lightx2v")]),
+    (["prism_alpha"], [], [("t8star/Prism-Comfy", HF + "t8star/Prism-Comfy/tree/main"),
+                            ("Comfyui-Prism-T8 の説明(置き場所の一覧)", "https://github.com/T8mars/Comfyui-Prism-T8")]),
     (["clip_l"], [], [("Comfy-Org/HunyuanVideo_repackaged (text_encoders)", HUNYUAN + "text_encoders")]),
     (["hunyuan_video_vae"], [], [("Comfy-Org/HunyuanVideo_repackaged (vae)", HUNYUAN + "vae")]),
     (["moss_image_edit"], [], [
@@ -66,6 +60,7 @@ RULES = [
         ("lightx2v/Minimax-h3-Turbo", HF + "lightx2v/Minimax-h3-Turbo/tree/main"),
         ("Comfy-Org/MiniMax-H3(loras)", HF + "Comfy-Org/MiniMax-H3/tree/main/loras"),
     ]),
+    (["unlimited_svg"], [], [("nynxz/Unlimited-SVG (text_encoders)", HF + "nynxz/Unlimited-SVG/tree/main/text_encoders")]),
     (["minimax_h3_image"], [], [("Comfy-Org/MiniMax-H3-Image", HF + "Comfy-Org/MiniMax-H3-Image/tree/main")]),
     (["minimax_h3"], [], [("Comfy-Org/MiniMax-H3", HF + "Comfy-Org/MiniMax-H3/tree/main")]),
     (["krea2"], [], [("Comfy-Org/Krea-2", HF + "Comfy-Org/Krea-2/tree/main")]),
@@ -104,10 +99,9 @@ def _base(name):
 
 
 def links_for(name, kind):
-    """[{label, url, kind}] kind = "source"(配布ページ候補) / "search"(検索)"""
     base = _base(name)
     low = base.lower()
-    full = str(name or "").replace("\\", "/").lower()  # フォルダ付きの名前(Kandinsky 6 など)も見る
+    full = str(name or "").replace("\\", "/").lower()
     stem = low.rsplit(".", 1)[0] if low.endswith((".safetensors", ".ckpt", ".pt", ".pth", ".bin", ".gguf", ".sft")) else low
     out = []
     for need, avoid, links in RULES:

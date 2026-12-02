@@ -1,12 +1,3 @@
-"""画像編集(web/cca_imgedit.js)のサーバー側。
-
-- CCAObjectRemove: 塗った範囲のオブジェクトを除去する。FLUX.2 Klein 4B とオブジェクト除去 LoRA(fal/flux-2-klein-4B-object-remove-lora、Apache-2.0)で、
-  消す所を赤い四角で囲んだ画像を「Remove the highlighted object from the scene」で編集し、四角の中だけを元の画像に戻す
-  (四角の外は元の画素のまま)。大きな画像は、四角のまわりだけを切り出して処理する
-- CCALamaRemove: 塗った範囲のオブジェクトを除去する(軽い方法)。LaMa(big-lama.pt、Apache-2.0。models/inpaint)を ComfyUI に入っている
-  spandrel で読み、塗った所(少し広げる)のまわりだけを切り出して埋め、塗った所だけを元の画像に戻す。追加のノードはいらない
-- save_edit: 編集した画像を、元の画像と同じフォルダに「元の名前_edit.png」で保存する(あれば _edit_1、_edit_2 …)
-"""
 import math
 import os
 import re
@@ -26,13 +17,11 @@ _cache = {"key": None, "models": None}
 
 
 def load_models(unet_name, clip_name, vae_name, lora_name, lora_strength):
-    """前回と同じファイルなら読み直さない"""
     key = (unet_name, clip_name, vae_name, lora_name, round(float(lora_strength), 4))
     if _cache["key"] == key and _cache["models"] is not None:
         return _cache["models"]
     _cache["key"], _cache["models"] = None, None
     model = _call("UNETLoader", unet_name=unet_name, weight_dtype="default")[0]
-    # パネルと同じ読み方(壊れたファイル・1 つも当たらない LoRA はわかりやすいエラーにする)
     model = apply_lora(model, None, lora_name, float(lora_strength), 0.0, "オブジェクト除去 LoRA", tr("オブジェクト除去"))[0]
     clip = _call("CLIPLoader", clip_name=clip_name, type="flux2", device="default")[0]
     vae = _call("VAELoader", vae_name=vae_name)[0]
@@ -41,14 +30,11 @@ def load_models(unet_name, clip_name, vae_name, lora_name, lora_strength):
 
 
 def work_size(w, h, megapixels):
-    """縦横比を保って、だいたい megapixels(百万画素)になる大きさ(16 の倍数)"""
     k = math.sqrt(max(0.05, float(megapixels)) * 1_000_000 / max(1, w * h))
     return max(256, int(round(w * k / 16)) * 16), max(256, int(round(h * k / 16)) * 16)
 
 
 def generate(model, clip, vae, image, seed, steps, cfg, megapixels=1.0):
-    """赤い四角を描いた画像 → 消した画像。切り出しの縦横比のまま、だいたい megapixels の大きさで作る。
-    FLUX.2 Klein の処理(CCAFlux2Klein)をそのまま使う"""
     from .extra_models import CCAFlux2Klein
     tw, th = work_size(image.shape[2], image.shape[1], megapixels)
     img = F.interpolate(image[..., :3].movedim(-1, 1), size=(th, tw), mode="bilinear", align_corners=False,
@@ -60,8 +46,6 @@ def generate(model, clip, vae, image, seed, steps, cfg, megapixels=1.0):
 
 
 def color_match(res, ref, keep, strength=1.0):
-    """res を ref の色に合わせる(色あせ・色ずれを打ち消す)。keep [H,W](True = 変わっていないはずの所)で、
-    色ごとに平均と散らばりを比べて res 全体を直す。strength 0〜1(0 は何もしない)。比べる所が少なければそのまま"""
     strength = max(0.0, min(1.0, float(strength)))
     keep = keep.bool()
     if strength <= 0 or int(keep.sum()) < 64:
@@ -78,14 +62,13 @@ def color_match(res, ref, keep, strength=1.0):
 
 
 def regions(w, h, x0, y0, x1, y1):
-    """(四角, 切り出す範囲, 線の太さ)。四角は画像の中に収め、切り出しは四角のまわりに余白をとる(最低 512px 四方)"""
     x0, x1 = sorted((max(0, min(w - 1, int(x0))), max(1, min(w, int(x1)))))
     y0, y1 = sorted((max(0, min(h - 1, int(y0))), max(1, min(h, int(y1)))))
     x1, y1 = max(x1, x0 + 1), max(y1, y0 + 1)
     bw, bh = x1 - x0, y1 - y0
     pad = max(64, int(0.75 * max(bw, bh)))
     cx0, cy0, cx1, cy1 = x0 - pad, y0 - pad, x1 + pad, y1 + pad
-    for lo, hi, size in ((0, 2, w), (1, 3, h)):  # 小さすぎるときは 512px まで広げる
+    for lo, hi, size in ((0, 2, w), (1, 3, h)):
         box = [cx0, cy0, cx1, cy1]
         need = min(512, size) - (box[hi] - box[lo])
         if need > 0:
@@ -99,7 +82,6 @@ def regions(w, h, x0, y0, x1, y1):
 
 
 def draw_box(img, x0, y0, x1, y1, line):
-    """img [1,H,W,3] に赤い四角(枠線)を描く"""
     out = img.clone()
     h, w = out.shape[1], out.shape[2]
     red = torch.tensor([1.0, 0.0, 0.0], dtype=out.dtype, device=out.device)
@@ -113,7 +95,6 @@ def draw_box(img, x0, y0, x1, y1, line):
 
 
 def blend_mask(h, w, x0, y0, x1, y1, feather):
-    """四角の中が 1、まわり feather px でなめらかに 0 になる [H,W]"""
     ys = torch.arange(h, dtype=torch.float32).view(h, 1)
     xs = torch.arange(w, dtype=torch.float32).view(1, w)
     dx = torch.maximum(x0 - xs, xs - (x1 - 1)).clamp(min=0)
@@ -123,9 +104,6 @@ def blend_mask(h, w, x0, y0, x1, y1, feather):
 
 
 def remove_object(image, x0, y0, x1, y1, run, mask=None, area="paint", grow=12, feather=8, color=0.0):
-    """image [1,H,W,C] の四角のオブジェクト除去。run(赤い四角を描いた切り出し) → 消した切り出し(大きさは問わない)。
-    mask [H,W](塗った所)と area "paint" なら、塗った所(grow px 広げ、feather px でなめらかに)だけを差し替える。
-    area "box" か mask が無ければ、四角の中を差し替える。color: 変わっていないはずの所で色を合わせる強さ(0〜1)"""
     img = image[:1]
     h, w = img.shape[1], img.shape[2]
     (x0, y0, x1, y1), (cx0, cy0, cx1, cy1), line = regions(w, h, x0, y0, x1, y1)
@@ -136,7 +114,6 @@ def remove_object(image, x0, y0, x1, y1, run, mask=None, area="paint", grow=12, 
     if res.shape[1] != crop.shape[1] or res.shape[2] != crop.shape[2]:
         res = F.interpolate(res.movedim(-1, 1), size=(crop.shape[1], crop.shape[2]), mode="bilinear",
                             align_corners=False).movedim(1, -1)
-    # 四角(と線)の中は消した画像、外は元の画像。境目はなめらかに
     g2 = line + 3
     m = blend_mask(crop.shape[1], crop.shape[2], bx0 - g2, by0 - g2, bx1 + g2, by1 + g2, max(6, line * 3))
     pm = None
@@ -149,9 +126,7 @@ def remove_object(image, x0, y0, x1, y1, run, mask=None, area="paint", grow=12, 
         pm = (mk[cy0:cy1, cx0:cx1] > 0.5).float()
         if float(pm.max()) <= 0:
             pm = None
-    # 色を合わせる: 塗った所(広げた所)と四角の線の外は、元と同じはずなので、そこで比べる
     keep = (grow_mask(pm, max(int(grow), 2) + int(feather) + 4) <= 0) if pm is not None else (m <= 0)
-    # 赤い四角の線のまわり(消し残りが出やすい所)は比べない
     ch_, cw_ = crop.shape[1], crop.shape[2]
     outer = blend_mask(ch_, cw_, bx0 - g2 - 2, by0 - g2 - 2, bx1 + g2 + 2, by1 + g2 + 2, 1) > 0
     inner = blend_mask(ch_, cw_, bx0 + line + 2, by0 + line + 2, bx1 - line - 2, by1 - line - 2, 1) >= 1
@@ -204,20 +179,17 @@ class CCAObjectRemove:
                               mask=mask, area=area, grow=grow, feather=feather, color=color_match),)
 
 
-# ---------------------------------------------------------------- オブジェクト除去(軽い方法: LaMa)
-INPAINT_FOLDER = "inpaint"  # ComfyUI の inpaint 系の追加ノード(comfyui-inpaint-nodes など)と同じ置き場所
+INPAINT_FOLDER = "inpaint"
 _lama = {"key": None, "model": None}
 
 
 def ensure_inpaint_folder():
-    """models/inpaint を ComfyUI のフォルダとして使えるようにする(追加ノードが登録済みならそのまま)"""
     if INPAINT_FOLDER not in folder_paths.folder_names_and_paths:
         folder_paths.folder_names_and_paths[INPAINT_FOLDER] = (
             [os.path.join(folder_paths.models_dir, INPAINT_FOLDER)], set(folder_paths.supported_pt_extensions))
 
 
 def load_lama(name):
-    """オブジェクト除去モデル(LaMa)。前回と同じファイルなら読み直さない"""
     ensure_inpaint_folder()
     label = tr("オブジェクト除去")
     _require_file(name, INPAINT_FOLDER, "オブジェクト除去モデル(LaMa)", label)
@@ -230,7 +202,6 @@ def load_lama(name):
     import comfy.utils
     sd = None
     if path.lower().endswith(".pt"):
-        # 配布されている big-lama.pt は TorchScript(lama-cleaner / IOPaint と同じファイル)。中の重みだけを使う
         try:
             sd = torch.jit.load(path, map_location="cpu").state_dict()
         except Exception:  # noqa: BLE001
@@ -249,7 +220,6 @@ def load_lama(name):
 
 
 def grow_mask(mask, px):
-    """[H,W] のマスクを px だけ広げる(最大フィルター)"""
     if px <= 0:
         return mask
     k = 2 * int(px) + 1
@@ -257,7 +227,6 @@ def grow_mask(mask, px):
 
 
 def feather_mask(mask, px):
-    """[H,W] のマスクの縁を px だけなめらかにする(外へはみ出さない)"""
     if px <= 0:
         return mask
     k = 2 * int(px) + 1
@@ -266,9 +235,6 @@ def feather_mask(mask, px):
 
 
 def lama_inpaint(image, mask, model, grow=8, max_side=1024, device=None, feather=3, color=0.0):
-    """image [1,H,W,C](0〜1)、mask [H,W] or [1,H,W](1 = 消す所) → 消した画像 [1,H,W,C]。
-    塗った所を囲む範囲のまわりだけ(最低 512px 四方)を切り出し、長い辺が max_side より大きければ縮めて LaMa に通し、
-    元の大きさに戻して、塗った所(grow px 広げ、縁をなめらかに)だけを差し替える"""
     img = image[:1].float()
     h, w = img.shape[1], img.shape[2]
     m = mask.float()
@@ -292,7 +258,7 @@ def lama_inpaint(image, mask, model, grow=8, max_side=1024, device=None, feather
     if (th, tw) != (ch, cw):
         x = F.interpolate(x, size=(th, tw), mode="bilinear", align_corners=False, antialias=True)
         mm = (F.interpolate(mm, size=(th, tw), mode="bilinear", align_corners=False) > 0.01).float()
-    ph, pw = (-th) % 8, (-tw) % 8  # LaMa は 8 の倍数
+    ph, pw = (-th) % 8, (-tw) % 8
     if ph or pw:
         x = F.pad(x, (0, pw, 0, ph), mode="reflect" if min(th, tw) > max(ph, pw) else "replicate")
         mm = F.pad(mm, (0, pw, 0, ph))
@@ -306,7 +272,6 @@ def lama_inpaint(image, mask, model, grow=8, max_side=1024, device=None, feather
     if (th, tw) != (ch, cw):
         out = F.interpolate(out, size=(ch, cw), mode="bilinear", align_corners=False)
     out = out.movedim(1, -1).clamp(0, 1)
-    # 色を合わせる(塗った所から離れた所は元と同じはずなので、そこで比べる)
     out = color_match(out, crop, grow_mask(cm, int(feather) + 4) <= 0, color)
     blend = (feather_mask(cm, int(feather)) if int(feather) > 0 else cm).view(1, ch, cw, 1)
     res = img.clone()
@@ -342,12 +307,10 @@ class CCALamaRemove:
 ensure_inpaint_folder()
 
 
-# ---------------------------------------------------------------- 保存(元の名前_edit.png)
 EDIT_SUFFIX = re.compile(r"_edit(?:_\d+)?$")
 
 
 def parse_value(value):
-    """"sub/name.png [output]" → (type, subfolder, filename)。注記が無ければ input"""
     v = str(value or "").strip()
     m = re.match(r"^(.*?)\s*\[(input|output|temp)\]$", v)
     typ = m.group(2) if m else "input"
@@ -357,11 +320,6 @@ def parse_value(value):
 
 
 def target_for(value, fallback_name="image", prefix=None, name=None, ext="png"):
-    """保存先 (フォルダ, ファイル名, 種類, subfolder)。
-
-    prefix(生成パネルの「画像の保存先」)があれば、そのフォルダ(%date% などを置き換えたもの)に保存する。
-    無いとき: 元が output の中なら同じフォルダ、input の画像なら output の一番上(input には入れない)。temp は output の同じ名前のフォルダ。
-    """
     name_ = name
     typ, sub, name = parse_value(value)
     if prefix is not None:
@@ -378,7 +336,6 @@ def target_for(value, fallback_name="image", prefix=None, name=None, ext="png"):
     custom = re.sub(r"[\\/:*?\"<>|\x00-\x1f]", "_", os.path.basename(str(name_ or "")).strip())
     custom = re.sub(r"\.(png|jpe?g|webp|pdf)$", "", custom, flags=re.I).strip(" .")[:120]
     if custom:
-        # 名前を決めたとき: その名前(あれば _1、_2 …)
         fname, n = f"{custom}.{ext}", 1
         while os.path.exists(os.path.join(folder, fname)):
             fname = f"{custom}_{n}.{ext}"
@@ -398,7 +355,6 @@ SAVE_EXTS = ("png", "jpg", "webp", "pdf")
 
 
 def image_kind(data):
-    """画像のバイト列の形式(png / jpg / webp)。どれでもなければ None"""
     if not data:
         return None
     if data.startswith(b"\x89PNG"):
@@ -408,13 +364,11 @@ def image_kind(data):
     if data[:4] == b"RIFF" and data[8:12] == b"WEBP":
         return "webp"
     if data[:5] == b"%PDF-":
-        return "pdf"  # 画像編集の書き出し(画像を 1 ページに入れた PDF)
+        return "pdf"
     return None
 
 
 def save_edit(data, value, prefix=None, name=None, ext=None):
-    """画像(PNG / JPEG / WebP)のバイト列を保存して {filename, subfolder, type, value, path} を返す。
-    prefix: 生成パネルの「画像の保存先」。name: ファイル名(拡張子なし。空なら「元の名前_edit」)。ext: 形式(中身と合っていること)"""
     kind = image_kind(data)
     if kind is None or (ext and ext.lower().replace("jpeg", "jpg") != kind):
         raise ValueError(tr("PNG の画像ではありません") if (ext or "png") == "png" else tr("画像の形式が合いません"))
@@ -427,14 +381,13 @@ def save_edit(data, value, prefix=None, name=None, ext=None):
     try:
         if kind != "pdf":
             from .uploads import remember
-            remember(value_out)  # 入力画像のプルダウンの選択肢に出るように(PDF は画像ではないので入れない)
+            remember(value_out)
     except Exception:  # noqa: BLE001
         pass
     return {"filename": fname, "subfolder": sub, "type": typ, "path": path, "value": value_out}
 
 
 def temp_cleanup(files):
-    """temp の中のファイルを消す(作業用の temp/cca_edit と、PreviewImage の結果)。temp の外・フォルダは消さない"""
     base = os.path.realpath(folder_paths.get_temp_directory())
     removed = 0
     for it in files[:50]:

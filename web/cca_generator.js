@@ -1,16 +1,10 @@
-// CCA Generator Panel(ノード側)
-// - 種別/タスクに応じた項目の表示切替と日本語ラベル
-// - 種別・タスクを切り替えたときの前回設定の保存・復元(サーバー側 JSON)
-// - プロンプトプリセット
-// - 入力画像2のアップロードボタンとプレビュー
-// - 使わない側の保存ノードのミュート
-// 別パネル(cca_ui.js)からも、ここの関数を通してノードを操作する。
+import "./cca_dbg.js";
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { T, alert, confirm, onLangChange, prompt, ready as i18nReady, watch } from "./cca_i18n.js";
 import { startTheme } from "./cca_theme.js";
 
-startTheme(); // 配色(パネル・編集画面の色を選んだ配色に置き換える)
+startTheme();
 
 export const NODE = "CCAGeneratorPanel";
 export const NONE = "(none)";
@@ -20,7 +14,7 @@ export const CCA = {
   SPEC: null,
   STORE: null,
   listeners: new Set(),
-  openUI: null, // cca_ui.js が設定する
+  openUI: null,
 };
 
 // ---------------------------------------------------------------- server
@@ -61,8 +55,6 @@ export function emit(node, what = "change") {
 export function W(node, name) {
   return node?.widgets?.find((w) => w.name === name);
 }
-// 新しいフロントエンドは widget.hidden を getter/setter で持ち、表示を自前で管理する。
-// type に "hidden" を含めると「旧式の非表示」と判定されて二度と表示できなくなるため、type は触らない。
 function hasVisibilityApi(w) {
   for (let o = w; o; o = Object.getPrototypeOf(o)) {
     const d = Object.getOwnPropertyDescriptor(o, "hidden");
@@ -88,12 +80,10 @@ export function setHidden(w, hidden) {
   }
   if (w.element) w.element.style.display = hidden ? "none" : "";
 }
-// 入力画像の欄(1〜10。FLUX.3 Klein は 10 枚まで)
 export const IMG_KEYS = ["image", ...Array.from({ length: 9 }, (_, i) => `image_${i + 2}`)];
 function isFileKey(name) {
   return !!(CCA.SPEC?.list_keys || CCA.SPEC?.file_keys)?.[name] || IMG_KEYS.includes(name);
 }
-// 値を入れる(コールバックは呼ばない)。ファイル項目は一覧に無くてもそのまま入れる(何が足りないか分かるように)
 export function setValue(node, name, value) {
   const w = W(node, name);
   if (!w || value === undefined || value === null) return;
@@ -103,7 +93,6 @@ export function setValue(node, name, value) {
   }
   w.value = value;
 }
-// 値を入れてコールバックも呼ぶ(UI から操作したのと同じ扱い)
 export async function setWidget(node, name, value) {
   const w = W(node, name);
   if (!w) return;
@@ -111,9 +100,7 @@ export async function setWidget(node, name, value) {
   if (w.callback) await w.callback(value, app.canvas, node);
   node.setDirtyCanvas?.(true, true);
 }
-// その種別だけ別の選択肢にする欄(SenseNova のモデル・TRELLIS.2 の画像エンコーダーなど)の選択肢。無ければ null
 export const typeList = (node, name) => CCA.SPEC?.types_info?.[W(node, "model_type")?.value]?.lists?.[name] || null;
-// 欄のファイルの種類(入れる場所の案内に使う)。種別で一覧が変わる欄は、その一覧の種類
 export function listKindOf(node, name) {
   const ln = CCA.SPEC?.types_info?.[W(node, "model_type")?.value]?.list_names?.[name] || (CCA.SPEC?.list_keys || CCA.SPEC?.file_keys)?.[name];
   return CCA.SPEC?.list_kind?.[ln];
@@ -146,11 +133,6 @@ export function imageUrl(value) {
   const q = new URLSearchParams({ filename: p.filename, subfolder: p.subfolder, type: p.type });
   return api.apiURL(`/view?${q}`);
 }
-// 入れた画像・動画を、生成パネルの保存先(画像は「画像の保存先」、動画・音声は「動画の保存先」のフォルダ)に保存し、
-// コンボに入れる値(「フォルダ/名前 [output]」)を返す。input フォルダは使わない
-// こちらの編集画面(画像編集・動画編集・画像の合成・マスクを描く・一覧の小窓)を開いている間は、ComfyUI 本体の
-// ワークフローの「元に戻す / やり直す」(Ctrl+Z / Ctrl+Y)を動かさない。本体はキー入力を先に受け、マスクエディターを
-// 開いているときだけ止めるので、同じ扱いにしてもらう(本体の作りが違う版では何もしない)
 const CCA_OVERLAYS = "#cca-imged.open, #cca-vedit.open, #cca-comp.open, #cca-mask.open, #cca-hbox.open, #cca-wm.open, #cca-vpick.open, #cca-pdfpick.open, #cca-gfont.open";
 export function guardComfyKeys() {
   try {
@@ -227,7 +209,7 @@ function addLoraWidget(node) {
   if (!anchor || !node.addDOMWidget) return;
   const box = document.createElement("div");
   box.className = "cca-lora-box";
-  watch(box); // 言語パックで訳す
+  watch(box);
   box.style.cssText = "display:flex;flex-direction:column;gap:4px;padding:4px 6px;box-sizing:border-box;width:100%;font:12px sans-serif;color:#ddd";
   const w = node.addDOMWidget("cca_loras", "cca_loras", box, {
     serialize: false, hideOnZoom: false,
@@ -246,7 +228,7 @@ function renderLoraWidget(node, force = false) {
   const files = loraFiles(node);
   const mode = loraMode(node);
   const key = JSON.stringify([list, files, mode]);
-  if (!force && box._ccaKey === key) return; // 値が同じなら作り直さない(押したボタンが消えないように)
+  if (!force && box._ccaKey === key) return;
   box._ccaKey = key;
   const css = "background:#111;color:#ddd;border:1px solid #555;border-radius:4px;padding:1px 3px;font:12px sans-serif;min-width:0";
   box.innerHTML = "";
@@ -289,7 +271,6 @@ function renderLoraWidget(node, force = false) {
       if (!next[i]) return;
       next[i] = { ...next[i], on: on.checked, name: sel.value, strength: Number(st.value) || 0,
         clip: ck ? Number(ck.value) || 0 : next[i].clip, target: tg ? tg.value : next[i].target };
-      // 強度・チェックだけの変更では作り直さない(ファイルを選び直したときは作り直す)
       if (sel.value === l.name) box._ccaKey = JSON.stringify([parseLoras(JSON.stringify(next)), files, mode]);
       setLoras(node, next);
     };
@@ -306,7 +287,6 @@ function renderLoraWidget(node, force = false) {
 }
 
 // ---------------------------------------------------------------- model lists / folders
-// モデル一覧だけを読み直す(ページ全体は再読み込みしない)
 export async function refreshChoices() {
   const c = await getJSON("/cca_generator/choices");
   CCA.SPEC = await getJSON("/cca_generator/spec");
@@ -328,23 +308,20 @@ export async function refreshChoices() {
 export async function fileHelp(kind, name) {
   return getJSON(`/cca_generator/file_help?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name || "")}`);
 }
-// 選んだファイルが壊れていないか {found, broken, size, need, better, path}
 export async function fileCheck(kind, name) {
   return getJSON(`/cca_generator/file_check?kind=${encodeURIComponent(kind)}&name=${encodeURIComponent(name || "")}`);
 }
-export async function openFolder(path, keep = false) { // keep: リンクの先ではなく、そのパスのまま開く
+export async function openFolder(path, keep = false) {
   return postJSON("/cca_generator/open_folder", { path, keep });
 }
 export async function modelDirs(action, kind, path) {
   if (!action) return getJSON("/cca_generator/model_dirs");
   return postJSON("/cca_generator/model_dirs", { action, kind, path });
 }
-// 画像・動画を読み込む場所(設定の中)
 export async function mediaDirs(action, kind, path) {
   if (!action) return getJSON("/cca_generator/media_dirs");
   return postJSON("/cca_generator/media_dirs", { action, kind, path });
 }
-// フォルダを選ぶ画面を開く(選んだパス。取り消しは空)
 export async function pickFolder(initial, title) {
   return postJSON("/cca_generator/pick_folder", { initial: initial || "", title: title || "" });
 }
@@ -398,7 +375,6 @@ function applyType(node, mt) {
 function applyTask(node, mt, task) {
   for (const [k, v] of Object.entries(storedTask(mt, task))) setValue(node, k, v);
 }
-// 現在の種別を既定値に戻す(保存済みの前回設定も消す)
 export async function resetToDefaults(node) {
   const mt = W(node, "model_type").value;
   const task = W(node, "task").value;
@@ -447,7 +423,6 @@ function applyLabels(node) {
 function relabelFixed(node) {
   for (const w of node.widgets || []) if (w._ccaLabel) w.label = T(...w._ccaLabel);
 }
-// 言語を切り替えたとき: ノードの上の表示を付け直す
 onLangChange(() => {
   for (const n of panels()) {
     if (!n._ccaWired) continue;
@@ -468,9 +443,9 @@ export function refreshVisibility(node) {
     setHidden(W(node, `cca_upload_${k}`), !visible.has(`image_${k}`));
     setHidden(W(node, `cca_preview_${k}`), !visible.has(`image_${k}`));
   }
-  setHidden(W(node, "loras"), true); // 生の JSON は隠して、表形式の欄を出す
-  setHidden(W(node, "layout_boxes"), true); // 枠の JSON は生成パネルの「枠で配置を指定する」で編集する
-  setHidden(W(node, "audio_opts"), true); // 第42版: 音楽・音声の設定(JSON)は生成パネルの「音楽・音声の設定」で編集する
+  setHidden(W(node, "loras"), true);
+  setHidden(W(node, "layout_boxes"), true);
+  setHidden(W(node, "audio_opts"), true);
   setHidden(W(node, "cca_loras"), !visible.has("loras"));
   renderLoraWidget(node);
   applyLabels(node);
@@ -480,7 +455,6 @@ export function refreshVisibility(node) {
   resize(node);
 }
 
-// 使わない側の保存ノードをミュートする(画像生成時に空の動画、動画生成時に空の画像を保存しないため)
 function linkedTargets(node, outName) {
   const g = node.graph;
   const out = node.outputs?.find((o) => o.name === outName);
@@ -532,7 +506,7 @@ function addImageNWidgets(node, k) {
   up.serialize = false;
 
   const box = document.createElement("div");
-  watch(box); // 言語パックで訳す
+  watch(box);
   box.style.cssText = "display:flex;gap:8px;align-items:center;padding:4px 6px;box-sizing:border-box;"
     + "width:100%;height:100%;overflow:hidden;font:12px sans-serif;color:#ccc";
   const img = document.createElement("img");
@@ -553,10 +527,9 @@ function addImageNWidgets(node, k) {
       serialize: false, hideOnZoom: false, getMinHeight: () => 110, getMaxHeight: () => 110,
     });
   }
-  if (preview) preview.serialize = false; // ワークフローに保存しない(保存値の並びを崩さない)
+  if (preview) preview.serialize = false;
   node._ccaPreviews = { ...(node._ccaPreviews || {}), [k]: { img, cap, clear, widget: preview } };
 
-  // image_N の直後に並べる
   for (const w of [preview, up]) {
     if (!w) continue;
     node.widgets.splice(node.widgets.indexOf(w), 1);
@@ -575,16 +548,12 @@ function updatePreviewN(node, k) {
 }
 
 // ---------------------------------------------------------------- presets
-// おすすめ(★・この種別とタスク向け・読み取り専用)と、保存したプリセット。
-// 選んだだけでは変わらない。「追加」でプロンプトの末尾に足す(何か書いてあれば改行してから)
 export const BUILTIN_MARK = "★ ";
-// 第42版: 声・音楽の種別では、画像・動画とは別のプリセット(audio_presets.json)を使う
 export const presetGroup = (node) => (node && CCA.SPEC?.types_info?.[W(node, "model_type")?.value]?.kind === "audio" ? "audio" : "");
 const presetStore = (group) => (group === "audio" ? (CCA.STORE.audio_presets ||= {}) : (CCA.STORE.presets ||= {}));
 export function presetNames(group = "") {
   return Object.keys(presetStore(group)).sort((a, b) => a.localeCompare(b, "ja"));
 }
-// おすすめ(★)は「削除」で一覧から消せる(サーバーの prompt_presets_hidden.json に記録。元に戻せる)
 function builtinScope(node) {
   const mt = W(node, "model_type")?.value;
   return { base: CCA.SPEC.types_info?.[mt]?.base || mt, task: W(node, "task")?.value };
@@ -618,7 +587,7 @@ export function presetEntries(node) {
     .map((p) => ({ ...p, id: BUILTIN_MARK + p.name, builtin: true })) : [];
   const group = presetGroup(node), ps = presetStore(group);
   const user = presetNames(group).map((n) => ({ ...ps[n], name: n, id: n, builtin: false }));
-  return [...user, ...builtin]; // 自分で保存したものが上、おすすめ(★)が下
+  return [...user, ...builtin];
 }
 export function findPreset(node, id) {
   return presetEntries(node).find((p) => p.id === id) || null;
@@ -628,7 +597,7 @@ function joinText(cur, add) {
   add = String(add || "").trim();
   if (!add) return cur;
   if (!cur.trim()) return add;
-  if (cur.includes(add)) return cur; // 同じ文が既にあれば足さない
+  if (cur.includes(add)) return cur;
   return `${cur.replace(/\n+$/, "")}\n${add}`;
 }
 export async function appendPreset(node, id) {
@@ -736,7 +705,6 @@ export function findPanel() {
   return panels().find((n) => n._ccaWired) || panels()[0] || null;
 }
 
-// 最後に使った種別・タスクとその保存値(無ければ既定値)を反映する
 function restoreLastState(node) {
   const mtW = W(node, "model_type");
   const taskW = W(node, "task");
@@ -751,7 +719,6 @@ function restoreLastState(node) {
   node._ccaPrev = { mt: mtW.value, task: taskW.value };
 }
 
-// 選べる一覧から外した種別(MiniMax)のワークフローを開いたときは、同じ画像/動画の最初の種別に切り替える
 function fallbackHiddenType(node) {
   const mtW = W(node, "model_type");
   if (!mtW || !CCA.SPEC?.types) return false;
@@ -782,9 +749,9 @@ function wire(node, { restoreLast }) {
   const mtCb = mtW.callback;
   mtW.callback = async function () {
     const prev = node._ccaPrev;
-    await saveCurrent(node, prev.mt, prev.task); // 切替前の種別を保存
+    await saveCurrent(node, prev.mt, prev.task);
     refreshTaskOptions(node);
-    applyType(node, mtW.value); // 切替先の前回設定(無ければ既定値)を復元
+    applyType(node, mtW.value);
     applyTask(node, mtW.value, taskW.value);
     node._ccaPrev = { mt: mtW.value, task: taskW.value };
     refreshVisibility(node);
@@ -805,7 +772,6 @@ function wire(node, { restoreLast }) {
     return taskCb?.apply(this, arguments);
   };
 
-  // その他の項目は変更から少し待ってまとめて保存
   let timer = null;
   for (const w of node.widgets) {
     if (w === mtW || w === taskW) continue;
@@ -825,10 +791,8 @@ function wire(node, { restoreLast }) {
   addPresetWidgets(node);
   for (let k = 2; k <= IMG_KEYS.length; k++) addImageNWidgets(node, k);
   addLoraWidget(node);
-  // 入力画像1の標準アップロードボタン(保存値の並びが崩れるため位置は動かさない)
   const up1 = W(node, "upload");
   if (up1) up1._ccaLabel = ["入力画像1に挿入"];
-  // 入力画像1のアップロード・ノードへのドラッグ&ドロップ・貼り付けも、input ではなく「画像の保存先」に入れる
   const put1 = async (file) => {
     if (!file || !/^image\//.test(file.type || "image/")) return false;
     try { await setWidget(node, "image", await uploadImage(file)); } catch (e) { alert(e.message); }
@@ -844,7 +808,6 @@ function wire(node, { restoreLast }) {
   node.pasteFiles = (files) => { const f = [...(files || [])].find((x) => /^image\//.test(x.type)); if (f) put1(f); };
   const ctl = W(node, "control_after_generate");
   if (ctl) ctl._ccaLabel = ["生成後のシード"];
-  // 選択肢の表示名(値は日本語のまま・表示だけ訳す)
   for (const w of node.widgets || []) {
     if (w.type === "combo" && w.options && !w.options.getOptionLabel) w.options.getOptionLabel = (v) => (v == null ? v : T(String(v)));
   }
@@ -852,7 +815,6 @@ function wire(node, { restoreLast }) {
   emit(node, "wired");
 }
 
-// 保存値を「名前」で入れ直す(項目の増減があっても値がずれないように)。旧版の LoRA 1 枠も一覧に変換する
 function restoreByName(node, info) {
   const named = info?.widgets_values_named;
   if (!named || typeof named !== "object") return;
@@ -880,7 +842,6 @@ app.registerExtension({
     nodeType.prototype.onNodeCreated = function () {
       const r = onCreated?.apply(this, arguments);
       const node = this;
-      // 新規配置時は保存済みの前回設定から開始
       ensureLoaded()
         .then(() => { if (!node._ccaWired) wire(node, { restoreLast: !node._ccaConfigured }); })
         .catch((e) => console.error("[CCA Generator] 初期化に失敗:", e));
@@ -889,13 +850,11 @@ app.registerExtension({
 
     const onConfigure = nodeType.prototype.onConfigure;
     nodeType.prototype.onConfigure = function (info) {
-      // ワークフロー読込時はファイル内の値を優先(前回設定で上書きしない)
-      // ただし properties.cca_init が true のもの(同梱ワークフローの初回)は前回設定/既定値で埋める
       this._ccaConfigured = true;
       const r = onConfigure?.apply(this, arguments);
       const node = this;
       restoreByName(node, info);
-      { const rw = W(node, "resize_mode"); if (rw && rw.value === "今まで通り") rw.value = "画像1のサイズ"; } // 以前のワークフローの値を新しい名前にする
+      { const rw = W(node, "resize_mode"); if (rw && rw.value === "今まで通り") rw.value = "画像1のサイズ"; }
       const init = !!node.properties?.cca_init;
       if (init) delete node.properties.cca_init;
       ensureLoaded()

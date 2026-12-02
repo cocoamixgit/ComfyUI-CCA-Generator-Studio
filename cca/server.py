@@ -1,9 +1,11 @@
-"""フロントエンド(web/*.js)向けの API。"""
 import asyncio
 import json
 import mimetypes
 import os
 import re
+import shutil
+import time
+import secrets
 
 import folder_paths
 
@@ -20,7 +22,6 @@ from .specs import (
     image_names, image_roles, keys_for, layout_kind, standard_files, uses_mask, visible_widgets,
 )
 
-# PDF の読み込み(web/lib/pdfjs の .mjs)を、ブラウザが JavaScript として読めるようにする(古い Python では .mjs の種類が決まっていない)
 mimetypes.add_type("text/javascript", ".mjs")
 
 FILE_KEYS = {
@@ -29,10 +30,9 @@ FILE_KEYS = {
     "turbo_lora_name": "loras", "turbo_lora_low_name": "loras",
     "edit_lora_name": "edit_loras",
     "clip_name_2": "clips", "latent_upscale_name": "latent_upscalers",
+    "prism_audio_unet": "unets", "prism_bridge_unet": "unets",
 }
-# 選択肢を持つ項目 → 一覧名(既定値の解決はしないものも含む)
 LIST_KEYS = {**FILE_KEYS, "hires_upscaler": "upscalers"}
-# 選択肢の一覧名 → ComfyUI のフォルダ種別
 LIST_KIND = {"unets": "diffusion_models", "ckpts": "checkpoints", "clips": "text_encoders",
              "vaes": "vae", "loras": "loras", "edit_loras": "loras", "upscalers": "upscale_models",
              "latent_upscalers": "latent_upscale_models", "clip_visions": "clip_vision", "bg_models": "background_removal"}
@@ -51,11 +51,6 @@ def _base(f):
 
 
 def resolve_file(spec, files):
-    """既定値のファイル名を実在するファイル名に解決する。
-
-    文字列: 完全一致 → 拡張子なし一致 → 前方一致。見つからなければ名前をそのまま返す(拡張子を補う)
-    Hint  : 条件に合う最初のファイル。無ければ (none)
-    """
     if spec is None or spec == NONE:
         return NONE
     if isinstance(spec, Hint):
@@ -64,9 +59,9 @@ def resolve_file(spec, files):
                 return f
         if not spec.fallback:
             return NONE
-        spec = spec.fallback  # 入れるべきファイル名を出す(パネルに「見つかりません」と入手先が出る)
+        spec = spec.fallback
     s = str(spec).lower()
-    for f in files:  # フォルダ付きの名前(Kandinsky 6 など)
+    for f in files:
         p = f.replace("\\", "/").lower()
         if p == s or (p.endswith(MODEL_EXTS) and os.path.splitext(p)[0] == s):
             return f
@@ -98,7 +93,7 @@ def _resolved_defaults(name, task, c):
     lists = TYPE_INFO[name].get("lists") or {}
     for k, folder in FILE_KEYS.items():
         lst = lists.get(k)
-        if lst == "sn_models":  # 追加ノードの選択肢の名前(ファイル名ではない)
+        if lst == "sn_models":
             vals[k] = vals.get(k) or c[lst][0]
         elif lst:
             vals[k] = resolve_file(vals.get(k), [f for f in c[lst] if f != NONE])
@@ -115,7 +110,6 @@ def _resolved_defaults(name, task, c):
 
 
 def _missing(need):
-    """追加ノードが無いときの案内(調べられなくても、パネルは開けるように)"""
     try:
         return missing_node_text(need) if need and not node_installed(need) else ""
     except Exception:  # noqa: BLE001
@@ -165,29 +159,23 @@ def build_spec():
             "kind": info["kind"], "tasks": list(info["tasks"]),
             "max_images": dict(info["max_images"]), "negative": info["negative"],
             "cfg": info["cfg"], "size_step": size_step(name), "hidden": info["hidden"],
-            # 第10版: 種別の短い説明・枠で配置を指定できるタスク・音声も作るか
             "note": info.get("note", ""), "layout": {t_: layout_kind(name, t_) for t_ in info["tasks"] if layout_kind(name, t_)}, "audio": bool(info.get("audio")),
             "needs_node": need or "",
-            # 第11版: モデルの選び方の案内のキーと、この種別の(公式の)モデルのライセンス
             "guide": model_guide.guide_key(info) or "", "license": model_guide.type_license(name, info),
-            # 追加ノードが必要で、まだ入っていないときの案内(Kandinsky 6)
             "missing_node": _missing(need),
-            # 第42版: 声・音楽の作り方・欄の名前と入力例・結果の種類・入れ方の案内があるか
             "gen": info.get("gen") or "", "labels": info.get("labels") or {}, "output": info.get("output") or "",
             "addon": bool(need and need in addons.ADDONS),
-            # その種別だけ別の選択肢にする欄 {欄: 選択肢} と、その一覧の名前(ファイルの種類の案内に使う)
             "lists": {k: list(c.get(l_) or []) for k, l_ in (info.get("lists") or {}).items()},
-            # 自動でダウンロードする選択肢(HF | …)が、もう入っているか {値: True / False}
             "downloaded": _downloaded(c, info),
             "list_names": dict(info.get("lists") or {}),
         }
     return {
         "version": 9, "size_modes": SIZE_MODES, "guides": guides(),
-        # 選べる種別(MiniMax はワークフローに残すが一覧からは外す)。all_types はワークフローにある全部
         "types": list(VISIBLE_TYPES), "all_types": list(MODEL_TYPES),
         "image_widgets": list(IMAGE_WIDGETS),
         "model_guide": {"guides": model_guide.GUIDES, "licenses": model_guide.LICENSES,
-                        "glossary": model_guide.GLOSSARY, "checked": model_guide.CHECKED},
+                        "glossary": model_guide.GLOSSARY, "checked": model_guide.CHECKED,
+                        "text": model_guide.TEXT_GUIDES},
         "tasks_all": list(TASKS_ALL), "task_labels": TASK_LABELS,
         "types_info": types_info, "visible": visible, "defaults": defaults, "keys": keys,
         "image_roles": roles, "image_names": names, "builtin_presets": presets,
@@ -196,14 +184,12 @@ def build_spec():
         "file_keys": FILE_KEYS, "list_keys": LIST_KEYS, "list_kind": LIST_KIND, "size_presets": SIZE_PRESETS,
         "preset_file": os.path.join(store._base_dir(), store.PRESET_FILE),
         "audio_preset_file": os.path.join(store._base_dir(), store.AUDIO_PRESET_FILE),
-        # 第42版: 音楽・音声の設定の既定値と選べる値
         "audio": audiogen.spec(),
         "choices": c,
     }
 
 
 def guides():
-    """モデル種別ごとの使い方(パネルの「? 使い方」で表示する Markdown)。tools/notes.py が元"""
     try:
         import importlib.util
         path = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "tools", "notes.py")
@@ -223,7 +209,6 @@ def _lora_names():
 
 
 def _lora_preview_path(name):
-    """LoRA の隣にあるプレビュー画像(Forge と同じ置き方。無ければ None)。LoRA の一覧にある名前しか受け付けない"""
     full = folder_paths.get_full_path("loras", name)
     if not full:
         return None
@@ -232,6 +217,72 @@ def _lora_preview_path(name):
         if os.path.isfile(stem + ext):
             return stem + ext
     return None
+
+
+THEME_PRESETS = frozenset({
+    "aqua.js", "aqua_horizon.js", "bluedia.js", "cca03.js", "cca10.js", "classic.js", "colorful.js",
+    "dandy.js", "dream.js", "flame.js", "ocean.js", "power.js", "purple.js", "spring.js",
+})
+THEME_FONTS_FILE = "theme_fonts.json"
+FIRST_RUN_FILE = "first_run.json"
+_OPEN_REQ = {"item": None}  # a file the media viewer asked to open in an editor
+
+
+def debug_mode():
+    from . import debugmode
+    return debugmode.ON
+
+
+def _first_run_done():
+    try:
+        with open(os.path.join(store._base_dir(), FIRST_RUN_FILE), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return str(data.get("version") or "") if isinstance(data, dict) else ""
+    except (OSError, ValueError):
+        return ""
+_themes_moved = False
+
+
+def _theme_preset_dir():
+    return os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "themes")
+
+
+def _theme_user_dir():
+    d = os.path.join(store._base_dir(), "themes")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _move_user_themes():
+    global _themes_moved
+    if _themes_moved:
+        return
+    _themes_moved = True
+    src = _theme_preset_dir()
+    try:
+        names = os.listdir(src)
+    except OSError:
+        return
+    dst = _theme_user_dir()
+    for n in names:
+        if not n.endswith(".js") or n.startswith("_") or n in THEME_PRESETS:
+            continue
+        if os.path.exists(os.path.join(dst, n)):
+            continue
+        try:
+            shutil.move(os.path.join(src, n), os.path.join(dst, n))
+            print(f"[CCA Generator] Moved theme {n} to {dst}")
+        except OSError as e:
+            print(f"[CCA Generator] Could not move theme {n}: {e}")
+
+
+def _theme_fonts():
+    try:
+        with open(os.path.join(_theme_user_dir(), THEME_FONTS_FILE), "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
 
 
 def register_routes():
@@ -258,17 +309,80 @@ def register_routes():
 
     @routes.get("/cca_generator/themes")
     async def cca_generator_themes(request):
-        """web/themes/ のテーマのファイル(1 ファイル 1 テーマ)。名前が _ で始まるもの(テンプレートなど)は除く"""
-        d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "themes")
+        _move_user_themes()
         try:
-            files = sorted(f for f in os.listdir(d) if f.endswith(".js") and not f.startswith("_"))
+            files = sorted(f for f in os.listdir(_theme_preset_dir()) if f in THEME_PRESETS)
         except OSError:
             files = []
-        return web.json_response({"files": files})
+        try:
+            user = sorted(f for f in os.listdir(_theme_user_dir()) if f.endswith(".js") and not f.startswith(("_", ".")))
+        except OSError:
+            user = []
+        return web.json_response({"files": files, "user": user, "fonts": _theme_fonts()})
+
+    @routes.get("/cca_generator/debug.js")
+    async def cca_generator_debug_js(request):
+        from . import debugmode
+        return web.Response(text=debugmode.browser_module(), content_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @routes.get("/cca_generator/first_run")
+    async def cca_generator_first_run(request):
+        from .version import VERSION
+        done, dbg = _first_run_done(), debug_mode()
+        return web.json_response({"version": VERSION, "done": done, "debug": dbg, "show": dbg or done != VERSION})
+
+    @routes.post("/cca_generator/first_run")
+    async def cca_generator_first_run_done(request):
+        try:
+            from .version import VERSION
+            path = os.path.join(store._base_dir(), FIRST_RUN_FILE)
+            with open(path + ".tmp", "w", encoding="utf-8") as f:
+                json.dump({"version": VERSION}, f, ensure_ascii=False)
+            os.replace(path + ".tmp", path)
+            return web.json_response({"ok": True, "version": VERSION})
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": str(e)}, status=500)
+
+    @routes.get("/cca_generator/themes/user/{name}")
+    async def cca_generator_theme_user(request):
+        name = request.match_info.get("name", "")
+        if name != os.path.basename(name) or not name.endswith(".js") or name.startswith((".", "_")):
+            return web.Response(status=404)
+        path = os.path.join(_theme_user_dir(), name)
+        if not os.path.isfile(path):
+            return web.Response(status=404)
+        with open(path, "r", encoding="utf-8") as f:
+            text = f.read()
+        return web.Response(text=text, content_type="text/javascript", headers={"Cache-Control": "no-store"})
+
+    @routes.post("/cca_generator/themes/font")
+    async def cca_generator_theme_font(request):
+        try:
+            data = await request.json()
+            tid = str(data.get("id") or "")
+            if not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", tid):
+                return _bad(tr("テーマの id が正しくありません"))
+            font = str(data.get("font") or "")[:1024]
+            size = max(50, min(200, int(data.get("size") or 100)))
+            prompt = max(0, min(64, int(data.get("prompt") or 0)))
+            fonts = _theme_fonts()
+            if not font and size == 100 and not prompt:
+                fonts.pop(tid, None)
+            else:
+                fonts[tid] = {"font": font, "size": size, "prompt": prompt}
+            path = os.path.join(_theme_user_dir(), THEME_FONTS_FILE)
+            tmp = path + ".tmp"
+            with open(tmp, "w", encoding="utf-8") as f:
+                json.dump(fonts, f, ensure_ascii=False, indent=1)
+            os.replace(tmp, path)
+            return web.json_response({"ok": True, "fonts": fonts})
+        except (TypeError, ValueError) as e:
+            return _bad(e)
+        except Exception as e:  # noqa: BLE001
+            return web.json_response({"error": str(e)}, status=500)
 
     @routes.post("/cca_generator/themes/import")
     async def cca_generator_themes_import(request):
-        """取り込んだテーマを web/themes/<id>.js に保存する。中身は値だけ(JSON)にする(関数などの処理は保存しない)"""
         try:
             data = await request.json()
             tid = str(data.get("id") or "")
@@ -277,19 +391,67 @@ def register_routes():
                 return web.json_response({"error": "id は英小文字・数字・_・- で書いてください(_ で始まる名前は使えません)"}, status=400)
             if not isinstance(theme, dict) or str(theme.get("id")) != tid:
                 return web.json_response({"error": "テーマの形が正しくありません"}, status=400)
-            d = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "web", "themes")
+            _move_user_themes()
+            d = _theme_user_dir()
             path = os.path.join(d, f"{tid}.js")
-            if os.path.exists(path) and not data.get("overwrite"):
+            taken = os.path.exists(path) or f"{tid}.js" in THEME_PRESETS
+            if taken and not data.get("overwrite"):
                 return web.json_response({"error": "exists", "exists": True}, status=409)
-            text = ("// CCA Generator の配色(テーマ)。設定の「テーマのファイルを取り込む」で取り込んだもの(値だけ)。\n"
-                    "// 項目の説明は、設定の「AI に渡すテンプレートをダウンロード」で取れるテンプレートにあります。\n"
-                    "export default " + json.dumps(theme, ensure_ascii=False, indent=2) + ";\n")
-            os.makedirs(d, exist_ok=True)
+            text = "export default " + json.dumps(theme, ensure_ascii=False, indent=2) + ";\n"
             with open(path, "w", encoding="utf-8") as f:
                 f.write(text)
             return web.json_response({"ok": True, "file": f"{tid}.js"})
         except Exception as e:  # noqa: BLE001
             return web.json_response({"error": str(e)}, status=500)
+
+    # The media viewer asks to open one of its files in an editor of CCA Generator. The file itself was already
+    # uploaded to the input folder by the viewer (the usual upload of ComfyUI); text comes in the request.
+    # One request waits here (10 minutes) until a CCA panel takes it, so it also works when the page is opened later.
+    @routes.post("/cca_viewer/open_request")
+    async def cca_viewer_open_request(request):
+        try:
+            data = await request.json()
+            target = str(data.get("target") or "")
+            if target not in ("image", "video", "text", "work"):
+                raise ValueError(tr("開く画面の種類が正しくありません"))
+            item = {"id": secrets.token_hex(8), "ts": time.time(), "target": target,
+                    "value": str(data.get("value") or "")[:2048], "title": str(data.get("title") or "")[:300],
+                    "pdf": bool(data.get("pdf")), "sid": str(data.get("sid") or "")[:200], "wid": str(data.get("wid") or "")[:200],
+                    "text": str(data.get("text") or "")[:20_000_000] if target == "text" else ""}
+            _OPEN_REQ["item"] = item
+            from server import PromptServer
+            ps = PromptServer.instance
+            clients = len(getattr(ps, "sockets", {}) or {})
+            ps.send_sync("cca_generator.open_request", {"id": item["id"]})
+            return web.json_response({"ok": True, "clients": clients})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_viewer/open_request/claim")
+    async def cca_viewer_open_request_claim(request):
+        try:
+            data = await request.json()
+        except Exception:  # noqa: BLE001
+            data = {}
+        it = _OPEN_REQ.get("item")
+        if not it or time.time() - it["ts"] > 600:
+            _OPEN_REQ["item"] = None
+            return web.json_response({"item": None})
+        want = str(data.get("id") or "")
+        if want and want != it["id"]:
+            return web.json_response({"item": None})
+        _OPEN_REQ["item"] = None  # only one page opens it
+        return web.json_response({"item": it})
+
+    @routes.post("/cca_viewer/launch")
+    async def cca_viewer_launch(request):
+        try:
+            from . import viewer_launch
+            data = await request.json()
+            loop = asyncio.get_running_loop()
+            return web.json_response(await loop.run_in_executor(None, lambda: viewer_launch.launch(data)))
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
 
     @routes.get("/cca_generator/i18n")
     async def cca_generator_i18n(request):
@@ -312,7 +474,6 @@ def register_routes():
 
     @routes.post("/cca_generator/imgedit/save")
     async def cca_generator_imgedit_save(request):
-        # 画像編集: 「画像の保存先」(prefix)のフォルダに「元の名前_edit.png」で保存(あれば _edit_1、_edit_2 …)
         try:
             form = await request.post()
             f = form.get("image")
@@ -322,7 +483,6 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
-    # ---------------------------------------------------------------- 入れた画像・動画(input は使わず、保存先に保存する)
     @routes.post("/cca_generator/upload")
     async def cca_generator_upload(request):
         try:
@@ -338,7 +498,6 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
-    # 結果の画像などを、入力画像のプルダウンの選択肢(最近の画像)に入れる
     @routes.post("/cca_generator/remember_image")
     async def cca_generator_remember_image(request):
         try:
@@ -348,7 +507,6 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
-    # 処理が終わったら、作業用の画像(temp/cca_edit)と結果の画像(temp の PreviewImage)を消す
     @routes.post("/cca_generator/temp_cleanup")
     async def cca_generator_temp_cleanup(request):
         try:
@@ -357,7 +515,6 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
-    # ---------------------------------------------------------------- 一時保存(動画編集・画像編集)
     @routes.get("/cca_generator/history")
     async def cca_generator_history_list(request):
         try:
@@ -379,7 +536,6 @@ def register_routes():
             except ValueError:
                 info = {}
             loop = asyncio.get_running_loop()
-            # レイヤーの画像(第24版の画像編集): file:L<id>.png
             files = {k[5:]: blob(k) for k in form.keys() if k.startswith("file:")}
             item = await loop.run_in_executor(None, lambda: history.save(
                 form.get("kind", ""), form.get("data") or "{}", name=form.get("name", ""), auto=form.get("auto") == "1",
@@ -405,7 +561,6 @@ def register_routes():
         ctype = "image/jpeg" if path.endswith(".jpg") else "image/png"
         return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "no-store"})
 
-    # ---- 第25版: 全設定の書き出し / 読み込み(サーバー側の分。ブラウザ側の分は web/cca_settings.js が足す)
     @routes.get("/cca_generator/settings/export")
     async def cca_generator_settings_export(request):
         try:
@@ -414,7 +569,6 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
-    # 外部 API の認証キー(状態の確認・作る・自分で決める・外す)。キーそのものは保存せず、作った直後の返事でだけ見せる
     @routes.get("/cca_generator/settings/api_key")
     async def cca_generator_api_key_status(request):
         return web.json_response({"ok": True, **store.api_key_status()})
@@ -450,7 +604,6 @@ def register_routes():
 
     @routes.post("/cca_generator/settings/styles_csv")
     async def cca_generator_settings_styles_csv(request):
-        """第28版: Forge / A1111 の styles.csv(ファイルの中身そのもの)を、読み込める設定の形にして返す(まだ保存はしない)"""
         try:
             from . import settings_io
             raw = await request.content.read(settings_io.STYLES_MAX_BYTES + 1)
@@ -485,7 +638,6 @@ def register_routes():
 
     @routes.get("/cca_generator/videoedit/media")
     async def cca_generator_videoedit_media(request):
-        # 動画編集: 選べる動画・画像と、文字に使うフォント
         try:
             font = videoedit.find_font()
             return web.json_response({**videoedit.media_list(), "font": os.path.basename(font) if font else None,
@@ -495,7 +647,6 @@ def register_routes():
 
     @routes.get("/cca_generator/videoedit/fonts")
     async def cca_generator_videoedit_fonts(request):
-        # 文字に使えるフォント(この PC のフォントと、フォントのフォルダのフォント)。初回は少し時間がかかるので別のスレッドで
         try:
             refresh = request.query.get("refresh") == "1"
             loop = asyncio.get_running_loop()
@@ -509,7 +660,6 @@ def register_routes():
 
     @routes.get("/cca_generator/videoedit/font_file")
     async def cca_generator_videoedit_font_file(request):
-        # プレビューで同じフォントを使うため。一覧にあるフォントだけを返す
         f = videoedit.font_entry(request.query.get("key", ""))
         if not f:
             return _bad("フォントが見つかりません")
@@ -529,7 +679,6 @@ def register_routes():
 
     @routes.post("/cca_generator/videoedit/gfont")
     async def cca_generator_videoedit_gfont(request):
-        # Google Fonts のフォントを fonts/google に入れる
         try:
             data = await request.json()
             loop = asyncio.get_running_loop()
@@ -540,7 +689,6 @@ def register_routes():
 
     @routes.get("/cca_generator/videoedit/styles")
     async def cca_generator_videoedit_styles(request):
-        # 文字の書式のテンプレート(おすすめ ★ と保存したもの)
         try:
             return web.json_response(videoedit.text_style_list())
         except Exception as e:  # noqa: BLE001
@@ -567,7 +715,6 @@ def register_routes():
 
     @routes.get("/cca_generator/watermarks")
     async def cca_generator_watermarks(request):
-        # 透かしの画像(user/default/cca_generator/watermarks)
         try:
             return web.json_response({"items": videoedit.watermark_list()})
         except Exception as e:  # noqa: BLE001
@@ -587,7 +734,6 @@ def register_routes():
 
     @routes.get("/cca_generator/watermarks/file")
     async def cca_generator_watermarks_file(request):
-        # 透かしの画像(一覧・プレビュー用)
         try:
             path = videoedit._watermark_path(request.query.get("name", ""))
         except Exception as e:  # noqa: BLE001
@@ -610,7 +756,6 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
-    # 第26版: 音の大きさの一覧(動画編集のタイムラインの波形・音量メーター)
     @routes.get("/cca_generator/videoedit/peaks")
     async def cca_generator_videoedit_peaks(request):
         try:
@@ -646,7 +791,6 @@ def register_routes():
 
     @routes.get("/cca_generator/loras")
     async def cca_generator_loras(request):
-        # LoRA エクスプローラ(ローカル): LoRA の一覧と、プレビュー画像の有無
         try:
             return web.json_response({"ok": True, "items": [{"name": n, "preview": _lora_preview_path(n) is not None} for n in _lora_names()]})
         except Exception as e:  # noqa: BLE001
@@ -655,7 +799,7 @@ def register_routes():
     @routes.get("/cca_generator/lora_preview")
     async def cca_generator_lora_preview(request):
         name = request.query.get("name", "")
-        if name not in set(_lora_names()):  # 一覧にある名前だけ(任意のパスは読ませない)
+        if name not in set(_lora_names()):
             return web.Response(status=404)
         path = _lora_preview_path(name)
         if not path:
@@ -664,7 +808,6 @@ def register_routes():
 
     @routes.get("/cca_generator/lora_info")
     async def cca_generator_lora_info(request):
-        # ⓘ: LoRA の詳細(ファイルの大きさ・学習時の情報・トリガーワード)
         name = request.query.get("name", "")
         full = folder_paths.get_full_path("loras", name) if name in set(_lora_names()) else None
         if not full:
@@ -676,7 +819,6 @@ def register_routes():
 
     @routes.post("/cca_generator/lora_delete")
     async def cca_generator_lora_delete(request):
-        # LoRA のファイルを削除する(一覧にある名前だけ)。隣の情報ファイル(.json)とプレビュー画像も一緒に消す
         try:
             name = str((await request.json()).get("name") or "")
             full = folder_paths.get_full_path("loras", name) if name in set(_lora_names()) else None
@@ -735,8 +877,6 @@ def register_routes():
 
     @routes.get("/cca_generator/choices")
     async def cca_generator_choices(request):
-        # モデル一覧だけを読み直す(ページの再読み込み不要)。ComfyUI の一覧キャッシュは
-        # 「後から作られたフォルダ」を見逃すことがあるため、ここで捨ててから数え直す
         try:
             model_dirs.invalidate_all()
             return web.json_response(choice_lists())
@@ -786,7 +926,6 @@ def register_routes():
 
     @routes.post("/cca_generator/open_output")
     async def cca_generator_open_output(request):
-        # 生成した画像・動画のフォルダを開く(ファイルを選んだ状態で)
         try:
             data = await request.json()
             path = addons.open_output(data.get("filename", ""), data.get("subfolder", ""), data.get("type", "output"))
@@ -818,7 +957,6 @@ def register_routes():
 
     @routes.post("/cca_generator/pick_folder")
     async def cca_generator_pick_folder(request):
-        # フォルダを選ぶ画面を開く(モデルフォルダ・画像/動画フォルダの追加用)
         try:
             data = await request.json()
             path = await media_dirs.pick_folder(data.get("initial") or "", data.get("title") or "")
@@ -828,7 +966,6 @@ def register_routes():
 
     @routes.get("/cca_generator/file_check")
     async def cca_generator_file_check(request):
-        # 選んだファイルが壊れていないか(.safetensors の見出しと大きさを比べる)。画像編集の「オブジェクト除去」の前に使う
         from .panel import KNOWN_BROKEN, file_problem
         kind = request.query.get("kind", "")
         name = request.query.get("name", "")
@@ -852,20 +989,17 @@ def register_routes():
             return _bad("kind が不正です")
         info = model_dirs.info().get(kind)
         if not info["paths"]:
-            # 実在するフォルダが無いときは ComfyUI 標準の場所を 1 つだけ案内する(開くときに作る)
             try:
                 first = folder_paths.get_folder_paths(kind)[0]
                 info = {**info, "paths": [{"path": first, "registered": first, "custom": False,
                                             "source": "default", "real": "", "count": 0}]}
             except Exception:
                 pass
-        # 実体のパス(リンクの先)で、モデルファイルの多い順(= 実際に使っている場所が先)
         return web.json_response({"kind": kind, "label": info["label"], "folders": info["paths"],
                                   "links": links_for(name, kind)})
 
     @routes.get("/cca_generator/edit_format")
     async def cca_generator_edit_format(request):
-        # MOSS Edit: 「自動」のときにどの形式で読むか(パネルに表示する)
         try:
             info = edit_format_info(request.query.get("format", ""), request.query.get("name", ""))
         except Exception as e:  # noqa: BLE001
@@ -881,7 +1015,6 @@ def register_routes():
             return _bad(e)
         return web.json_response({"ok": True, "name": name})
 
-    # 第42版: 声・音楽を作る小さな処理(prompt)。保存先の %date% などはここで置き換える
     @routes.post("/cca_generator/audio/prompt")
     async def cca_generator_audio_prompt(request):
         try:
@@ -920,7 +1053,6 @@ def register_routes():
             return _bad(e)
         return web.json_response({"ok": True, "restored": n})
 
-    # ---- 第29版: ワイルドカード(__名前__)と、複数画像タイル生成のまとめ
     @routes.get("/cca_generator/wildcards")
     async def cca_generator_wildcards(request):
         try:
@@ -976,6 +1108,19 @@ def register_routes():
             return _bad(e)
         return web.json_response({"ok": True})
 
+    @routes.get("/cca_generator/ms_data")
+    async def cca_generator_ms_data(request):
+        return web.json_response({"ok": True, **store.ms_data(request.query.get("part") == "prefs")})
+
+    @routes.post("/cca_generator/ms_data")
+    async def cca_generator_ms_data_save(request):
+        try:
+            data = await request.json()
+            store.save_ms_data(data)
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+        return web.json_response({"ok": True})
+
     @routes.post("/cca_generator/preset/delete")
     async def cca_generator_delete_preset(request):
         try:
@@ -985,7 +1130,14 @@ def register_routes():
             return _bad(e)
         return web.json_response({"ok": True, "deleted": existed})
 
-    try:  # 外部から生成を頼む API(api.py)
+    try:
+        from . import story
+        story.register(routes, web)
+        from . import shelf
+        shelf.register(routes, web)
+    except Exception as e:  # noqa: BLE001
+        print(f"[CCA Generator] ストーリーメイカーを登録できませんでした: {e}")
+    try:
         from . import api
         api.register(routes, web)
     except Exception as e:  # noqa: BLE001

@@ -1,18 +1,10 @@
-"""ワークフロー(サブグラフ入り)を、ComfyUI の API 形式(prompt)に変換する。
-
-画面を開かずに、同じ処理を流すための部分(api.py が使う)。example_workflows の中身を読み、
-サブグラフを展開して、つなぎ(リンク)を直接の参照にする。
-- バイパスされたノードは、同じ型の入力をそのまま渡す / ミュートされたノードは無いものとして扱う
-- 出力ノード(画像の保存 / 動画の保存)から辿れるノードだけを残す
-- パネル(CCAGeneratorPanel)の入力は呼び出し側で入れる(キュー投入時に split.py が役割ごとに分ける)
-"""
 import json
 import os
 
 PANEL = "CCAGeneratorPanel"
 OUTPUTS = (("image", "CCASaveImage"), ("video", "SaveVideo"))
 LINK_KEYS = ("id", "origin_id", "origin_slot", "target_id", "target_slot", "type")
-SUB_IN, SUB_OUT = -10, -20  # サブグラフの入口 / 出口を表す ID
+SUB_IN, SUB_OUT = -10, -20
 WORKFLOW = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), "example_workflows", "cca_generator_workflow_en.json")
 
 
@@ -44,12 +36,11 @@ class _Flat:
         return self.kids[fid]
 
     def src(self, ctx, lid):
-        """リンクの出どころ → [ノード ID, 出力番号](たどれなければ None)"""
         l = ctx["links"].get(lid)
         return None if l is None else self.out_ref(ctx, l["origin_id"], l["origin_slot"])
 
     def out_ref(self, ctx, nid, slot):
-        if nid == SUB_IN:  # サブグラフの入力 → 外側でつながっている先
+        if nid == SUB_IN:
             ins = ((ctx["inst"] or {}).get("inputs")) or []
             if slot >= len(ins) or ins[slot].get("link") is None:
                 return None
@@ -98,7 +89,7 @@ class _Flat:
             if i.get("link") is None:
                 continue
             r = self.src(ctx, i["link"])
-            if r is not None:  # たどれない所は、ウィジェットの値(あれば)のままにする
+            if r is not None:
                 ent["inputs"][i["name"]] = r
         return fid
 
@@ -122,7 +113,6 @@ _cache = {}
 
 
 def template(kind):
-    """kind(image / video)の prompt の写しとパネルの ID。ワークフローは最初の 1 回だけ読む"""
     if not _cache:
         with open(WORKFLOW, encoding="utf-8") as fp:
             _cache.update(build(json.load(fp)))

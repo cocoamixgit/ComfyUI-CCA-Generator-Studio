@@ -1,6 +1,6 @@
-# RMVPE(声の高さの推定)。RVC-Project/Retrieval-based-Voice-Conversion-WebUI の infer/rmvpe.py(MIT License、同じフォルダの LICENSE)から、
-# ネットワークの部分のもとは Dream-High/RMVPE(Apache License 2.0、LICENSE-RMVPE)。このファイルは変更しています:
-# 推論に使う部分だけを取り出したもの。librosa の代わりに torchaudio のメルフィルタを使い、CUDA Graph・ONNX の分岐は外している
+# RMVPE pitch estimation, from infer/rmvpe.py in RVC-Project/Retrieval-based-Voice-Conversion-WebUI (MIT License, see LICENSE in this folder).
+# The network is originally from Dream-High/RMVPE (Apache License 2.0, see LICENSE-RMVPE).
+# Modified: inference parts only; torchaudio mel filters instead of librosa; CUDA Graph and ONNX paths removed.
 import numpy as np
 import torch
 import torch.nn as nn
@@ -265,7 +265,7 @@ class MelSpectrogram(torch.nn.Module):
     def __init__(self, n_mel_channels, sampling_rate, win_length, hop_length, n_fft=None, mel_fmin=0, mel_fmax=None, clamp=1e-5):
         super().__init__()
         n_fft = win_length if n_fft is None else n_fft
-        # librosa.filters.mel(htk=True, norm="slaney") と同じ
+        # Same as librosa.filters.mel(htk=True, norm="slaney")
         fb = torchaudio.functional.melscale_fbanks(n_fft // 2 + 1, float(mel_fmin), float(mel_fmax or sampling_rate / 2), n_mel_channels,
                                                    sampling_rate, norm="slaney", mel_scale="htk")
         self.register_buffer("mel_basis", fb.T.contiguous().float())

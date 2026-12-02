@@ -1,21 +1,18 @@
-// CCA Generator: モデルの選び方・ライセンスの画面
-// - この種別のファイル: 種類(dev / distilled・bf16 / int8 / nvfp4 など)・向いている使い方・大きさ・ライセンス(商用の可否)・
-//   この PC に入っているか。入っていれば「これを使う」、無ければ入手先へ
-// - 全種別のライセンス: 種別を選ぶ前に、商用で使えるかを見比べる
-// - 用語: bf16 / int8 / nvfp4 / dev / distilled など
-// データはサーバーの spec.model_guide(model_guide.py)。生成パネル(cca_ui.js)から openModelGuide() で開く。
+import { T } from "./cca_i18n.js";
+import { api } from "../../scripts/api.js";
+import { postJob } from "./cca_story.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const BADGE = { ok: "商用可", cond: "条件付き", out: "生成物のみ商用可", no: "非商用のみ", unknown: "不明" };
 const FIELD_LABEL = {
   unet_name: "拡散モデル", ckpt_name: "チェックポイント", clip_name: "テキストエンコーダー", vae_name: "VAE",
   wan_high_unet: "拡散モデル(High-Noise)", wan_low_unet: "拡散モデル(Low-Noise)", turbo_lora_name: "Turbo LoRA",
-  // 第42版: 声・音楽(追加ノードが初めて使うときに自動でダウンロードするもの)と ACE-Step の言語モデル
   clip_name_2: "テキストエンコーダー 2・言語モデル(LM)", tts_model: "声のモデル(自動でダウンロード)",
   lipsync_model: "リップシンクのモデル(自動でダウンロード)", rvc_model: "RVC の部品(自動でダウンロード)", music_model: "曲のモデル(自動でダウンロード)",
+  audio_vae_name: "音声 VAE", turbo_lora_low_name: "Turbo LoRA(Low-Noise)", prism_audio_unet: "音声のモデル", prism_bridge_unet: "映像と音声をつなぐモデル",
 };
 const LIST_OF = { unet_name: "unets", wan_high_unet: "unets", wan_low_unet: "unets", ckpt_name: "ckpts", clip_name: "clips",
-  vae_name: "vaes", turbo_lora_name: "loras", clip_name_2: "clips" };
+  vae_name: "vaes", turbo_lora_name: "loras", clip_name_2: "clips", audio_vae_name: "vaes", turbo_lora_low_name: "loras", prism_audio_unet: "unets", prism_bridge_unet: "unets" };
 
 let ui = null;
 let ctx = null;
@@ -97,7 +94,7 @@ function close() { ui?.classList.remove("open"); }
 function licBox(spec, key, extra = "") {
   const l = spec.model_guide.licenses[key];
   if (!l) return "";
-  return `<div class="licbox">${licBadge(spec, key)} <b>${esc(l.name)}</b> — ${esc(l.short)}<div class="dt">${esc(l.detail)}</div>`
+  return `<div class="licbox">${licBadge(spec, key)} <b>${esc(l.name)}</b> — ${esc(T(l.short))}<div class="dt">${esc(T(l.detail))}</div>`
     + `${l.url ? ` <a href="${esc(l.url)}" target="_blank" rel="noopener noreferrer">ライセンスの本文</a>` : ""}${extra ? `<br>${esc(extra)}` : ""}</div>`;
 }
 
@@ -121,26 +118,28 @@ function renderFiles() {
     grp.rows.push(r);
   }
   for (const grp of groups) {
-    html += `<h4>${esc(FIELD_LABEL[grp.field] || grp.field)}</h4><table><tr><th>種類</th><th>ファイル名</th><th>向いている使い方</th><th>大きさ</th><th>ライセンス</th><th>この PC</th><th></th></tr>`;
+    html += `<h4>${esc((ti.labels?.["*"] || {})[grp.field] || FIELD_LABEL[grp.field] || grp.field)}</h4><table><tr><th>種類</th><th>ファイル名</th><th>向いている使い方</th><th>大きさ</th><th>ライセンス</th><th>この PC</th><th></th></tr>`;
     for (const r of grp.rows) {
       const i = g.rows.indexOf(r);
       const lic = r.license || (r.types && r.types.every((t) => spec.types_info[t]) ? spec.types_info[r.types[0]].license : ti.license) || g.license;
       const placeholder = r.file.startsWith("(");
-      const have = placeholder ? null : findInstalled(ti.lists?.[r.field] || spec.choices?.[LIST_OF[r.field]], r.file); // 種別だけの選択肢(SenseNova のモデル)
-      const dl = ti.downloaded?.[r.file]; // 自動でダウンロードする選択肢(HF | …): true 済み / false まだ
-      const cur = dl !== undefined ? values[r.field] === r.file && (!r.types || r.types.includes(type))
+      const have = placeholder ? null : findInstalled(ti.lists?.[r.field] || spec.choices?.[LIST_OF[r.field]], r.file);
+      const dl = ti.downloaded?.[r.file];
+      const cur = r.auto ? false : dl !== undefined ? values[r.field] === r.file && (!r.types || r.types.includes(type))
         : have && values[r.field] && base(values[r.field]) === base(have) && (!r.types || r.types.includes(type));
       const otherType = r.types && !r.types.includes(type) ? r.types[0] : null;
       const star = r.star && (!r.types || r.types.includes(type));
       let act = "";
       if (r.ok === false) act = '<span class="miss">このパネルでは向きません</span>';
       else if (placeholder) act = `<a href="${esc(r.src || g.source)}" target="_blank" rel="noopener noreferrer">探す</a>`;
+      else if (r.auto && have) act = '<span class="miss">自動で使います</span>';
       else if (have && !cur) act = `<button class="pri" data-use="${i}">${otherType ? `「${esc(otherType)}」にして使う` : "これを使う"}</button>`;
+      else if (dl === false) act = `<button class="pri" data-hf="${i}">ダウンロードする</button>`;
       else if (!have) act = `<a href="${esc(r.src || g.source)}" target="_blank" rel="noopener noreferrer">入手先</a>`;
       html += `<tr class="${cur ? "cur" : ""}${r.ok === false ? " ng" : ""}"><td><span class="tag">${star ? '<span class="star">★</span> ' : ""}${esc(r.tag)}</span>`
         + `${otherType ? `<span class="other">種別「${esc(r.types.join(" / "))}」用</span>` : ""}</td>`
         + `<td class="fn">${esc(r.file)}</td><td>${esc(r.use)}${r.how ? `<div class="how">${esc(r.how)}</div>` : ""}</td><td>${r.size ? `${r.size.toFixed(1)} GB` : ""}</td>`
-        + `<td>${licBadge(spec, lic)}</td><td>${dl !== undefined ? (dl ? '<span class="have">✓ ダウンロード済み</span>' : '<span class="miss">未ダウンロード(生成すると自動で入る)</span>') + (cur ? '<br><span class="have">使用中</span>' : "")
+        + `<td>${licBadge(spec, lic)}</td><td>${dl !== undefined ? (dl ? '<span class="have">✓ ダウンロード済み</span>' : '<span class="miss">未ダウンロード</span>') + (cur ? '<br><span class="have">使用中</span>' : "")
           : placeholder ? "" : cur ? '<span class="have">使用中</span>' : have ? '<span class="have">✓ 入っている</span>' : '<span class="miss">入っていない</span>'}</td><td>${act}</td></tr>`;
     }
     html += "</table>";
@@ -160,9 +159,17 @@ function renderAll() {
     html += `<tr class="${t === ctx.type ? "cur" : ""}"><td><b>${esc(t)}</b></td><td>${licBadge(spec, ti.license)}</td><td>${esc(l.name || "")}</td>`
       + `<td>${esc(l.short || "")}${g.note ? `<br><span class="miss">${esc(g.note)}</span>` : ""}</td></tr>`;
   }
+  const TXT_LIC = { "Apache-2.0": "apache", "MIT": "mit", "AGPL-3.0": "agpl3" };
+  (spec.model_guide.text || []).forEach((x, n) => {
+    const key = x.lic || TXT_LIC[x.license] || "", l = spec.model_guide.licenses[key] || {};
+    html += `<tr${n ? "" : ' id="cca-mg-text"'}><td><b>${esc(T(x.name))}</b></td><td>${key ? licBadge(spec, key) : ""}</td><td>${esc(l.name || x.license || "")}</td>`
+      + `<td>${esc(T(l.short || ""))}<br><span class="miss">${[T(x.use), x.vram ? `${T("必要な PC")}: ${T(x.vram)}` : "", x.get ? T(x.get) : "", x.note ? T(x.note) : ""].filter(Boolean).map(esc).join("<br>")}</span>`
+      + `${x.src ? `<br><a href="${esc(x.src)}" target="_blank" rel="noopener noreferrer">${esc(T("配布元"))}</a>` : ""}</td></tr>`;
+  });
   html += "</table>";
   html += "<h4>ライセンスの要点</h4>";
-  const used = [...new Set(spec.types.map((t) => spec.types_info[t].license).concat(["hunyuan"]))];
+   html += `<p>${esc(T("商用で利用する場合などは、ライセンスを配布元の本文で改めて確かめてください。"))}</p>`;
+  const used = [...new Set(spec.types.map((t) => spec.types_info[t].license).concat(["hunyuan"], (spec.model_guide.text || []).map((x) => x.lic || TXT_LIC[x.license]).filter(Boolean)))];
   for (const k of used) html += licBox(spec, k);
   return html;
 }
@@ -183,6 +190,18 @@ function render() {
   ui.querySelector(".ft").innerHTML = `ライセンスの要約は ${esc(ctx.spec.model_guide.checked)} 時点の配布ページとライセンス本文をもとにした目安です。`
     + "ライセンスは変わることがあります。仕事で使う前に、必ず配布元のライセンス本文で確認してください(法的な助言ではありません)。";
   const g = ctx.spec.model_guide.guides[ti.guide];
+  for (const b of bd.querySelectorAll("[data-hf]")) {
+    b.onclick = async () => {
+      const r = g.rows[Number(b.dataset.hf)];
+      if (!confirm(T("{0} をダウンロードします。大きなファイルです(約 {1} GB)。空き容量を確かめてから始めてください。始めますか?", r.file, (r.size || 0).toFixed(1)))) return;
+      b.disabled = true; b.textContent = T("ダウンロード中…");
+      try {
+        await postJob("/cca_generator/hf_download", { choice: r.file }, { label: T("ダウンロードしています: {0}", r.file) });
+        for (const t of Object.values(ctx.spec.types_info || {})) if (t.downloaded && r.file in t.downloaded) t.downloaded[r.file] = true;
+        render();
+      } catch (e) { b.disabled = false; b.textContent = T("ダウンロードする"); alert(e.message); }
+    };
+  }
   for (const b of bd.querySelectorAll("[data-use]")) {
     b.onclick = async () => {
       const r = g.rows[Number(b.dataset.use)];
@@ -197,12 +216,12 @@ function render() {
   }
 }
 
-// opts: { spec, type, task, values: {欄: 値}, onUse(field, value, switchType), refresh() → {type, task, values}, tab }
 export function openModelGuide(opts) {
   if (!ui) build();
   ctx = { tab: "files", ...opts };
   ui.classList.add("open");
   render();
   ui.querySelector(".bd").scrollTop = 0;
+  if (opts?.scrollTo) ui.querySelector(`#${opts.scrollTo}`)?.scrollIntoView({ block: "start" });
   ui.focus();
 }

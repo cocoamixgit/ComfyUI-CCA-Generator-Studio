@@ -1,9 +1,3 @@
-// 言語パック
-// locales/<言語>/cca_panel.json の "strings"(日本語の文 → その言語の文)で、パネルの文字・ⓘ の説明・使い方・
-// メッセージを置き換える。元の文は日本語なので、日本語のときは何もしない。
-// - 文の中の {0} {name} などは「変わる部分」。同じ形の文(数やファイル名だけ違う)をまとめて訳せる
-// - 画面の要素(id が cca- で始まるもの)は、文字が変わるたびに自動で訳す(元の日本語を覚えておくので、言語を戻せる)
-// - 訳が無い文は日本語のまま出す(CCA_I18N.misses に溜まる)
 import { api } from "../../scripts/api.js";
 
 const JP = /[぀-ヿ㐀-䶿一-鿿！-～「-』]/;
@@ -23,7 +17,6 @@ export const choice = () => st.choice;
 export const packs = () => st.packs;
 export const onLangChange = (fn) => listeners.add(fn);
 
-// ---------------------------------------------------------------- 訳す
 function compile(strings) {
   st.exact = new Map();
   st.pats = [];
@@ -41,10 +34,10 @@ function compile(strings) {
       if (p.length > lit.length) lit = p;
       return p.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     }).join("");
-    if (!JP.test(parts.filter((p) => !/^\{[A-Za-z0-9_]+\}$/.test(p)).join(""))) continue; // 日本語の無い形は使わない(何にでも当たるため)
+    if (!JP.test(parts.filter((p) => !/^\{[A-Za-z0-9_]+\}$/.test(p)).join(""))) continue;
     st.pats.push({ re: new RegExp(`^${re}$`), names, out: v, lit, size: k.length - names.join("").length });
   }
-  st.pats.sort((a, b) => b.size - a.size); // 具体的な(長い)形から試す
+  st.pats.sort((a, b) => b.size - a.size);
 }
 function byPattern(s, depth) {
   for (const p of st.pats) {
@@ -52,8 +45,6 @@ function byPattern(s, depth) {
     const m = p.re.exec(s);
     if (!m) continue;
     const vals = {};
-    // 変わる部分も訳す(ファイル名などは、訳が無ければそのまま)。
-    // 訳せない部分が日本語やタグを含むときは、この形ではない(長い文の一部に当たっただけ)とみなす(英語と日本語が混ざらないように)
     let ok = true;
     p.names.forEach((n, i) => {
       const g = m[i + 1];
@@ -66,18 +57,16 @@ function byPattern(s, depth) {
   }
   return undefined;
 }
-// 組み合わせた文(「★ 名前」「名前 — 説明」「A / B」「名前: 値」「ファイル名(見つかりません)」など)は、
-// 区切りで分けて、日本語の部分がすべて訳せたときだけ使う
 const PREFIX = /^(★ |✓ |⚠ |— |・|▸ |→ |← |\+ |↓ |● )([\s\S]+)$/;
 const SEPS = [" — ", " / ", " ・ ", ": ", " → ", "・"];
 function byParts(s, depth) {
   let m = PREFIX.exec(s);
   if (m) { const t = lookup(m[2], depth + 1); return t === undefined ? undefined : m[1] + t; }
-  m = /^([\s\S]+?)\s*[:：]$/.exec(s); // 末尾の「:」(後ろにリンクなどが続く見出し)
+  m = /^([\s\S]+?)\s*[:：]$/.exec(s);
   if (m) { const t = lookup(m[1], depth + 1); return t === undefined ? undefined : `${t}:`; }
   m = /^\(([\s\S]+)\)$/.exec(s);
   if (m) { const t = lookup(m[1], depth + 1); return t === undefined ? undefined : `(${t})`; }
-  m = /^([\s\S]*?[^\s(])(\((?:[^()]|\([^()]*\))*\))$/.exec(s); // 末尾のかっこ
+  m = /^([\s\S]*?[^\s(])(\((?:[^()]|\([^()]*\))*\))$/.exec(s);
   if (m) {
     const a = lookup(m[1], depth + 1), b = lookup(m[2], depth + 1);
     if (a !== undefined && b !== undefined) return `${a} ${b}`;
@@ -90,7 +79,6 @@ function byParts(s, depth) {
   }
   return undefined;
 }
-// 訳を探す(見つからなければ undefined。ここでは「訳が無い」を記録しない)
 function lookup(s, depth = 0) {
   if (!JP.test(s)) return s;
   let out = st.exact.get(s);
@@ -99,7 +87,6 @@ function lookup(s, depth = 0) {
   out = byPattern(s, depth);
   if (out !== undefined) return out;
   if (s.includes("\n")) {
-    // 複数行: 行ごとに訳す(空行・日本語の無い行はそのまま)
     const lines = s.split("\n").map((l) => {
       const m = /^(\s*)([\s\S]*?)(\s*)$/.exec(l);
       const t = lookup(m[2], depth + 1);
@@ -118,7 +105,6 @@ function trText(s, quiet = false) {
   if (t === undefined) {
     if (quiet) return s;
     misses.add(m[2]);
-    // 複数行で一部だけ訳せないときは、訳せる行だけ訳す
     if (m[2].includes("\n")) {
       const r = m[1] + m[2].split("\n").map((l) => { const mm = /^(\s*)([\s\S]*?)(\s*)$/.exec(l); const x = lookup(mm[2]); if (x === undefined && JP.test(mm[2])) misses.add(mm[2]); return x === undefined ? l : mm[1] + x + mm[3]; }).join("\n") + m[3];
       st.cache.set(s, r);
@@ -131,29 +117,26 @@ function trText(s, quiet = false) {
   st.cache.set(s, r);
   return r;
 }
-// T("文"): 今の言語に訳す。T("…{0}…{1}…", a, b): 訳してから {0} {1} に値を入れる
 export function T(s, ...args) {
   let r = trText(s);
   if (args.length) r = String(r).replace(/\{(\d+)\}/g, (all, i) => (Number(i) < args.length ? String(args[Number(i)]) : all));
   return r;
 }
-// 確認・入力・お知らせのダイアログ(ブラウザ標準)も訳す
 export const confirm = (msg) => window.confirm(T(msg));
 export const alert = (msg) => window.alert(T(msg));
 export const prompt = (msg, def) => window.prompt(T(msg), def);
 
-// ---------------------------------------------------------------- 画面の要素を訳す(元の文を覚えておく)
-const origText = new WeakMap(); // テキスト → 元の日本語
-const setText = new WeakMap(); // テキスト → 訳して入れた文
-const origAttr = new WeakMap(); // 要素 → {属性: 元の日本語}
-const setAttr = new WeakMap(); // 要素 → {属性: 訳して入れた文}
-const origHtml = new WeakMap(); // 文中に太字などがある段落 → 元の HTML
+const origText = new WeakMap();
+const setText = new WeakMap();
+const origAttr = new WeakMap();
+const setAttr = new WeakMap();
+const origHtml = new WeakMap();
 const setHtml = new WeakMap();
 const roots = new Set();
 
 function trTextNode(n) {
   const v = n.nodeValue;
-  if (setText.get(n) === v) return; // 自分で入れた文
+  if (setText.get(n) === v) return;
   if (!JP.test(v)) { origText.delete(n); return; }
   origText.set(n, v);
   const t = trText(v);
@@ -170,7 +153,6 @@ function trAttr(el, a) {
   const t = trText(v);
   if (t !== v) { sa[a] = t; setAttr.set(el, sa); el.setAttribute(a, t); } else delete sa[a];
 }
-// 太字・改行・コードなどが混ざった短い段落は、まとめて 1 つの文として訳す
 function isMixed(el) {
   let txt = false, inl = false;
   for (const c of el.childNodes) {
@@ -185,7 +167,7 @@ function trMixed(el) {
   const html = el.innerHTML;
   if (setHtml.get(el) === html) return true;
   const t = trText(html, true);
-  if (t === html) return false; // まとめての訳が無い → 文字ごとに訳す
+  if (t === html) return false;
   origHtml.set(el, html);
   el.innerHTML = t;
   setHtml.set(el, el.innerHTML);
@@ -193,12 +175,11 @@ function trMixed(el) {
 }
 function trEl(el) {
   if (SKIP.has(el.tagName) || el.hasAttribute("data-no-i18n")) {
-    // 入力欄は中身(入力した文)を訳さず、説明(placeholder・title)だけ訳す
     if (["INPUT", "IMG", "TEXTAREA"].includes(el.tagName)) for (const a of ATTRS) trAttr(el, a);
     return;
   }
   for (const a of ATTRS) if (el.hasAttribute(a)) trAttr(el, a);
-  if (el.tagName === "OPTION" && !el.hasAttribute("value")) el.setAttribute("value", el.textContent); // 値は日本語のまま
+  if (el.tagName === "OPTION" && !el.hasAttribute("value")) el.setAttribute("value", el.textContent);
   if (isMixed(el) && trMixed(el)) return;
   for (const c of [...el.childNodes]) {
     if (c.nodeType === 3) trTextNode(c);
@@ -212,7 +193,6 @@ function trNode(n) {
   if (n.nodeType === 3) trTextNode(n);
   else if (n.nodeType === 1) trEl(n);
 }
-// 言語を変えたとき: 覚えておいた元の日本語から訳し直す
 function restore(el) {
   if (origHtml.has(el) && setHtml.get(el) === el.innerHTML) {
     el.innerHTML = origHtml.get(el); setHtml.delete(el); origHtml.delete(el);
@@ -252,15 +232,13 @@ function watchBody() {
     for (const r of [...roots]) if (!r.isConnected) roots.delete(r);
   }).observe(document.body, { childList: true });
 }
-// パネルの外(ノードの上の欄など)に出す要素も訳す
 export function watch(el) { if (el) watchRoot(el); }
 
-// ---------------------------------------------------------------- 読み込み・切り替え
 async function comfyLocale() {
   try {
     const r = await api.fetchApi("/settings/Comfy.Locale", { cache: "no-store" });
     if (r.ok) { const v = await r.json(); if (typeof v === "string" && v) return v; }
-  } catch { /* 取れなければブラウザの言語 */ }
+  } catch { }
   return navigator.language || "en";
 }
 function apply(data) {
@@ -283,13 +261,11 @@ async function fetchPack(body) {
   return r.json();
 }
 export const ready = (async () => {
-  // 読めなくても(4 秒で打ち切り)日本語のまま動く
   const timeout = new Promise((_, ng) => setTimeout(() => ng(new Error("timeout")), 4000));
   try { apply(await Promise.race([fetchPack(), timeout])); } catch (e) { console.warn("[CCA Generator] 言語パックを読めませんでした:", e); }
   if (document.body) watchBody();
   else window.addEventListener("DOMContentLoaded", watchBody, { once: true });
 })();
-// 言語を選ぶ("auto" = ComfyUI の言語設定に合わせる)
 export async function setChoice(c) {
   const data = await fetchPack({ choice: c });
   for (const r of roots) restore(r);
@@ -298,7 +274,6 @@ export async function setChoice(c) {
   for (const fn of listeners) { try { fn(st.lang); } catch (e) { console.error(e); } }
   return st.lang;
 }
-// ComfyUI の言語設定を変えたとき(「自動」なら合わせる)
 export async function recheck() {
   if (st.choice !== "auto") return;
   const data = await fetchPack();

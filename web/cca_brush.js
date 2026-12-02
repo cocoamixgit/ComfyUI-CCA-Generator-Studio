@@ -1,12 +1,9 @@
-// お絵描きのブラシ: ブラシの先(形・硬さ・丸み・角度)を点として、線に沿って間隔ごとに置き、なぞる間の濃さを
-// 「流量」で少しずつ「不透明度」まで近づける(重ねても上限を超えない)。ばらつき・散らばり・質感・筆圧・手振れ補正。
-// ブラシの一覧(パレット)と、選んだブラシの設定の欄もここで作る。設定はブラシごとにこのブラウザに覚える
+import "./cca_dbg.js";
 import { T } from "./cca_i18n.js";
 
 const LS = "cca_generator.imgedit.brushes";
 const BASE = { shape: "round", size: 12, opacity: 100, flow: 100, hardness: 90, spacing: 8, roundness: 100, angle: 0, follow: false,
   sizeJit: 0, angleJit: 0, scatter: 0, texture: "none", texAmt: 0, bleed: 0, pSize: true, pOpacity: false, minSize: 15, smooth: 15 };
-// [id, 名前, 既定からの違い]
 export const BRUSH_PRESETS = [
   ["pen", "丸ペン", { size: 12, hardness: 95, spacing: 5 }],
   ["ink", "インクペン", { size: 8, hardness: 100, spacing: 3, minSize: 5, smooth: 45 }],
@@ -24,7 +21,6 @@ export const BRUSH_PRESETS = [
   ["leaves", "葉", { shape: "leaf", size: 24, hardness: 100, spacing: 110, sizeJit: 30, angleJit: 50, scatter: 55, follow: true, pSize: false }],
   ["dots", "点々", { shape: "round", size: 14, hardness: 100, spacing: 220, sizeJit: 35, scatter: 40, pSize: false }],
 ];
-// 設定の欄: [キー, 名前, 種類(数: [最小, 最大] / sel: 選択肢 / ck: チェック)]
 const FIELDS = [
   ["shape", "先の形", "sel", [["round", "丸"], ["bristle", "筆の毛"], ["spray", "スプレー"], ["star", "星"], ["heart", "ハート"], ["leaf", "葉"]]],
   ["size", "太さ(px)", [1, 400]],
@@ -54,15 +50,13 @@ const TIPS = {
   bleed: "なぞって離したあと、塗った所がまわりへにじみ、ふちが少し濃くなる(水彩のように)",
 };
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
-let saved = (() => { try { const o = JSON.parse(localStorage.getItem(LS) || "null"); if (o && typeof o === "object") return { cur: String(o.cur || "pen"), set: o.set && typeof o.set === "object" ? o.set : {} }; } catch { /* 既定 */ } return { cur: "pen", set: {} }; })();
-const save = () => { try { localStorage.setItem(LS, JSON.stringify(saved)); } catch { /* 覚えなくても使える */ } };
+let saved = (() => { try { const o = JSON.parse(localStorage.getItem(LS) || "null"); if (o && typeof o === "object") return { cur: String(o.cur || "pen"), set: o.set && typeof o.set === "object" ? o.set : {} }; } catch { } return { cur: "pen", set: {} }; })();
+const save = () => { try { localStorage.setItem(LS, JSON.stringify(saved)); } catch { } };
 const preset = (id) => BRUSH_PRESETS.find((p) => p[0] === id) || BRUSH_PRESETS[0];
 export const brushOf = (id) => { const p = preset(id); return { ...BASE, ...p[2], ...(saved.set[p[0]] || {}), id: p[0], name: p[1] }; };
 export const curBrush = () => brushOf(saved.cur);
 
-// ---------------------------------------------------------------- 乱数(なぞる 1 回ごとに決まった並び)
 const rng = (a) => () => { a |= 0; a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
-// ---------------------------------------------------------------- ブラシの先(濃さ 0〜1 の四角)。形・大きさ・角度ごとに作って覚える
 function shapePath(g, kind, r) {
   if (kind === "star") {
     for (let i = 0; i < 10; i++) { const a = (i * Math.PI) / 5 - Math.PI / 2, rr = i % 2 ? r * 0.45 : r; i ? g.lineTo(Math.cos(a) * rr, Math.sin(a) * rr) : g.moveTo(Math.cos(a) * rr, Math.sin(a) * rr); }
@@ -90,7 +84,7 @@ function tipOf(B, d, ang, fx, fy, variant) {
   g.fillStyle = "#fff";
   if (B.shape === "round") {
     const hd = Math.min(0.999, B.hardness / 100);
-    if (hd < 0.98) { // 硬さ: 外側をなめらかに薄くする
+    if (hd < 0.98) {
       const gr = g.createRadialGradient(0, 0, 0, 0, 0, r);
       for (let i = 0; i <= 16; i++) { const s = i / 16, u = s <= hd ? 0 : (s - hd) / (1 - hd); gr.addColorStop(s, `rgba(255,255,255,${(1 - u * u * (3 - 2 * u)).toFixed(4)})`); }
       g.fillStyle = gr;
@@ -111,7 +105,6 @@ function tipOf(B, d, ang, fx, fy, variant) {
   tips.set(key, t);
   return t;
 }
-// ---------------------------------------------------------------- 質感(つながる 256×256 の模様。0〜1)
 const texs = {};
 function texture(kind) {
   if (texs[kind]) return texs[kind];
@@ -126,20 +119,17 @@ function texture(kind) {
       out[y * N + x] += v * amp;
     }
   }
-  for (let i = 0; i < out.length; i++) { const v = out[i]; out[i] = kind === "fine" ? 0.35 + 0.65 * v : kind === "streak" ? Math.min(1, Math.max(0, (v - 0.36) / 0.2)) : Math.min(1, Math.max(0, (v - 0.32) / 0.36)); } // 画用紙: くぼみ(塗れない所)をはっきり / ろう: 筋の切れ目をはっきり
+  for (let i = 0; i < out.length; i++) { const v = out[i]; out[i] = kind === "fine" ? 0.35 + 0.65 * v : kind === "streak" ? Math.min(1, Math.max(0, (v - 0.36) / 0.2)) : Math.min(1, Math.max(0, (v - 0.32) / 0.36)); }
   return (texs[kind] = out);
 }
-// 質感の掛け具合(1 = そのまま)
 export function texMul(B, x, y) {
   if (!B || B.texture === "none" || !B.texAmt) return 1;
   return 1 - (B.texAmt / 100) * (1 - texture(B.texture)[(y & 255) * 256 + (x & 255)]);
 }
-// ---------------------------------------------------------------- なぞる 1 回分
 export function newStroke(w, h, B, seed = (Math.random() * 1e9) | 0) {
   return { buf: new Float32Array(w * h), w, h, B, box: null, rem: 0, R: rng(seed), seed, dir: 0 };
 }
 const diam = (B, pr) => B.size * (B.pSize ? B.minSize / 100 + (1 - B.minSize / 100) * pr : 1);
-// 点を 1 つ置く(濃さは「不透明度 × 筆圧」に向けて「流量」ずつ近づける)
 export function strokeDab(S, x, y, pr = 1) {
   const B = S.B, dir = S.dir;
   let d = diam(B, pr);
@@ -148,7 +138,7 @@ export function strokeDab(S, x, y, pr = 1) {
   let ang = (B.angle * Math.PI) / 180 + (B.follow ? dir : 0);
   if (B.angleJit) ang += (S.R() - 0.5) * 2 * Math.PI * (B.angleJit / 100);
   if (B.scatter) { const s = (S.R() - 0.5) * 2 * (B.scatter / 100) * d; x += Math.cos(dir + Math.PI / 2) * s; y += Math.sin(dir + Math.PI / 2) * s; }
-  const small = d < 24, fx = small ? Math.round((x - Math.floor(x)) * 4) / 4 : 0, fy = small ? Math.round((y - Math.floor(y)) * 4) / 4 : 0; // 細い線は 1/4 画素ずつずらした先を使う(がたつかない)
+  const small = d < 24, fx = small ? Math.round((x - Math.floor(x)) * 4) / 4 : 0, fy = small ? Math.round((y - Math.floor(y)) * 4) / 4 : 0;
   const variant = B.shape === "spray" ? (S.R() * 12) | 0 : B.shape === "bristle" ? S.seed % 16 : 0;
   const tip = tipOf(B, d, ang, fx, fy, variant), N = tip.N;
   const ox = (small ? Math.floor(x) : Math.round(x)) - tip.h, oy = (small ? Math.floor(y) : Math.round(y)) - tip.h;
@@ -167,7 +157,6 @@ export function strokeDab(S, x, y, pr = 1) {
   S.box = { x0: Math.min(b ? b.x0 : Infinity, ox + x0), y0: Math.min(b ? b.y0 : Infinity, oy + y0), x1: Math.max(b ? b.x1 : -Infinity, ox + x1), y1: Math.max(b ? b.y1 : -Infinity, oy + y1) };
   S.all = { x0: Math.min(a ? a.x0 : Infinity, ox + x0), y0: Math.min(a ? a.y0 : Infinity, oy + y0), x1: Math.max(a ? a.x1 : -Infinity, ox + x1), y1: Math.max(a ? a.y1 : -Infinity, oy + y1) };
 }
-// ぼかし(箱型を 2 回。w×h の濃さの並び)
 function boxBlur(src, w, h, r) {
   let a = src, b = new Float32Array(w * h);
   for (let pass = 0; pass < 2; pass++) {
@@ -178,7 +167,6 @@ function boxBlur(src, w, h, r) {
   }
   return a;
 }
-// なぞり終わり: にじみ(水彩)。塗った所がむらを持ってまわりへ広がり、内側のふちが少し濃くなる
 export function finishStroke(S) {
   const B = S.B, A = S.all;
   if (!B.bleed || !A) return;
@@ -191,12 +179,11 @@ export function finishStroke(S) {
   const cap = Math.min(1, (B.opacity / 100) * 1.35);
   for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
     const i = y * w + x, n = tex[((y0 + y) & 255) * 256 + ((x0 + x) & 255)];
-    const v = Math.max(a[i], wide[i] * (0.5 + 0.8 * n)) + Math.max(0, a[i] - wide[i]) * 1.1 + Math.max(0, a[i] - near[i]) * 0.5; // ふち(内側)を濃く
+    const v = Math.max(a[i], wide[i] * (0.5 + 0.8 * n)) + Math.max(0, a[i] - wide[i]) * 1.1 + Math.max(0, a[i] - near[i]) * 0.5;
     S.buf[(y0 + y) * S.w + x0 + x] = Math.min(cap, v);
   }
   S.box = { x0, y0, x1, y1 };
 }
-// a から b まで(c を通る向きの 2 次曲線)、線に沿って間隔ごとに点を置く。筆圧は pa → pb
 export function strokeTo(S, a, c, b, pa = 1, pb = 1) {
   const B = S.B, len = Math.hypot(c.x - a.x, c.y - a.y) + Math.hypot(b.x - c.x, b.y - c.y), n = Math.max(1, Math.ceil(len * 2));
   let px = a.x, py = a.y;
@@ -209,7 +196,6 @@ export function strokeTo(S, a, c, b, pa = 1, pb = 1) {
     while (S.rem >= sp) { S.rem -= sp; strokeDab(S, x, y, pr); }
   }
 }
-// ---------------------------------------------------------------- ブラシの見本(S 字の線)
 function preview(cv, B, color) {
   const w = cv.width, h = cv.height, PB = { ...B, size: Math.max(2, Math.min(B.size, h * (B.shape === "round" && B.hardness < 40 ? 0.6 : 0.42))) };
   const S = newStroke(w, h, PB, 4242);
@@ -228,7 +214,6 @@ function preview(cv, B, color) {
   g.clearRect(0, 0, w, h);
   g.putImageData(im, 0, 0);
 }
-// ---------------------------------------------------------------- ブラシの一覧(パレット)と設定の欄
 export const BRUSH_CSS = `
 #cca-imged .bpal{display:grid;grid-template-columns:repeat(auto-fill,minmax(86px,1fr));gap:4px;margin:6px 0 8px;max-height:236px;overflow-y:auto;padding:2px}
 #cca-imged .bpal button{display:flex !important;flex-direction:column;align-items:stretch;gap:1px;padding:3px 4px 2px !important;font-size:11px;line-height:1.25;min-width:0;width:auto !important;height:auto !important;max-height:none !important;min-height:48px;overflow:hidden}

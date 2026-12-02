@@ -1,12 +1,3 @@
-"""色・明るさの補正(動画編集の書き出し)。画面の web/cca_adjust.js と同じ順・同じ式。
-
-adj のキー: exposure 露光量・bright 明るさ・contrast コントラスト・high ハイライト・shadow シャドウ・white 白レベル・black 黒レベル(bcolor 黒の色)・
-light ライティング・hdr HDR(トーンマッピング)・detail ディテール・clarity 鮮明度・dehaze かすみ除去・sharp シャープ・denoise ノイズ低減・
-temp 色温度・tint 色かぶり・sat 彩度・vib 自然な彩度・hue 色相(度)・sgrade / hgrade(scolor / hcolor)カラーグレーディング・glow ふんわり・
-vignette 周辺の明るさ・grain 粒子。色相以外は -1〜1(hdr・denoise・sgrade・hgrade・glow・grain は 0〜1)。
-ぼかしなどの大きさは絵の短い辺に対しての割合。
-HDR は、明るさの対数をガイデッドフィルター(ふちを残してならす)でベースとディテールに分け、ベースだけを縮めるトーンマッピング。
-"""
 import math
 
 import numpy as np
@@ -58,7 +49,6 @@ def _toS(v):
 
 
 def _blur(im, sigma):
-    """RGB をぼかした 0〜1 の配列。大きなぼかしは縮めてからぼかして戻す(画面と同じやり方)"""
     W, H = im.size
     f = sigma / 4 if sigma >= 8 else 1.0
     sw, sh = max(1, int(round(W / f))), max(1, int(round(H / f)))
@@ -69,7 +59,6 @@ def _blur(im, sigma):
     return np.asarray(sm, dtype=np.float32)[..., :3] / 255.0
 
 
-# ---- 平均・縮小・拡大・ガイデッドフィルター(画面と同じ計算)
 def _box1(a, r, axis):
     n = a.shape[axis]
     c = np.cumsum(a, axis=axis, dtype=np.float64)
@@ -85,7 +74,6 @@ def _box1(a, r, axis):
 
 
 def _box(a, r):
-    """半径 r の箱の平均(はしは、絵の中にある分だけで平均。横 → 縦)"""
     return _box1(_box1(a, r, 1), r, 0)
 
 
@@ -115,7 +103,6 @@ def _up(s, W, H, f):
 
 
 def _guided(I, rk, eps, max_side=512):
-    """ふちを残してならす(ガイデッドフィルター。I 自身を手がかりに)。返り値 (ならした値, 縮めたときの値)"""
     H, W = I.shape
     f = max(1, math.ceil(max(W, H) / max_side))
     s = _down(I, f)
@@ -135,7 +122,6 @@ def _pct(a, q):
 
 
 def _hash2(W, H):
-    """画素の位置から決まる乱数 0〜1(画面と同じ値)"""
     x = np.arange(W, dtype=np.uint64)[None, :]
     y = np.arange(H, dtype=np.uint64)[:, None]
     M = np.uint64(0xFFFFFFFF)
@@ -146,13 +132,11 @@ def _hash2(W, H):
 
 
 def _setL(c, L, L2):
-    """明るさ L を L2 に(色の濃さを保つように比で掛ける。真っ黒に近い所は足す)"""
     L, L2 = L[..., None], L2[..., None]
     return np.where(L > 1e-3, c * (L2 / np.maximum(L, 1e-3)), c + (L2 - L))
 
 
 def lerp_adj(a, b, p):
-    """キーフレームの間の補正(p: 0〜1。数は直線で、色は RGB を混ぜる)。画面の lerpAdj と同じ"""
     a, b = a or {}, b or {}
     out = {}
     for k in KEYS:
@@ -168,8 +152,6 @@ def lerp_adj(a, b, p):
 
 
 def adj_at(item, t_local, ease=None):
-    """時刻 t_local の補正。補正の入ったキーフレームがあれば、その間をなめらかにつなぐ(画面の adjAt と同じ)。
-    補正を使わない設定(adjOff)なら None"""
     if item.get("adjOff"):
         return None
     ks = sorted([k for k in (item.get("kf") or []) if isinstance(k, dict) and isinstance(k.get("adj"), dict)], key=lambda k: _f(k.get("t")))
@@ -192,12 +174,10 @@ def adj_kf_on(item):
 
 
 def sel_on(s):
-    """範囲を選ぶ(画面の selOn と同じ)。s = {on, col, color, thr, soft, path, pmode, act}"""
     return isinstance(s, dict) and bool(s.get("on")) and (bool(s.get("col")) or (len(s.get("path") or []) >= 3 and s.get("pmode") in ("in", "out")))
 
 
 def sel_mask(rgba, s):
-    """選んだ所(0〜1)。色(しきい値以内)とパス(中 / 外)の両方に入る所を、ぼかす(画面の selMaskCanvas と同じ。ぼかしは絵の外を 0 として)"""
     from PIL import ImageDraw
     a = np.asarray(rgba, dtype=np.float32)
     Hh, Ww = a.shape[:2]
@@ -211,7 +191,7 @@ def sel_mask(rgba, s):
     if s.get("pmode") in ("in", "out") and len(pts) >= 3:
         pm = Image.new("L", (Ww, Hh), 0)
         dr = ImageDraw.Draw(pm)
-        for poly in [pts, *(s.get("more") or [])]:  # 足した範囲もまとめて塗る
+        for poly in [pts, *(s.get("more") or [])]:
             if len(poly or []) >= 3:
                 dr.polygon([(_f(p[0]) * Ww, _f(p[1]) * Hh) for p in poly], fill=255)
         pmv = np.asarray(pm, dtype=np.float32) / 255.0
@@ -226,8 +206,6 @@ def sel_mask(rgba, s):
 
 
 def adjust_image(im, a, sel=None):
-    """PIL の絵(RGB / RGBA)に補正を掛けた絵(同じ mode)。補正が無ければそのまま。
-    sel: 範囲を選ぶ(選んだ所だけ補正する・選んだ所を消す)"""
     if not sel_on(sel):
         return _adjust_whole(im, a)
     cut = sel.get("act") == "cut"
@@ -238,7 +216,7 @@ def adjust_image(im, a, sel=None):
     m = sel_mask(rgba, sel)
     out = np.asarray(_adjust_whole(rgba, a), dtype=np.float32).copy()
     if cut:
-        out[..., 3] *= 1.0 - m  # 選んだ所を消す(ほかは補正だけ)
+        out[..., 3] *= 1.0 - m
     else:
         org = np.asarray(rgba, dtype=np.float32)
         out[..., :3] = org[..., :3] * (1.0 - m[..., None]) + out[..., :3] * m[..., None]
@@ -247,7 +225,6 @@ def adjust_image(im, a, sel=None):
 
 
 def _adjust_whole(im, a):
-    """絵全体に補正を掛ける"""
     if not adj_on(a):
         return im
     mode = im.mode
@@ -258,19 +235,16 @@ def _adjust_whole(im, a):
     arr = np.asarray(rgba, dtype=np.float32) / 255.0
     c = arr[..., :3].copy()
     rgb_im = rgba.convert("RGB")
-    # 1. ノイズ低減
     if P["denoise"] > 1e-4:
         eps = (0.02 + 0.08 * P["denoise"]) ** 2
         rk = max(1, int(round(0.003 * m))) / m
         for ch in range(3):
             q, _ = _guided(c[..., ch], rk, eps, 10 ** 9)
             c[..., ch] += P["denoise"] * (q - c[..., ch])
-    # 2. シャープ
     if abs(P["sharp"]) > 1e-4:
         bs = _blur(rgb_im, max(0.6, BLUR_K["sharp"] * m))
         k = P["sharp"] * 1.5 if P["sharp"] > 0 else P["sharp"]
         c = c + k * (c - bs)
-    # 3. かすみ除去
     if P["dehaze"]:
         dark, mx = c.min(axis=-1), c.max(axis=-1)
         q, _ = _guided(dark, 0.03, 0.01)
@@ -280,10 +254,8 @@ def _adjust_whole(im, a):
             c = (c - A) / t + A
         else:
             c = c + (-P["dehaze"] * 0.45) * (A - c)
-    # 4. 露光量
     if P["exposure"]:
         c = _toS(_toL(c) * 2 ** (2 * P["exposure"]))
-    # 5. HDR(トーンマッピング)・ディテール
     if P["hdr"] > 1e-4 or P["detail"]:
         lin = _toL(c)
         Ll = _lum(lin)
@@ -291,7 +263,7 @@ def _adjust_whole(im, a):
         base, small = _guided(l, 0.025, 0.12)
         anchor = _pct(small, 0.97)
         k = 0.65 * P["hdr"]
-        sc = 1 - 0.45 * k  # 持ち上げた所の色が濃くなりすぎないように、色の比を sc 乗
+        sc = 1 - 0.45 * k
         L2 = np.maximum(0.0, np.power(2.0, anchor + (base - anchor) * (1 - k) + (l - base) * (1 + 1.2 * P["detail"])) - 1e-4)
         c = _toS(np.minimum(1.0, np.power(lin / np.maximum(Ll, 1e-6)[..., None], sc) * L2[..., None]))
     if abs(P["clarity"]) > 1e-4:

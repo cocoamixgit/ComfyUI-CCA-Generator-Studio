@@ -1,23 +1,3 @@
-"""動画編集(web/cca_videoedit.js)のサーバー側。PyAV(ComfyUI に入っている)と Pillow だけで書き出す。
-
-編集の内容(プロジェクト)は JSON:
-  {"size": [幅, 高さ], "fps": 24, "bg": "black" | "white" | "transparent", "format": "mp4" | "webm" | "webp" | "gif",
-   "export": {"fps": 書き出す fps(0 = 同じ), "loop": 0, "quality": 85, "lossless": false},
-   "clips": [{"src", "in", "out", "crop", "speed", "x", "y", "s", "rot", "opacity", "kf", "kfEase", "tin", "tout", "key"}, …],
-   "overlays": [{"kind": "text" | "image" | "video", "start", "end", "x", "y", "w", "h", "rot", "opacity", "kf", "tin", "tout",
-                 "key", "speed", 文字: "text", "font", "size", "color", "stroke", "strokeWidth", "strokeDx", "strokeDy",
-                 "strokeAlpha", "bg", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", 動画: "in", "audio", "volume"}, …],
-   "audios": [{"src", "start", "in", "out", "speed", "volume", "mute", "keepPitch", "fadeIn", "fadeOut"}, …]}
-- kf: キーフレーム [{"t": そのレイヤーの始まりからの秒, "x", "y", …}]。kfEase: "smooth"(なめらか)/ "linear"
-- tin / tout: 入る・出るときのトランジション {"type", "dur", "flipH", "flipV", "rev", "dir"}(TRANSITIONS。第20版の動き MOTION_IN は dir: top / bottom / left / right)
-- 第22版: kind "mosaic"(モザイク {"mosaic": "pixel" | "blur" | "fill", "block": 粗さ(短い辺に対して), "shape": "rect" | "ellipse", "color"})。
-  位置・大きさ・回転・動きは画像と同じ。下の段を描いた画面のその場所を加工する
-- loop: ずっと続ける動き {"type", "speed", "amt", "dir", "pin"}(LOOPS)。第21版: edge(ふちのぼかし {"mode": "feather" | "blur", "size", "amt"})・
-  トランジションの blur(ぼかしも重ねる)と type "blur"・ループの "focus"・文字の strokeBlur(縁 = 影のぼかし。文字の大きさに対して)。文字: wrap(折り返し幅・画面の幅に対して)・wrapped(画面で折り返した文)・bgRadius(背景の角の丸み 0〜1)
-- key: 背景を透明にする {"mode": "chroma"(色で抜く)| "ai"(BiRefNet)| "alpha"(元の透明度), "color", "tol", "soft", "despill", "area"(「範囲を選ぶ」の内側だけ消す)}
-- audios が無いとき(第18版までの形)は、つなげる動画の音を音量(volume)で使う。音が全部無音なら、音の無いファイルにする
-- 出力: 最初の動画と同じフォルダに「元の名前_edit.<形式>」(あれば _edit_1 …)
-"""
 import json
 import math
 import os
@@ -45,7 +25,6 @@ VIDEO_EXTS = (".mp4", ".webm", ".mov", ".mkv", ".m4v", ".avi", ".gif")
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".bmp")
 AUDIO_EXTS = (".mp3", ".wav", ".m4a", ".aac", ".ogg", ".flac", ".opus")
 
-# 日本語も書けるフォント(見つかった最初のもの)。user/default/cca_generator/fonts に置いたものが優先
 FONT_CANDIDATES = [
     r"C:\Windows\Fonts\meiryob.ttc", r"C:\Windows\Fonts\meiryo.ttc", r"C:\Windows\Fonts\YuGothB.ttc",
     r"C:\Windows\Fonts\YuGothM.ttc", r"C:\Windows\Fonts\BIZ-UDGothicB.ttc", r"C:\Windows\Fonts\msgothic.ttc",
@@ -63,11 +42,11 @@ def user_font_dir():
         base = folder_paths.get_user_directory()
     except Exception:  # noqa: BLE001
         base = os.path.join(getattr(folder_paths, "base_path", os.getcwd()), "user")
-    return os.path.join(base, "default", "cca_generator", "fonts")
+    from . import debugmode
+    return os.path.join(debugmode.user_dir(base), "fonts")
 
 
 def find_font():
-    """文字の標準のフォント。フォントのフォルダ(のすぐ下)に置いたものが優先。Google Fonts から入れたもの(google の中)は標準にしない"""
     d = user_font_dir()
     if os.path.isdir(d):
         for f in sorted(os.listdir(d)):
@@ -76,7 +55,6 @@ def find_font():
     for p in FONT_CANDIDATES:
         if os.path.isfile(p):
             return p
-    # この PC に日本語のフォントが無いときは、Google Fonts から入れたもの(日本語が書けるもの)
     g = os.path.join(d, GOOGLE_DIR)
     if os.path.isdir(g):
         for f in sorted(os.listdir(g)):
@@ -90,9 +68,8 @@ def find_font():
     return None
 
 
-# ---------------------------------------------------------------- フォントを選ぶ(文字ごと)
 FONT_EXTS = (".ttf", ".ttc", ".otf")
-GOOGLE_DIR = "google"  # Google Fonts から入れたフォントは fonts/google に置く
+GOOGLE_DIR = "google"
 
 
 def system_font_dirs():
@@ -130,7 +107,6 @@ def _glyph(font, ch):
 
 
 def _has_ja(font):
-    """「あ」の形が、無い文字(□)と違えば日本語が書ける"""
     try:
         a = _glyph(font, "あ")
         return any(a) and a != _glyph(font, "\U0010FFFD")
@@ -154,8 +130,6 @@ _fonts = {"sig": None, "list": []}
 
 
 def font_list(refresh=False):
-    """選べるフォント [{key, family, style, weight, italic, file, source: "user" | "google" | "system", ja}]。
-    key は「ファイルのパス」(.ttc の 2 つ目からは「パス#番号」)。ファイルが変わらなければ前回の結果を使う"""
     files = _font_files()
     sig = tuple((p, m) for _, p, m in files)
     if not refresh and _fonts["sig"] == sig:
@@ -181,7 +155,6 @@ def font_list(refresh=False):
 
 
 def font_entry(key):
-    """選べるフォントの中にある key だけを使う(それ以外のファイルは読まない)"""
     if not key:
         return None
     return next((f for f in font_list() if f["key"] == key), None)
@@ -193,7 +166,6 @@ def font_path_index(key):
 
 
 def load_font(key, px, default_path):
-    """文字ごとのフォント(無ければ標準)"""
     if key and font_entry(key):
         p, idx = font_path_index(key)
         try:
@@ -206,10 +178,8 @@ def load_font(key, px, default_path):
         return ImageFont.load_default()
 
 
-# ---- Google Fonts(オープンなライセンスのフォント。fonts.google.com)
-GF_UA = "Wget/1.21"  # 古いブラウザとして聞くと、分割されていない .ttf の場所を返す
+GF_UA = "Wget/1.21"
 GF_META = "https://fonts.google.com/metadata/fonts"
-# つながらないときに出す一覧(日本語のフォントと、よく使われる英字のフォント)
 GF_FALLBACK = ["Noto Sans JP", "Noto Serif JP", "M PLUS Rounded 1c", "M PLUS 1p", "Zen Maru Gothic", "Zen Kaku Gothic New",
                "Kosugi Maru", "Sawarabi Gothic", "Sawarabi Mincho", "Shippori Mincho", "BIZ UDPGothic", "BIZ UDPMincho",
                "Kiwi Maru", "Klee One", "Dela Gothic One", "RocknRoll One", "Reggae One", "Rampart One", "Train One",
@@ -220,7 +190,7 @@ GF_FALLBACK = ["Noto Sans JP", "Noto Serif JP", "M PLUS Rounded 1c", "M PLUS 1p"
 
 def _http(url, timeout=30):
     req = urllib.request.Request(url, headers={"User-Agent": GF_UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310 (Google Fonts だけ)
+    with urllib.request.urlopen(req, timeout=timeout) as r:  # noqa: S310
         return r.read()
 
 
@@ -229,7 +199,6 @@ def _meta_cache_path():
 
 
 def google_font_families(refresh=False):
-    """[{family, category, ja, weights, popularity}]。日本語のフォントを先に、人気の順。1 週間は保存したものを使う"""
     cp = _meta_cache_path()
     data = None
     if not refresh and os.path.isfile(cp) and time.time() - os.path.getmtime(cp) < 7 * 86400:
@@ -262,7 +231,6 @@ def _safe_name(s):
 
 
 def google_font_download(family, weights=(400, 700)):
-    """Google Fonts のフォントを fonts/google に入れる。入れたファイルの [{key, family, style, weight}] を返す"""
     fam = str(family or "").strip()
     if not re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9 \-]{0,63}", fam):
         raise ValueError(tr("フォントの名前が正しくありません: {name}", name=fam))
@@ -272,10 +240,10 @@ def google_font_download(family, weights=(400, 700)):
         try:
             css = _http(f"https://fonts.googleapis.com/css2?family={q}:wght@{w}").decode("utf-8")
         except urllib.error.HTTPError:
-            continue  # その太さが無い
+            continue
         for m in re.finditer(r"font-weight:\s*(\d+);.*?src:\s*url\((https://fonts\.gstatic\.com/[^)]+)\)", css, re.S):
             found.setdefault(int(m.group(1)), m.group(2))
-    if not found:  # 太さを選べないフォント
+    if not found:
         try:
             css = _http(f"https://fonts.googleapis.com/css2?family={q}").decode("utf-8")
         except urllib.error.HTTPError as e:
@@ -304,10 +272,8 @@ def google_font_download(family, weights=(400, 700)):
     return [f for f in lst if font_path_index(f["key"])[0] in saved]
 
 
-# ---------------------------------------------------------------- ファイル
 def full_path(value):
     v = str(value or "").strip()
-    # 透かし(user/default/cca_generator/watermarks)。前の版の「cca_watermarks/名前 [input]」も、移したあとはこちらを見る
     if v.endswith(f" [{WM_TAG}]"):
         return _watermark_path(v[: -len(WM_TAG) - 3])
     typ, sub, name = parse_value(value)
@@ -323,7 +289,6 @@ def full_path(value):
 
 
 def probe(value):
-    """動画・音声の長さ(秒)・fps・大きさ・音の有無・透明度の有無。音声だけのファイルは video = False"""
     path = full_path(value)
     with av.open(path) as c:
         vs = next((s for s in c.streams.video), None)
@@ -357,7 +322,6 @@ def probe(value):
 
 
 def media_list(limit=1000):
-    """選べる動画・画像: input の動画・画像と、output の動画(新しい順)"""
     out = {"videos": [], "images": [], "audios": []}
     seen = set()
 
@@ -373,7 +337,7 @@ def media_list(limit=1000):
             deep = False
         for root, dirs, files in os.walk(base):
             if not deep:
-                dirs[:] = []  # サブフォルダを探さない(既定)
+                dirs[:] = []
             for f in files:
                 if f.lower().endswith(exts):
                     p = os.path.join(root, f)
@@ -387,7 +351,7 @@ def media_list(limit=1000):
                 seen.add(v)
                 out[key].append(v)
 
-    try:  # 設定で外した標準の場所(input・output)は出さない
+    try:
         from . import media_dirs
         shows = media_dirs.shows
     except Exception:  # noqa: BLE001
@@ -401,7 +365,7 @@ def media_list(limit=1000):
         walk("output", IMAGE_EXTS, "images", limit)
     walk("input", AUDIO_EXTS, "audios", limit)
     walk("output", AUDIO_EXTS, "audios", limit)
-    try:  # 設定の「動画・画像を読み込む場所」で追加したフォルダ(input の中のリンク経由)
+    try:
         from . import media_dirs
         for key in ("videos", "images"):
             for v in media_dirs.list_files(key, " [input]"):
@@ -414,11 +378,6 @@ def media_list(limit=1000):
 
 
 def target_for(value, ext=".mp4", prefix=None):
-    """保存先: output に「元の名前_edit.mp4」(あれば _edit_1 …)。
-
-    prefix(生成パネルの「動画の保存先」)があれば、そのフォルダ(%date% などを置き換えたもの)に保存する。
-    無いとき: 元が output の中なら同じフォルダ、input の動画なら output の一番上(input には入れない)。temp は output の同じ名前のフォルダ。
-    """
     typ, sub, name = parse_value(value)
     if prefix is not None:
         sub = prefix_folder(prefix)
@@ -440,10 +399,7 @@ def target_for(value, ext=".mp4", prefix=None):
     return folder, fname, typ, sub
 
 
-# ---------------------------------------------------------------- 読み込み(時刻順に 1 コマずつ)
 class FrameReader:
-    """動画のコマを時刻順に取り出す(start 秒から)。at(t) は t 秒(元の動画の時刻)のコマ(RGB / RGBA の配列)。
-    透明度つきの VP9 / VP8(WebM)は、透明度を読める libvpx で読む"""
 
     def __init__(self, path, start=0.0, alpha=False):
         self.c = av.open(path)
@@ -464,7 +420,7 @@ class FrameReader:
             except Exception:  # noqa: BLE001
                 pass
         self.it = self._frames()
-        self.cur = None   # (時刻, 配列)
+        self.cur = None
         self.nxt = None
         self.done = False
 
@@ -519,7 +475,6 @@ def _has_alpha_tag(vs):
 
 
 def video_has_alpha(path):
-    """元の動画に透明度があるか(ProRes 4444・PNG・QuickTime アニメーション・透明度つき VP9 など)"""
     try:
         with av.open(path) as c:
             vs = c.streams.video[0]
@@ -530,7 +485,6 @@ def video_has_alpha(path):
 
 
 def read_audio(path, start, dur, volume=1.0):
-    """[2, n](float32・48kHz・ステレオ)。音が無ければ無音"""
     n = max(0, int(round(dur * AUDIO_RATE)))
     out = np.zeros((2, n), dtype=np.float32)
     if n == 0:
@@ -577,13 +531,11 @@ def read_audio(path, start, dur, volume=1.0):
         c.close()
 
 
-# ---------------------------------------------------------------- 第26版: 音の大きさの一覧(タイムラインの波形・音量メーター)
-PEAK_RATE = 50  # 1 秒に何個
+PEAK_RATE = 50
 _peaks_cache = {}
 
 
 def audio_peaks(value):
-    """{"rate": 1 秒あたりの数, "dur": 秒, "peak": [0〜1], "rms": [0〜1]}。音を 1 回読むだけ(長い音声でもまとめて持たない)。覚えておく"""
     path = full_path(value)
     st = os.stat(path)
     key = (path, st.st_size, int(st.st_mtime))
@@ -630,7 +582,6 @@ def audio_peaks(value):
 
 
 def stretch_audio(arr, speed, keep_pitch=True):
-    """速さを変える(長さ ÷ speed)。keep_pitch なら音の高さを保つ(FFmpeg の atempo)、そうでなければ再生速度と一緒に高さも変わる"""
     speed = float(speed)
     if abs(speed - 1.0) < 1e-3 or arr.shape[1] == 0:
         return arr
@@ -638,7 +589,6 @@ def stretch_audio(arr, speed, keep_pitch=True):
     if not keep_pitch:
         xs = np.linspace(0, arr.shape[1] - 1, n_out)
         return np.stack([np.interp(xs, np.arange(arr.shape[1]), ch) for ch in arr]).astype(np.float32)
-    # atempo は 1 段で 0.5〜2 倍。範囲外は何段かに分ける
     factors, s = [], speed
     while s > 2.0:
         factors.append(2.0)
@@ -682,37 +632,28 @@ def stretch_audio(arr, speed, keep_pitch=True):
     return out[:2, :n_out].astype(np.float32)
 
 
-# ---------------------------------------------------------------- 動き(キーフレーム)・トランジション
 DEFAULTS = {"x": 0.5, "y": 0.5, "s": 1.0, "w": 0.3, "h": 0.3, "size": 0.08, "rot": 0.0, "opacity": 1.0}
 ANIM_KEYS = {"clip": ("x", "y", "s", "rot", "opacity"), "text": ("x", "y", "size", "rot", "opacity"),
              "media": ("x", "y", "w", "h", "rot", "opacity")}
-# 第20版: 登場・退場の動き(大きさが決まってから位置・大きさ・回転・不透明度を動かす)。typing は文字を一文字ずつ
 MOTION_IN = ("pop", "boing", "drop", "bungee", "rise", "tumble", "drift", "stagger", "flicker", "typing", "swing")
 TRANSITIONS = ("fade", "dip_black", "dip_white", "wipe_h", "wipe_v", "slide_h", "slide_v", "split_h", "split_v",
                "iris_circle", "iris_box", "iris_diamond", "clock", "zoom", "spin") + MOTION_IN + ("blur",)
-# 第21版: ぼかし(画面の高さに対しての割合)。トランジションの「ぼかし」と「ぼかしも重ねる」(blur: true)のはじめの強さ・ループの「ぼんやり」の強さ
 BLUR_TRANS = 0.04
 BLUR_LOOP = 0.03
-# 文字を一文字ずつ動かせる効果(tin / tout の perChar: true。stagger: ずらす割合 0〜0.95、order: fwd / rev / rand)
 PER_CHAR = ("fade", "zoom", "spin", "pop", "boing", "drop", "bungee", "rise", "tumble", "drift", "stagger", "flicker", "swing",
             "slide_h", "slide_v", "blur", "wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock")
-# 形で出す・消す効果(一文字ずつのときは、文字ごとの枠の中で)
 CLIP_TYPES = ("wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock")
 
 
 def pc_on(tr, key):
-    """文字の一文字ずつのトランジションか"""
     return key == "text" and isinstance(tr, dict) and bool(tr.get("perChar")) and tr.get("type") in PER_CHAR
 
 
 def pc_loop(o):
-    """文字の一文字ずつのループか"""
     lp = o.get("loop")
     return o.get("kind") == "text" and isinstance(lp, dict) and bool(lp.get("perChar")) and lp.get("type") in LOOPS
-# どこから入るか(省くとこの向き)
 MOTION_DIR = {"drop": "top", "bungee": "top", "rise": "bottom", "tumble": "left", "drift": "left", "stagger": "left"}
 DIR_VEC = {"top": (0, -1), "bottom": (0, 1), "left": (-1, 0), "right": (1, 0)}
-# 第20版: ずっと続ける動き(ループ)。{"type", "speed"(倍), "amt"(強さ 1 = 100%), "dir"(spin: cw / ccw), "pin"(支点 c / t / b / l / r)}
 LOOPS = ("sway", "pendulum", "hop", "float", "shake", "jiggle", "spin", "wave", "beat", "breathe", "blink", "flicker", "breeze", "focus")
 LOOP_PIN = {"sway": "b", "pendulum": "t", "breeze": "b"}
 PIN_VEC = {"c": (0.0, 0.0), "t": (0.0, -0.5), "b": (0.0, 0.5), "l": (-0.5, 0.0), "r": (0.5, 0.0)}
@@ -730,7 +671,6 @@ def ease(p, mode="smooth"):
     return p * p * (3 - 2 * p) if mode == "smooth" else p
 
 
-# 動きの速さの変え方(画面の JS と同じ式)
 def out_back(q):
     return 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2
 
@@ -758,13 +698,11 @@ def out_bounce(q):
 
 
 def hash01(n):
-    """決まった乱数(0〜1)。JS と同じ値になる整数の計算"""
     n = int(n)
     return ((n * 1103515245 + 12345) & 0x7FFFFFFF) / 2147483647.0
 
 
 def anim_state(item, keys, t_local):
-    """t_local(そのレイヤーの始まりからの秒)での値。キーフレームがあれば前後のキーフレームの間をなめらかに(または一定の速さで)つなぐ"""
     st = {k: _f(item.get(k), DEFAULTS[k]) for k in keys}
     kf = sorted([k for k in (item.get("kf") or []) if isinstance(k, dict)], key=lambda k: _f(k.get("t"), 0))
     if not kf:
@@ -788,7 +726,6 @@ def anim_state(item, keys, t_local):
 
 
 def trans_progress(tr_in, tr_out, t_local, length):
-    """(入るときの進み 0〜1, 出るときの残り 0〜1)。トランジションが無ければ 1"""
     def one(tr, v):
         if not isinstance(tr, dict) or tr.get("type") not in TRANSITIONS:
             return None
@@ -798,15 +735,12 @@ def trans_progress(tr_in, tr_out, t_local, length):
 
 
 def apply_trans_state(st, tr, p, key="clip", which="tin"):
-    """位置・大きさ・回転・不透明度で表すトランジション(スライド・ズーム・回転・フェード)を値に入れる。
-    返り値: 色を混ぜる量と色(ディップ)"""
     if p is None or p >= 1.0:
         return None
     t = tr.get("type")
     q = ease(p, "smooth")
     flip_h, flip_v, rev = bool(tr.get("flipH")), bool(tr.get("flipV")), bool(tr.get("rev"))
     scale_keys = ("s",) if key == "clip" else ("size",) if key == "text" else ("w", "h")
-    # ぼかし → 鮮明(出るときは 鮮明 → ぼかし)。ほかの効果にも「ぼかしも重ねる」で足せる
     if (t == "blur" and not pc_on(tr, key)) or tr.get("blur"):
         st["blur"] = st.get("blur", 0.0) + (1 - q) * BLUR_TRANS
     if pc_on(tr, key):
@@ -814,7 +748,6 @@ def apply_trans_state(st, tr, p, key="clip", which="tin"):
     elif t == "fade":
         st["opacity"] *= q
     elif t in ("slide_h", "slide_v"):
-        # 画面の端のすぐ外から入ってくる(大きさが決まってから _slide で位置を決める)
         st.setdefault("_slide", []).append((t, q, flip_h if t == "slide_h" else flip_v))
     elif t in ("zoom", "spin"):
         f = (1 + 2 * (1 - q)) if rev else max(0.001, q)
@@ -837,7 +770,6 @@ def apply_trans_state(st, tr, p, key="clip", which="tin"):
 
 
 def apply_motion(st, cx, cy, w, h, W, H):
-    """登場・退場の動き(大きさが決まってから)。返り値 (cx, cy, w, h)。回転・不透明度は st に入れる"""
     for t, q, d in st.get("_mo", ()):
         vx, vy = DIR_VEC.get(d, (-1, 0))
         if vx < 0:
@@ -887,12 +819,10 @@ def apply_motion(st, cx, cy, w, h, W, H):
     return cx, cy, w, h
 
 
-# くいっ(傾きから戻る)の傾き(度)
 SWING_DEG = 28.0
 
 
 def _rand_rank(n):
-    """ばらばらの順(決まった乱数。JS と同じ)。i 番目の文字が何番目に動くか"""
     idx = sorted(range(n), key=lambda i: (hash01(i * 7919 + 13), i))
     rank = [0] * n
     for r, i in enumerate(idx):
@@ -901,17 +831,15 @@ def _rand_rank(n):
 
 
 def char_fx(pcs, i, n, px, it=None, lp=None, t=0.0):
-    """一文字ずつ動かすときの、i 文字目(空白を除いて数える。全部で n 文字)の動き。px: 文字の大きさ。
-    返り値 {"dx", "dy"(px), "sc"(倍), "rot"(度), "op"(不透明度)}。画面の JS(charFx)と同じ式"""
     dx = dy = rot = blur = 0.0
     sc = op = 1.0
     clips = []
     for tr, p, which in pcs:
         order = tr.get("order")
-        s = 0.0 if order == "sync" else min(0.95, max(0.0, _f(tr.get("stagger"), 0.7)))  # 同時: 全部の文字が一緒に
+        s = 0.0 if order == "sync" else min(0.95, max(0.0, _f(tr.get("stagger"), 0.7)))
         k = n - 1 - i if order == "rev" else _rand_rank(n)[i] if order == "rand" else i
         if which == "tout":
-            k = n - 1 - k  # 出るときも、先の文字から先に動く
+            k = n - 1 - k
         q0 = min(1.0, max(0.0, (p - s * k / (n - 1)) / (1 - s))) if n > 1 else p
         if q0 >= 1:
             continue
@@ -967,7 +895,6 @@ def char_fx(pcs, i, n, px, it=None, lp=None, t=0.0):
             blur += (1 - q) * 0.5 * px
         elif t in CLIP_TYPES:
             clips.append((tr, q0))
-    # ずっと動かす(ループ)を一文字ずつ: 文字ごとに少しずつ遅らせ、文字の大きさで動かす
     if lp and it:
         lag = 0.0 if lp.get("order") == "sync" else min(2.0, max(0.0, _f(lp.get("lag"), 0.1)))
         k = n - 1 - i if lp.get("order") == "rev" else _rand_rank(n)[i] if lp.get("order") == "rand" else i
@@ -984,7 +911,6 @@ def char_fx(pcs, i, n, px, it=None, lp=None, t=0.0):
 
 
 def loop_vals(lp, t, w, h):
-    """ずっと続ける動きの値(w・h: 動かすものの大きさ)。返り値 (rot, sc, dx, dy, op, focus, pin)。focus: ぼんやりの強さ"""
     typ = lp["type"]
     f = min(10.0, max(0.05, _f(lp.get("speed"), 1.0)))
     a = min(3.0, max(0.0, _f(lp.get("amt"), 1.0)))
@@ -1031,7 +957,6 @@ def loop_vals(lp, t, w, h):
 
 
 def apply_loop(st, lp, t, cx, cy, w, h):
-    """ずっと続ける動き。支点(pin)のまわりに回す・大きさを変える。返り値 (cx, cy, w, h)"""
     if not isinstance(lp, dict) or lp.get("type") not in LOOPS:
         return cx, cy, w, h
     typ = lp["type"]
@@ -1050,7 +975,6 @@ def apply_loop(st, lp, t, cx, cy, w, h):
 
 
 def trans_mask(tr, p, w, h):
-    """形で出す・消すトランジション(ワイプ・スプリット・アイリス・時計)の [h, w] の 0〜1。対象でなければ None"""
     if p is None or p >= 1.0 or not isinstance(tr, dict):
         return None
     t = tr.get("type")
@@ -1061,9 +985,9 @@ def trans_mask(tr, p, w, h):
     v = (np.arange(h, dtype=np.float32) + 0.5) / max(1, h)
     U, V = np.meshgrid(u, v)
     q = ease(p, "smooth")
-    soft = 2.0 / max(8, min(w, h))  # 縁を少しなめらかに
+    soft = 2.0 / max(8, min(w, h))
 
-    def ramp(d, edge):  # d < edge を 1 に
+    def ramp(d, edge):
         return np.clip((edge - d) / soft + 0.5, 0.0, 1.0)
 
     if t == "wipe_h":
@@ -1090,7 +1014,6 @@ def trans_mask(tr, p, w, h):
     return m.astype(np.float32)
 
 
-# ---------------------------------------------------------------- 背景を透明にする(色で抜く・AI・元の透明度)
 _bg_model = {"name": None, "model": None}
 
 
@@ -1107,7 +1030,6 @@ def bg_model():
 
 
 def key_alpha(rgb, key):
-    """[h, w, 3] uint8 → 透明度 [h, w](0〜1)。key = {"mode": "chroma" | "ai", "color", "tol", "soft", "despill"}"""
     mode = (key or {}).get("mode")
     if mode == "chroma":
         kc = np.array(_rgb(key.get("color"), (0, 255, 0)), dtype=np.float32)
@@ -1116,7 +1038,7 @@ def key_alpha(rgb, key):
         return np.clip((d - tol) / soft, 0.0, 1.0)
     if mode == "ai":
         import torch
-        with torch.inference_mode():  # 学習用の記録を残さない(残すとメモリーを大きく使う)
+        with torch.inference_mode():
             m = bg_model().encode_image(torch.from_numpy(rgb.astype(np.float32) / 255.0)[None])
         a = m[0].float().cpu().numpy() if hasattr(m, "cpu") else np.asarray(m)[0]
         if a.shape != rgb.shape[:2]:
@@ -1129,7 +1051,6 @@ def key_alpha(rgb, key):
 
 
 def despill(rgb, alpha, key):
-    """抜いた色が縁に残るのを抑える(緑なら G を R・B の大きい方までに)"""
     kc = _rgb(key.get("color"), (0, 255, 0))
     ch = int(np.argmax(kc))
     if kc[ch] < 128:
@@ -1143,14 +1064,13 @@ def despill(rgb, alpha, key):
 
 
 def to_rgba(frame, key=None, use_alpha=False, sel=None):
-    """コマ(配列)→ RGBA の画像。背景を透明にする設定があれば透明度を作る。sel: 範囲を選ぶ(key の area のとき、その内側だけ消す)"""
     if not (key and key.get("mode") in ("chroma", "ai")):
         if frame.shape[2] == 4 and use_alpha:
             return Image.fromarray(np.ascontiguousarray(frame), "RGBA")
         return Image.fromarray(np.ascontiguousarray(frame[:, :, :3]), "RGB").convert("RGBA")
     rgb = np.ascontiguousarray(frame[:, :, :3])
     a = key_alpha(rgb, key)
-    if key.get("area") and sel_on(sel):  # 選んだ範囲の外は、そのまま残す
+    if key.get("area") and sel_on(sel):
         src = frame if frame.shape[2] == 4 else np.dstack([rgb, np.full(rgb.shape[:2], 255, np.uint8)])
         a = 1.0 - sel_mask(Image.fromarray(np.ascontiguousarray(src), "RGBA"), sel) * (1.0 - a)
     if key.get("mode") == "chroma" and key.get("despill", True):
@@ -1160,7 +1080,6 @@ def to_rgba(frame, key=None, use_alpha=False, sel=None):
     return Image.fromarray(np.dstack([rgb, (a * 255).astype(np.uint8)]), "RGBA")
 
 
-# ---------------------------------------------------------------- 描く
 def _rgb(c, default=(255, 255, 255)):
     try:
         return ImageColor.getrgb(str(c))[:3]
@@ -1179,7 +1098,6 @@ def crop_arr(arr, crop):
 
 
 def fit_into(arr, W, H, crop=None):
-    """切り抜き → 縦横比を保って W×H に収める(余りは黒)。第18版までの書き出しと同じ"""
     arr = crop_arr(arr, crop)
     h, w = arr.shape[:2]
     s = min(W / w, H / h)
@@ -1209,7 +1127,6 @@ def _alpha(im, opacity):
 
 
 def _paste_clip(canvas, im, x, y, blend=None):
-    """画面からはみ出す所を切って重ねる。blend: 合成(乗算など。BLEND_MODES)"""
     W, H = canvas.size
     l, t = max(0, x), max(0, y)
     r, b = min(W, x + im.width), min(H, y + im.height)
@@ -1222,7 +1139,6 @@ def _paste_clip(canvas, im, x, y, blend=None):
     canvas.alpha_composite(part, (l, t))
 
 
-# ---------------------------------------------------------------- 合成(描画モード。画面の canvas / CSS と同じ計算: W3C Compositing and Blending)
 BLEND_MODES = ("multiply", "screen", "overlay", "soft-light", "hard-light", "darken", "lighten", "color-dodge", "color-burn", "lighter",
                "difference", "exclusion", "hue", "saturation", "color", "luminosity")
 
@@ -1257,13 +1173,12 @@ def _set_sat(c, s):
 
 
 def blend_rgb(cb, cs, mode):
-    """色の合成 B(下の色, 上の色)。値は 0〜1"""
     if mode == "multiply":
         return cb * cs
     if mode == "screen":
         return cb + cs - cb * cs
     if mode in ("hard-light", "overlay"):
-        a, b = (cb, cs) if mode == "hard-light" else (cs, cb)  # overlay は hard-light の上下を入れ替えたもの
+        a, b = (cb, cs) if mode == "hard-light" else (cs, cb)
         return np.where(b <= 0.5, a * 2 * b, a + (2 * b - 1) - a * (2 * b - 1))
     if mode == "soft-light":
         d = np.where(cb <= 0.25, ((16 * cb - 12) * cb + 4) * cb, np.sqrt(np.maximum(cb, 0)))
@@ -1294,7 +1209,6 @@ def blend_rgb(cb, cs, mode):
 
 
 def blend_rgba(back, top, mode):
-    """back(下)に top(上)を、合成 mode で重ねた RGBA(どちらも同じ大きさ)"""
     b = np.asarray(back.convert("RGBA"), dtype=np.float32) / 255.0
     f = np.asarray(top.convert("RGBA"), dtype=np.float32) / 255.0
     cb, ab = b[..., :3], b[..., 3:4]
@@ -1307,7 +1221,6 @@ def blend_rgba(back, top, mode):
 
 
 def slide_pos(st, cx, cy, w, h, W, H):
-    """スライド: 画面の端のすぐ外(左・上。反転なら右・下)から、本来の位置へ"""
     for t, q, flip in st.get("_slide", ()):
         if t == "slide_h":
             s0 = (W + w / 2) if flip else -w / 2
@@ -1319,7 +1232,6 @@ def slide_pos(st, cx, cy, w, h, W, H):
 
 
 def edge_mask(w, h, f):
-    """ふちから f px で 0 → 1 になる板(横と縦を掛ける。画面の CSS の mask と同じ)"""
     x = np.arange(w, dtype=np.float32) + 0.5
     y = np.arange(h, dtype=np.float32) + 0.5
     mx = np.clip(np.minimum(x, w - x) / f, 0, 1)
@@ -1328,7 +1240,6 @@ def edge_mask(w, h, f):
 
 
 def apply_edge(im, edge):
-    """ふちのぼかし。edge = {"mode": "feather"(ふちを透明に)| "blur"(まわりだけぼかす), "size": 幅(短い辺に対して 0〜0.5), "amt": 強さ}"""
     if not isinstance(edge, dict) or edge.get("mode") not in ("feather", "blur"):
         return im
     w, h = im.size
@@ -1347,14 +1258,13 @@ def apply_edge(im, edge):
     return Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8), "RGBA")
 
 
-# ---------------------------------------------------------------- 図形マスク。画面(web/cca_shapes.js)と同じ形・同じぼかし方
-REGULAR = {"rtri": "tri", "rpent": "pent", "rhex": "hex", "roct": "oct"}  # 正多角形 → もとの形(縦横を同じ割合で広げる)
-CENTERED = ("tri", "pent", "hex", "oct", "star", "flower", "spark", "diamond")  # 真ん中 (0, 0) のまわりに作る形
+REGULAR = {"rtri": "tri", "rpent": "pent", "rhex": "hex", "roct": "oct"}
+CENTERED = ("tri", "pent", "hex", "oct", "star", "flower", "spark", "diamond")
 SHAPE_KEYS = ("rect", "rrect", "ellipse", "tri", "diamond", "pent", "hex", "oct", "rtri", "rpent", "rhex", "roct", "star", "spark", "heart", "flower", "drop", "bubble", "tile", "dots")
 MASK_DEF = {"fit": "square", "size": 1.0, "x": 0.0, "y": 0.0, "rot": 0.0, "radius": 0.25, "points": 5, "feather": 0.0,
             "spinSpeed": 0.25, "swing": 20.0, "pulseSpeed": 0.5, "pulseAmt": 0.2,
             "pitch": 0.25, "gap": 0.15, "odd": 1.0, "even": 1.0, "rodd": 1.0, "reven": 1.0, "stagger": False, "round": 0.0}
-_BLUR_EDGE = 0.4772  # 標準偏差 f/2 でぼかしたとき、ふちから内へ f の所の値 - 0.5
+_BLUR_EDGE = 0.4772
 
 
 def _cl(v, a, b):
@@ -1391,7 +1301,6 @@ def _rrect_pts(x0, y0, x1, y1, r, tail=None):
     return pts
 
 
-# 並べる形(タイル・水玉)。画面(web/cca_shapes.js の patternItems)と同じ並べ方
 PATTERNS = ("tile", "dots")
 PAT_DEF = {"pitch": 0.25, "pitchY": 0.0, "offX": 0.0, "offY": 0.0, "gap": 0.15, "odd": 1.0, "even": 1.0, "rodd": 1.0, "reven": 1.0, "stagger": False, "round": 0.0, "alt": "col", "rules": []}
 
@@ -1401,33 +1310,30 @@ def _pat_pitch(c):
 
 
 def _pat_pitch_y(c):
-    """縦の並べる間かく(pitchY。0 なら横と同じ)"""
     v = _f(c.get("pitchY"), 0.0)
     return max(2.0, _cl(v, 0.0025, 1.0) * min(c["w"], c["h"])) if v > 0 else _pat_pitch(c)
 
 
 def _pat_base(c):
-    return _pat_pitch(c) * (1 - _cl(_f(c.get("gap"), PAT_DEF["gap"]), -1.0, 0.95))  # すき間がマイナスなら、間隔より大きく(重なる)
+    return _pat_pitch(c) * (1 - _cl(_f(c.get("gap"), PAT_DEF["gap"]), -1.0, 0.95))
 
 
 def pattern_items(c):
-    """並べる 1 つずつの (真ん中 x, 真ん中 y, 大きさ)。c = {x, y, w, h(箱), pitch, gap, odd, even, alt, stagger}"""
     w, h = c["w"], c["h"]
     p, py, base = _pat_pitch(c), _pat_pitch_y(c), _pat_base(c)
     so, se = _cl(_f(c.get("odd"), 1.0), 0.0, 2.0), _cl(_f(c.get("even"), 1.0), 0.0, 2.0)
     ro, re_ = _cl(_f(c.get("rodd"), 1.0), 0.0, 2.0), _cl(_f(c.get("reven"), 1.0), 0.0, 2.0)
-    if c.get("alt") == "row" and c.get("rodd") is None and c.get("reven") is None:  # 第40版の「横の行ごと」
+    if c.get("alt") == "row" and c.get("rodd") is None and c.get("reven") is None:
         ro, re_, so, se = so, se, 1.0, 1.0
-    rules = []  # [[w, x, y, z, 大きさ], …]: w 番目の段から x 段おき・左から y 番目から z つおきの物の大きさ(後の条件が優先)
+    rules = []
     for R in (c.get("rules") or []):
         if isinstance(R, (list, tuple)) and len(R) >= 5:
             rules.append((_iround(_f(R[0], 1)) - 1, max(0, _iround(_f(R[1], 0))) + 1, _iround(_f(R[2], 1)) - 1, max(0, _iround(_f(R[3], 0))) + 1,
                           _cl(_f(R[4], 1.0), 0.0, 3.0)))
     nq, nr = max(1, _iround(w / p)), max(1, _iround(h / py))
-    # 開始位置をずらす(1 つ分の間かくに対しての割合)
     mx, my = c["x"] + w / 2 + _cl(_f(c.get("offX"), 0.0), -1.0, 1.0) * p, c["y"] + h / 2 + _cl(_f(c.get("offY"), 0.0), -1.0, 1.0) * py
     out = []
-    for r in range(-2, nr + 2):  # 大きいとはしの外の物も入るので、1 つ外まで
+    for r in range(-2, nr + 2):
         y = my + (r - (nr - 1) / 2) * py
         sx = p / 2 if c.get("stagger") and r & 1 else 0.0
         for q in range(-3, nq + 2):
@@ -1443,7 +1349,6 @@ def pattern_items(c):
 
 
 def feather_base(c):
-    """ぼかす幅の元にする長さ(並べる形は 1 つの大きさ、ほかは箱の短い辺)"""
     return _pat_base(c) if c.get("shape") in PATTERNS else min(c["w"], c["h"])
 
 
@@ -1451,7 +1356,6 @@ _SHAPE_PTS = {}
 
 
 def shape_pts(shape, points=5):
-    """形の点(真ん中 0, 0・幅と高さ 1 の箱いっぱい)。四角・角丸・丸は使わない"""
     key = (shape, points)
     if key in _SHAPE_PTS:
         return _SHAPE_PTS[key]
@@ -1467,7 +1371,6 @@ _RAW_PTS = {}
 
 
 def _raw_pts(shape, points=5):
-    """生の点(多角形・星・花・きらめき・ひし形は真ん中 0, 0 のまわり)。画面の rawPts と同じ"""
     shape = REGULAR.get(shape, shape)
     key = (shape, points)
     if key in _RAW_PTS:
@@ -1507,7 +1410,6 @@ def _raw_pts(shape, points=5):
 
 
 def place_pts(sh, x0, y0, bw, bh):
-    """箱に置いた形の点。画面の placePts と同じ(正多角形・uniform は縦横を同じ割合で、center は形の真ん中を箱の真ん中に)"""
     shape = sh.get("shape")
     base = REGULAR.get(shape, shape)
     cx, cy = x0 + bw / 2, y0 + bh / 2
@@ -1530,14 +1432,12 @@ def place_pts(sh, x0, y0, bw, bh):
 
 
 def shape_mask_img(sh, w, h):
-    """形の板(L・w×h)。sh = {shape, radius, points, feather(短い辺に対しての割合。並べる形は 1 つの大きさに対しての割合), 並べる形の pitch など}。
-    ぼかすときは標準偏差 f/2 でぼかしてから、0.5 → 0・0.977 → 1 に広げる(ふちで 0、内側へ幅 f でほぼ 1)"""
     w, h = max(1, int(round(w))), max(1, int(round(h)))
     f = _cl(_f(sh.get("feather"), 0.0), 0.0, 0.5) * feather_base(dict(sh, w=w, h=h))
     sd = f / 2
     pad = int(math.ceil(sd * 3)) + 2 if f >= 1 else 0
     cw, ch = w + pad * 2, h + pad * 2
-    ss = 4 if max(cw, ch) <= 512 else 2 if max(cw, ch) <= 1536 else 1  # 細かく描いてから縮めて、ふちをなめらかに
+    ss = 4 if max(cw, ch) <= 512 else 2 if max(cw, ch) <= 1536 else 1
     big = Image.new("L", (cw * ss, ch * ss), 0)
     d = ImageDraw.Draw(big)
     x0, y0, bw, bh = pad * ss, pad * ss, w * ss, h * ss
@@ -1550,13 +1450,13 @@ def shape_mask_img(sh, w, h):
     elif shape == "ellipse":
         d.ellipse([x0, y0, x0 + bw - 1, y0 + bh - 1], fill=255)
     elif shape == "path":
-        for pp in [sh.get("pts"), *(sh.get("more") or [])]:  # 足した範囲もまとめて塗る
+        for pp in [sh.get("pts"), *(sh.get("more") or [])]:
             poly = path_points(pp, bw, bh, sh.get("closed") is not False)
             if len(poly) >= 3:
                 d.polygon([(x0 + px, y0 + py) for px, py in poly], fill=255)
     elif shape in PATTERNS:
         rr = _cl(_f(sh.get("round"), 0.0), 0.0, 1.0)
-        ik = _cl(_f(sh.get("itemK"), 1.0), 0.0, 10.0)  # 1 つずつの伸び縮み・回転(タイル)
+        ik = _cl(_f(sh.get("itemK"), 1.0), 0.0, 10.0)
         ia = math.radians(_f(sh.get("itemRot"), 0.0))
         for px, py, sz in pattern_items(dict(sh, x=x0, y=y0, w=bw, h=bh)):
             sz *= ik
@@ -1585,7 +1485,6 @@ def shape_mask_img(sh, w, h):
 
 
 def mask_box(mk, w, h, t):
-    """レイヤーの中の時刻 t(秒)での、形の箱(真ん中・幅・高さ・回転(度))。画面の maskBox と同じ"""
     size = _cl(_f(mk.get("size"), 1.0), 0.05, 3.0)
     if mk.get("fit") == "fill":
         bw, bh = w * size, h * size
@@ -1601,7 +1500,7 @@ def mask_box(mk, w, h, t):
     if mk.get("pulse") == "pulse":
         k = max(0.01, 1 + _cl(_f(mk.get("pulseAmt"), MASK_DEF["pulseAmt"]), 0.0, 0.9) * math.sin(2 * math.pi * _f(mk.get("pulseSpeed"), MASK_DEF["pulseSpeed"]) * t))
     cx, cy = w / 2 + _cl(_f(mk.get("x"), 0.0), -1.0, 1.0) * w, h / 2 + _cl(_f(mk.get("y"), 0.0), -1.0, 1.0) * h
-    if mk.get("shape") in PATTERNS:  # 並べる形は、回転・伸び縮みを 1 つずつに(並びは動かさない)
+    if mk.get("shape") in PATTERNS:
         return cx, cy, bw, bh, 0.0, ang, k
     return cx, cy, bw * k, bh * k, ang, 0.0, 1.0
 
@@ -1610,7 +1509,6 @@ _MASK_CACHE = {}
 
 
 def _base_mask(mk, bw, bh, item_rot=0.0, item_k=1.0):
-    """形・ぼかす幅・縦横比・大きさ(128 px ごと)が同じ間は作り直さない"""
     asp = round(bw / max(1e-6, bh), 2)
     L = min(2048, max(64, int(math.ceil(max(bw, bh) / 128)) * 128))
     w, h = (L, max(1, _iround(L / asp))) if asp >= 1 else (max(1, _iround(L * asp)), L)
@@ -1627,7 +1525,6 @@ def _base_mask(mk, bw, bh, item_rot=0.0, item_k=1.0):
 
 
 def shape_mask(mk, w, h, t):
-    """図形マスク。レイヤー(w×h)の、時刻 t の形の中だけ 1 になる板(numpy・0〜1)。形が無ければ None"""
     if not isinstance(mk, dict) or not (mk.get("shape") in SHAPE_KEYS or (mk.get("shape") == "path" and len(mk.get("pts") or []) > 2)):
         return None
     w, h = int(round(w)), int(round(h))
@@ -1641,11 +1538,10 @@ def shape_mask(mk, w, h, t):
             im = im.rotate(-ang, resample=Image.BICUBIC, expand=True)
         out.paste(im, (_iround(cx - im.width / 2), _iround(cy - im.height / 2)))
     a = np.asarray(out, dtype=np.float32) / 255
-    return 1 - a if mk.get("invert") else a  # invert: 形の中を消す
+    return 1 - a if mk.get("invert") else a
 
 
 def path_points(pts, w, h, closed, steps=16):
-    """パスの点(枠の中の割合 [x, y, 入るハンドル x, y, 出るハンドル x, y])を、w × h の折れ線にする(曲線は steps に分ける)。画面の tracePath と同じ形"""
     P = []
     for q in pts or []:
         q = list(q) + [None] * (6 - len(q))
@@ -1676,7 +1572,6 @@ def path_points(pts, w, h, closed, steps=16):
 
 
 def shape_image(o, w, h, H):
-    """図形のレイヤーの絵(RGBA・w×h)。形は図形マスクと同じ板(タイル・水玉も)、パスは点をつないで塗る(閉じたとき)・線を描く(太さがあるとき)"""
     w, h = max(1, _iround(w)), max(1, _iround(h))
     rgb = _rgb(o.get("fill") or "#ffffff")
     fa = _cl(_f(o.get("fillA"), 1.0), 0.0, 1.0)
@@ -1686,7 +1581,7 @@ def shape_image(o, w, h, H):
         d = ImageDraw.Draw(m)
         closed = o.get("closed") is not False
         poly = path_points(o.get("pts"), w * ss, h * ss, closed)
-        if closed and not o.get("noFill") and len(poly) >= 3:  # noFill: 線だけ
+        if closed and not o.get("noFill") and len(poly) >= 3:
             d.polygon(poly, fill=255)
         sw = _cl(_f(o.get("strokeW"), 0.0), 0.0, 0.2) * H * ss
         if sw >= 0.5 * ss and len(poly) >= 2:
@@ -1695,7 +1590,7 @@ def shape_image(o, w, h, H):
     else:
         sh = {k: o.get(k) for k in ("shape", "radius", "points", *PAT_DEF)}
         sh["feather"] = 0
-        sh["center"] = True  # 回すと図形の真ん中で回る(画面の drawShapeSrc と同じ)
+        sh["center"] = True
         a = shape_mask_img(sh, w, h)
     out = Image.new("RGBA", (w, h), tuple(rgb) + (0,))
     out.putalpha(a.point(lambda v: int(v * fa + 0.5)))
@@ -1703,15 +1598,13 @@ def shape_image(o, w, h, H):
 
 
 def clip_bases(vis):
-    """下のレイヤーで切り抜く。その時刻に見えているレイヤー(下から順)で、切り抜くレイヤー(画像・動画)の id → 下のレイヤー(すぐ下の、抜かない画像・動画・文字)と、
-    形にだけ使う(見せない)下のレイヤーの id。画面(clipBases)と同じ"""
     bases, hide, last = {}, set(), None
     for o in vis:
         k = o.get("kind")
         if o.get("clip") in ("in", "out") and k in ("image", "video", "shape"):
             if last is not None:
                 bases[id(o)] = last
-                if o.get("clipHide") or o.get("clip") == "out":  # 除外するときは、抜く形に使うレイヤーは見せない
+                if o.get("clipHide") or o.get("clip") == "out":
                     hide.add(id(last))
             continue
         if k in ("image", "video", "text", "shape"):
@@ -1720,21 +1613,17 @@ def clip_bases(vis):
 
 
 def clip_composite(canvas, layer, base_alpha, mode):
-    """切り抜くレイヤーの板に、下のレイヤーの透明度(in: そのまま / out: 反対)を掛けて重ねる"""
     a = np.asarray(layer, dtype=np.float32).copy()
     m = base_alpha if base_alpha is not None else np.zeros(a.shape[:2], dtype=np.float32)
     a[..., 3] *= (1 - m) if mode == "out" else m
     canvas.alpha_composite(Image.fromarray(np.clip(a + 0.5, 0, 255).astype(np.uint8), "RGBA"))
 
 
-# ---------------------------------------------------------------- ふち取り。画面(web/cca_shapes.js の outlineCanvas)と同じ作り方
 def _edt(bg, rmax, ax=1.0, ay=1.0):
-    """bg(True = レイヤーの外)の各点から、いちばん近いレイヤーの点までの距離(横は ax・縦は ay で割った楕円の距離)"""
     try:
         from scipy.ndimage import distance_transform_edt
         return distance_transform_edt(bg, sampling=(1.0 / ay, 1.0 / ax))
     except ImportError:
-        # scipy が無いときは、太さまでの近くだけを調べる
         fg = ~bg
         out = np.where(fg, 0.0, np.inf).astype(np.float32)
         R = int(math.ceil(rmax)) + 1
@@ -1751,8 +1640,6 @@ def _edt(bg, rmax, ax=1.0, ay=1.0):
 
 
 def outline_alpha(a, t, blur):
-    """t: 太さ(数 = 上下左右同じ / (上, 下, 左, 右))。上下左右が違うときは、横の半径 (左 + 右) / 2・縦の半径 (上 + 下) / 2 の楕円を
-    ((右 - 左) / 2, (下 - 上) / 2) ずらして広げる(画面の outlineCanvas と同じ)"""
     st, sb, sl, sr = (t, t, t, t) if isinstance(t, (int, float)) else (float(x) for x in t)
     st, sb, sl, sr = max(0.0, st), max(0.0, sb), max(0.0, sl), max(0.0, sr)
     tm = max(st, sb, sl, sr)
@@ -1762,9 +1649,6 @@ def outline_alpha(a, t, blur):
 
 
 def _outline_alpha(a, t, blur, ax, ay, ox, oy, sm):
-    """a(0〜1 の透明度)の、0.5 以上の所(レイヤー)からの距離が t px までを縁にする(外のふちは 1px でなめらかに)。
-    レイヤーの内側(まわり 8 つもレイヤーの所)には付けない(レイヤーのふちの画素の下には敷くので、縁との間にすき間ができない)。
-    ぼかすときは縁だけをぼかす。戻り値: (まわりに pad 足した大きさの縁の透明度, pad)。縁が無ければ (None, pad)"""
     pad = int(math.ceil(t + blur * 3)) + 2
     A = np.pad(a.astype(np.float32), pad)
     fg = A >= 0.5
@@ -1775,7 +1659,7 @@ def _outline_alpha(a, t, blur, ax, ay, ox, oy, sm):
         for dx in (-1, 0, 1):
             inner[1:-1, 1:-1] &= fg[1 + dy:fg.shape[0] - 1 + dy, 1 + dx:fg.shape[1] - 1 + dx]
     dn = _edt(~fg, t + 1, ax, ay)
-    sh = np.full(dn.shape, 1e10, dtype=np.float64)  # (ox, oy) ずらす
+    sh = np.full(dn.shape, 1e10, dtype=np.float64)
     Hh, Ww = dn.shape
     ys0, ys1, xs0, xs1 = max(0, oy), Hh + min(0, oy), max(0, ox), Ww + min(0, ox)
     sh[ys0:ys1, xs0:xs1] = dn[ys0 - oy:ys1 - oy, xs0 - ox:xs1 - ox]
@@ -1786,7 +1670,6 @@ def _outline_alpha(a, t, blur, ax, ay, ox, oy, sm):
 
 
 def inner_alpha(a, t, blur):
-    """ふち取り(内側): 不透明な所(0.5 以上)のふち(透明な所・絵の端)から t px までの縁の濃さ(画面の innerOutlineCanvas と同じ)"""
     if t < 0.05:
         return None
     obj = np.pad(a >= 0.5, 1, constant_values=False)
@@ -1805,7 +1688,6 @@ def inner_alpha(a, t, blur):
 
 
 def with_outline(im, t, blur, rgb, alpha, inner=None):
-    """im(RGBA)の後ろに縁を付けた絵(上下左右に pad ずつ大きい。真ん中は同じ)。inner: 内側の縁 (太さ px, ぼかし px, 色, 不透明度)"""
     if inner:
         Bi = inner_alpha(np.asarray(im.getchannel("A"), dtype=np.float32) / 255, inner[0], inner[1])
         if Bi is not None:
@@ -1826,13 +1708,12 @@ def with_outline(im, t, blur, rgb, alpha, inner=None):
 
 
 def outline_of(o, H):
-    """レイヤーのふち取りの設定 (太さ px, ぼかし px, 色, 不透明度)。付けないなら None。太さ・ぼかしは画面の高さに対しての割合"""
     ol = o.get("ol")
     if o.get("kind") not in ("image", "video", "shape") or not isinstance(ol, dict) or not ol.get("on"):
         return None
     w = _f(ol.get("w"), 0.01)
-    sides = tuple(_cl(_f(ol.get(k), w), 0.0, 0.2) * H for k in ("t", "b", "l", "r"))  # 上・下・左・右(無ければ w)
-    iw = _cl(_f(ol.get("iw"), 0.0), 0.0, 0.2) * H  # 内側
+    sides = tuple(_cl(_f(ol.get(k), w), 0.0, 0.2) * H for k in ("t", "b", "l", "r"))
+    iw = _cl(_f(ol.get("iw"), 0.0), 0.0, 0.2) * H
     inner = (iw, _cl(_f(ol.get("ib"), 0.0), 0.0, 0.1) * H, _rgb(ol.get("ic") or "#ffffff"), _cl(_f(ol.get("ia"), 1.0), 0.0, 1.0)) if iw >= 0.05 else None
     if max(sides) < 0.05 and not inner:
         return None
@@ -1840,13 +1721,10 @@ def outline_of(o, H):
 
 
 def edge_blur_px(edge, w, h):
-    """まわりだけぼかすときのぼかしの強さ(px)。強さ 1 で短い辺の 2.5%"""
     return max(0.5, min(3.0, max(0.0, _f(edge.get("amt"), 1.0))) * 0.025 * min(w, h))
 
 
 def vis_rect(cx, cy, w, h, tr):
-    """見える範囲(レイヤーのトランジション中)。止まる位置の枠を、上下左右それぞれ 枠の大きさ × visT / visB / visL / visR だけ広げた
-    (マイナスは狭めた)範囲と、ふちから内側へだんだん透明にする幅(枠の短い辺 × visF)。(x0, y0, x1, y1, 幅)。画面の visRect と同じ"""
     def v(k):
         return _cl(_f(tr.get(k), 0.5), -0.5, 5.0)
     x0, y0 = cx - w / 2 - v("visL") * w, cy - h / 2 - v("visT") * h
@@ -1855,7 +1733,6 @@ def vis_rect(cx, cy, w, h, tr):
 
 
 def _vis_alpha(vis, x, y, w, h):
-    """見える範囲の不透明度(画面の (x, y) から w×h の所)"""
     x0, y0, x1, y1, f = vis
     X = np.arange(x, x + w, dtype=np.float32) + 0.5
     Y = np.arange(y, y + h, dtype=np.float32) + 0.5
@@ -1869,8 +1746,6 @@ def _vis_alpha(vis, x, y, w, h):
 
 
 def draw_item(canvas, img, cx, cy, w, h, rot=0.0, opacity=1.0, masks=(), dip=None, edge=None, blur=0.0, outline=None, blend=None, vis=None):
-    """img(RGBA)を w×h にして、中心 (cx, cy) に、回転・不透明度・形のトランジション・色を混ぜて重ねる。
-    edge: ふちのぼかし / blur: 全体のぼかし(px。トランジション・ループ) / outline: ふち取り (太さ px, ぼかし px, 色, 不透明度) / vis: 見える範囲(vis_rect)"""
     w, h = int(round(w)), int(round(h))
     if w < 1 or h < 1 or opacity <= 0.001:
         return
@@ -1890,7 +1765,6 @@ def draw_item(canvas, img, cx, cy, w, h, rot=0.0, opacity=1.0, masks=(), dip=Non
         im = with_outline(im if im.mode == "RGBA" else im.convert("RGBA"), *outline)
     im = _alpha(im if im.mode == "RGBA" else im.convert("RGBA"), opacity)
     if blur > 0.3:
-        # まわりに余白をとってからぼかす(ふちの外へも広がる)。中心は変わらない
         pad = int(math.ceil(blur * 3))
         big = Image.new("RGBA", (im.width + 2 * pad, im.height + 2 * pad), (0, 0, 0, 0))
         big.paste(im, (pad, pad))
@@ -1909,7 +1783,6 @@ _WRAP_TOKEN = re.compile(r"[ \t]+|[A-Za-z0-9'’\-.,:;!?%&@#/_()\[\]]+|.")
 
 
 def wrap_lines(text, font, max_w):
-    """改行のほかに、幅 max_w(px)を超えないように折り返す。英数字の単語は途中で切らない(長すぎる単語だけ文字で切る)"""
     out = []
     for para in str(text).split("\n"):
         if max_w <= 0:
@@ -1945,7 +1818,6 @@ def wrap_lines(text, font, max_w):
 
 
 def text_lines(o, font, W):
-    """表示する行。画面(プレビュー)で折り返した結果(wrapped)があればそれを使う(見たとおりに書き出す)"""
     raw = str(o.get("text") or "")
     wrap = _f(o.get("wrap"), 0)
     if wrap > 0:
@@ -1958,7 +1830,6 @@ def text_lines(o, font, W):
 
 
 def _erode(a, r):
-    """形(0〜1)を r px 細らせる(文字の内側にも縁を入れるとき)"""
     if r <= 0:
         return a
     try:
@@ -1971,7 +1842,6 @@ def _erode(a, r):
 
 
 def _tf_mask(m, it, sx, sy):
-    """文字ごとの動き(位置のずれ・大きさ・回転)を形の画像に掛ける。中心は文字の真ん中(ずらした所)"""
     tf = it.get("tf")
     if not tf:
         return m
@@ -1985,8 +1855,6 @@ def _tf_mask(m, it, sx, sy):
 
 
 def _text_masks(size, font, items, r, sx=0.0, sy=0.0, erode=0.0, alpha=True, only=None):
-    """文字を r px 太らせた形(r = 0 は文字の形。erode > 0 なら細らせた形)を重ねたもの(0〜1)。
-    文字ごとの不透明度(alpha)は重ね合わせる(1 - Π(1 - 不透明度 × 形))"""
     IW, IH = size
     if not any(it.get("tf") for it in items) and not erode and only is None:
         m = Image.new("L", (IW, IH), 0)
@@ -2004,7 +1872,7 @@ def _text_masks(size, font, items, r, sx=0.0, sy=0.0, erode=0.0, alpha=True, onl
         if erode:
             m = Image.fromarray(np.clip(_erode(np.asarray(m, dtype=np.float32) / 255.0, erode) * 255, 0, 255).astype(np.uint8), "L")
         tf = it.get("tf") or {}
-        if tf.get("clips"):  # 形で出す効果: 文字の枠の中で
+        if tf.get("clips"):
             bx, by, bw, bh = it["box"]
             x0, y0, w0, h0 = int(round(bx + sx)), int(round(by + sy)), max(1, int(round(bw))), max(1, int(round(bh)))
             keep_box = np.zeros((IH, IW), np.float32)
@@ -2025,8 +1893,6 @@ def _text_masks(size, font, items, r, sx=0.0, sy=0.0, erode=0.0, alpha=True, onl
 
 
 def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
-    """文字の画像(RGBA)。中心が文字の中心になるようにまわりを空ける。縁(ずらす・透明度 = 影にもなる。離す・文字の前に描く)と背景(大きさ・位置・角の丸み)。
-    wrap(画面の幅に対しての折り返し幅)・reveal(一文字ずつ出すときの進み 0〜1)・fx(i, n) → 一文字ずつ動かすときの文字ごとの動き(char_fx)"""
     text = str(o.get("text") or "")
     if not text.strip():
         return None
@@ -2035,13 +1901,11 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
     sw = max(0, int(round(_f(o.get("strokeWidth"), 0.08) * px)))
     sdx, sdy = _f(o.get("strokeDx"), 0) * px, _f(o.get("strokeDy"), 0) * px
     sa = min(1.0, max(0.0, _f(o.get("strokeAlpha"), 1.0)))
-    sb = max(0.0, _f(o.get("strokeBlur"), 0)) * px  # 縁(影)のぼかし
-    # 縁を離す(文字と縁の間をあける。マイナスは縁を文字の内側へ寄せる)・縁を文字の前に描く。縁の太さが 0 なら縁は無いので使わない。ow: 文字の外へ縁が届く幅
+    sb = max(0.0, _f(o.get("strokeBlur"), 0)) * px
     gap = int(round(min(1.0, max(-1.0, _f(o.get("strokeGap"), 0))) * px)) if sw > 0 else 0
     front = sw > 0 and bool(o.get("strokeFront"))
-    fa = min(1.0, max(0.0, _f(o.get("colorA"), 1.0)))  # 文字の色の不透明度(縁・影はそのまま)
+    fa = min(1.0, max(0.0, _f(o.get("colorA"), 1.0)))
     ow = max(0, sw + gap)
-    # 縁の輪: 文字のふちから外へ inner 〜 sw + gap の所(マイナスは文字の内側)。内側に入るときは、縁を文字の前に描く
     inner = gap - sw if front else gap
     in_front = front or gap < 0
     spacing = int(px * 0.2)
@@ -2052,19 +1916,18 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
         asc, desc = int(px * 0.88), int(px * 0.24)
     line_h = asc + desc + spacing
     widths = [font.getlength(l) for l in lines]
-    align = str(o.get("align") or "center")  # 文字の寄せ(left / center / right)
+    align = str(o.get("align") or "center")
     tw = max(widths + [1.0]) + 2 * ow
     th = len(lines) * line_h - spacing + 2 * ow
     ba = _f(o.get("bgAlpha"), 0)
     padx, pady = _f(o.get("bgPadX"), 0.3) * px, _f(o.get("bgPadY"), 0.3) * px
     bgx, bgy = _f(o.get("bgOffX"), 0) * px, _f(o.get("bgOffY"), 0) * px
-    # 中心からの広がり(左右・上下とも同じだけ空ける)
     ex = tw / 2 + abs(sdx) + 2 + sb * 3
     ey = th / 2 + abs(sdy) + 2 + sb * 3
     if ba > 0:
         ex = max(ex, tw / 2 + padx + abs(bgx) + 2)
         ey = max(ey, th / 2 + pady + abs(bgy) + 2)
-    if fx is not None:  # 一文字ずつ動かすときは、動いた文字が入るように広げる
+    if fx is not None:
         ex, ey = ex + 2 * px, ey + 2 * px
     IW, IH = int(np.ceil(ex * 2)), int(np.ceil(ey * 2))
     cx, cy = IW / 2, IH / 2
@@ -2078,7 +1941,6 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
             d.rounded_rectangle(box, radius=rad, fill=col)
         else:
             d.rectangle(box, fill=col)
-    # 一文字ずつ出す: 先頭から k 文字だけ描く(位置は全部出したときと同じ)
     total = sum(len(l) for l in lines)
     k = total if reveal is None else int(math.floor(min(1.0, max(0.0, reveal)) * total + 1e-9))
     top = cy - th / 2 + ow
@@ -2097,7 +1959,6 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
     stroke = _rgb(o.get("stroke"), (0, 0, 0))
     shadow = abs(sdx) > 0.5 or abs(sdy) > 0.5 or sb > 0.3
     if gap != 0 or front or fx is not None or fa < 0.999:
-        # 縁を輪の形で別の層に作る(画面の drawTextAt と同じ手順)。文字(塗り)と重ねる順は front で決める
         items = []
         for x, y, l in shown:
             if not l:
@@ -2116,14 +1977,13 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
             for i, it in enumerate(items):
                 it["tf"] = fx(i, len(items), it)
         size_ = (IW, IH)
-        fa_ = _text_masks(size_, font, items, 0)  # 文字(塗り)
+        fa_ = _text_masks(size_, font, items, 0)
         if sw > 0 or shadow:
-            # 文字を r だけ太らせた形(r < 0 は |r| だけ細らせた形)
             shape = lambda r: _text_masks(size_, font, items, r, sdx, sdy) if r >= 0 else _text_masks(size_, font, items, 0, sdx, sdy, erode=-r)  # noqa: E731
             sa_ = shape(sw + gap)
-            if in_front or gap > 0 or fa < 0.999:  # 離す・前に描く・内側へ寄せる・文字が透けるときは、内側を抜いて輪にする
+            if in_front or gap > 0 or fa < 0.999:
                 sa_ *= 1.0 - shape(inner)
-            elif fx is not None:  # 消えかけの文字の中に縁の色が透けないように
+            elif fx is not None:
                 sa_ *= 1.0 - _text_masks(size_, font, items, 0, alpha=False, only=lambda it: _f((it.get("tf") or {}).get("op"), 1.0) < 0.999)
             sl = Image.new("RGBA", size_, (*stroke, 0))
             sl.putalpha(Image.fromarray(np.clip(sa_ * 255, 0, 255).astype(np.uint8), "L"))
@@ -2141,7 +2001,6 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
             layer.alpha_composite(sl)
         return layer
     if (sw > 0 or shadow) and (shadow or sa < 0.999):
-        # 縁を別の層に描いてずらす・透かす・ぼかす(影になる。縁の太さが 0 でも、ずらすかぼかせば文字の形の影)。文字はその上に縁なしで
         sl = Image.new("RGBA", (IW, IH), (0, 0, 0, 0))
         sd = ImageDraw.Draw(sl)
         for x, y, l in shown:
@@ -2161,7 +2020,6 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
 
 
 def draw_text(canvas, o, W, H, font_path):
-    """第18版までの描き方(回転・動き・トランジションなし)。テストと互換のため残す"""
     im = text_image(o, H, font_path)
     if im is not None:
         draw_item(canvas, im, _f(o.get("x"), 0.5) * W, _f(o.get("y"), 0.85) * H, im.width, im.height, 0, _f(o.get("opacity"), 1))
@@ -2172,7 +2030,6 @@ def paste_rgba(canvas, img, o, W, H):
     draw_item(canvas, img.convert("RGBA"), x + w / 2, y + h / 2, w, h, 0, _f(o.get("opacity"), 1))
 
 
-# ---------------------------------------------------------------- 文字の書式のおすすめ(★)
 BUILTIN_TEXT_STYLES = [
     ("白文字・黒縁(標準)", {"color": "#ffffff", "stroke": "#000000", "strokeWidth": 0.08, "strokeDx": 0, "strokeDy": 0, "strokeAlpha": 1, "bgAlpha": 0}),
     ("黄色・黒縁(バラエティ)", {"color": "#ffe600", "stroke": "#000000", "strokeWidth": 0.12, "strokeDx": 0, "strokeDy": 0, "strokeAlpha": 1, "bgAlpha": 0}),
@@ -2184,7 +2041,6 @@ BUILTIN_TEXT_STYLES = [
                     "bgPadX": 0.6, "bgPadY": 0.25, "bgOffX": 0, "bgOffY": 0}),
     ("強調(赤・白縁)", {"color": "#ff2a2a", "stroke": "#ffffff", "strokeWidth": 0.12, "strokeDx": 0, "strokeDy": 0, "strokeAlpha": 1, "bgAlpha": 0}),
     ("かわいい(白・ピンク縁)", {"color": "#ffffff", "stroke": "#ff6fb5", "strokeWidth": 0.14, "strokeDx": 0, "strokeDy": 0, "strokeAlpha": 1, "bgAlpha": 0}),
-    # ネオン: 白に近い芯と、ぼかした青い光(第23版で作り直し。前は縁をぼかさず薄い水色だったので、明るい背景で光って見えなかった)
     ("ネオン(水色・青い光)", {"color": "#e6ffff", "stroke": "#0a6cff", "strokeWidth": 0.15, "strokeDx": 0, "strokeDy": 0, "strokeAlpha": 1,
                        "strokeBlur": 0.07, "bgAlpha": 0}),
     ("映画字幕(薄い黄・細い縁)", {"color": "#fff4b0", "stroke": "#000000", "strokeWidth": 0.04, "strokeDx": 0, "strokeDy": 0, "strokeAlpha": 1, "bgAlpha": 0}),
@@ -2202,8 +2058,6 @@ def text_style_list():
             "user": [{"name": n, "style": st} for n, st in user.items()], "hidden": hidden}
 
 
-# ---------------------------------------------------------------- 透かし(user/default/cca_generator/watermarks)
-# input は使わない。前の版の input/cca_watermarks にあるものは、初めて使うときにこちらへ移す
 WATERMARK_DIR = "cca_watermarks"
 WM_TAG = "cca_wm"
 
@@ -2222,7 +2076,7 @@ def watermark_dir():
                 except OSError:
                     pass
         try:
-            os.rmdir(old)  # 空になったら消す(ほかのファイルがあれば残す)
+            os.rmdir(old)
         except OSError:
             pass
     return d
@@ -2250,7 +2104,6 @@ def watermark_list():
 
 
 def watermark_save(data, filename):
-    """画像を透かしとして登録する(PNG にして保存。同じ名前があれば _1、_2 …)"""
     import io
     try:
         im = Image.open(io.BytesIO(data))
@@ -2276,7 +2129,6 @@ def watermark_delete(name):
     return True
 
 
-# ---------------------------------------------------------------- 書き出し
 BG_COLORS = {"black": (0, 0, 0, 255), "white": (255, 255, 255, 255), "transparent": (0, 0, 0, 0)}
 FORMATS = {"mp4": ".mp4", "webm": ".webm", "webp": ".webp", "gif": ".gif"}
 
@@ -2303,7 +2155,6 @@ def check_project(p):
 
 
 def audio_items(p, clips, starts, overlays):
-    """書き出す音の一覧 [(パス, 元の始め, 元の長さ, 置く時刻, 速さ, 音量, 高さを保つ, フェードイン, フェードアウト)]"""
     out = []
     if isinstance(p.get("audios"), list):
         for a in p["audios"]:
@@ -2315,7 +2166,7 @@ def audio_items(p, clips, starts, overlays):
             out.append((full_path(a["src"]), a_in, a_out - a_in, max(0.0, _f(a.get("start"), 0)),
                         min(16.0, max(0.05, _f(a.get("speed"), 1))), _f(a.get("volume"), 1), a.get("keepPitch", True) is not False,
                         max(0.0, _f(a.get("fadeIn"), 0)), max(0.0, _f(a.get("fadeOut"), 0)), volume_keys(a.get("vkf"), a.get("vkEase"))))
-    else:  # 第18版までの形: つなげる動画の音(音量)
+    else:
         for c, s in zip(clips, starts):
             if _f(c.get("volume"), 1) > 0:
                 out.append((full_path(c["src"]), c["in"], c["out"] - c["in"], s, c.get("speed", 1.0), _f(c.get("volume"), 1), True, 0, 0, None))
@@ -2328,7 +2179,6 @@ def audio_items(p, clips, starts, overlays):
 
 
 def volume_keys(vkf, ease=None):
-    """音量のキーフレーム [{t: 置いた所からの秒, v: 音量 0〜2}] → (時刻順の (t, v), なめらかか)。無ければ None"""
     if not isinstance(vkf, list):
         return None
     ks = sorted((max(0.0, _f(k.get("t"), 0)), min(4.0, max(0.0, _f(k.get("v"), 1)))) for k in vkf if isinstance(k, dict))
@@ -2336,7 +2186,6 @@ def volume_keys(vkf, ease=None):
 
 
 def volume_env(ts, keys):
-    """時刻 ts の音量。キーフレームの間は直線(なめらかなら ゆっくり始まり ゆっくり止まる)。前後は端の値"""
     ks, smooth = keys
     kt = np.array([k[0] for k in ks], dtype=np.float64)
     kv = np.array([k[1] for k in ks], dtype=np.float64)
@@ -2354,7 +2203,6 @@ def mix_audio(items, total):
     n = int(round(total * AUDIO_RATE))
     mix = np.zeros((2, n), dtype=np.float32)
     for path, a_in, a_len, start, speed, vol, keep, fin, fout, keys in items:
-        # キーフレームがあれば、音量はキーフレームの値(間はなめらかではなく直線でつなぐ)
         a = read_audio(path, a_in, a_len, 1.0 if keys else vol)
         a = stretch_audio(a, speed, keep)
         m = a.shape[1]
@@ -2377,10 +2225,6 @@ def mix_audio(items, total):
 
 
 def _webp_alpha_flag(path):
-    """FFmpeg の WebP(アニメーション)を直す。
-    - 全部のコマが同じだと「透明度あり」の印を付けないことがある → 透明度があれば印を付ける
-    - コマごとの印が「前のコマに重ねる・描いたあと消さない」なので、透明な所に前のコマが残る(残像)
-      → 全部のコマを「重ねない(このコマで置きかえる)・描いたあと背景に戻す」にし、背景の色を透明にする"""
     try:
         with open(path, "rb") as f:
             data = bytearray(f.read())
@@ -2396,9 +2240,9 @@ def _webp_alpha_flag(path):
         size = int.from_bytes(data[pos + 4:pos + 8], "little")
         body = pos + 8
         if tag == b"ANIM" and size >= 6:
-            data[body:body + 4] = b"\x00\x00\x00\x00"  # 背景の色: 透明
+            data[body:body + 4] = b"\x00\x00\x00\x00"
         elif tag == b"ANMF" and size >= 16:
-            data[body + 15] |= 0x03  # bit1: 重ねない / bit0: 描いたあと背景に戻す
+            data[body + 15] |= 0x03
         pos = body + size + (size & 1)
     try:
         with open(path, "wb") as f:
@@ -2408,7 +2252,6 @@ def _webp_alpha_flag(path):
 
 
 class _Writer:
-    """mp4(H.264 + AAC)/ webm(VP9 透明度つき + Opus)/ webp(アニメーション・透明度つき)/ gif(透過)"""
 
     def __init__(self, path, fmt, W, H, fps, audio, opts):
         self.fmt, self.W, self.H, self.path = fmt, W, H, path
@@ -2422,7 +2265,6 @@ class _Writer:
             return
         if fmt == "webp":
             self.out = av.open(path, mode="w", format="webp", options={"loop": str(int(opts.get("loop", 0)))})
-            # libwebp_anim は同じコマが続くと 1 コマにまとめ、そのとき透明度を落とすことがあるので、コマごとに符号化する libwebp を使う
             self.vs = self.out.add_stream("libwebp", rate=self.rate)
             lossless = bool(opts.get("lossless"))
             self.vs.pix_fmt = "bgra" if lossless else "yuva420p"
@@ -2502,19 +2344,16 @@ class _Writer:
 
 
 def render(project, progress=None, interrupted=None):
-    """書き出して {filename, subfolder, type, value, path, duration, format, audio} を返す"""
     p = json.loads(project) if isinstance(project, str) else dict(project)
     clips, W, H, fps = check_project(p)
     overlays = [o for o in (p.get("overlays") or []) if _f(o.get("end"), 0) > _f(o.get("start"), 0)]
-    # 第26版: 段(row)の順に描く(下の段から。同じ段は並び順)
     overlays.sort(key=lambda o: _f(o.get("row"), 0))
-    # 非表示のレイヤー(hidden)は描かない(長さには入れる。タイムラインに残っているので)
     all_overlays = overlays
     overlays = [o for o in overlays if not o.get("hidden")]
     fmt = p.get("format") if p.get("format") in FORMATS else "mp4"
     bg = BG_COLORS.get(p.get("bg"), BG_COLORS["black"])
     if fmt == "mp4" and bg[3] == 0:
-        bg = BG_COLORS["black"]  # mp4 は透明にできない
+        bg = BG_COLORS["black"]
     opts = p.get("export") or {}
     out_fps = _f(opts.get("fps"), 0) or fps
     out_fps = max(1.0, min(fps if fmt != "gif" else min(fps, 50.0), out_fps))
@@ -2528,7 +2367,6 @@ def render(project, progress=None, interrupted=None):
     folder, fname, typ, sub = target_for(first, FORMATS[fmt], p.get("out_prefix"))
     path = os.path.join(folder, fname)
     font = find_font()
-    # 画像は 1 回だけ読む(背景を透明にする設定があればそれも)
     imgs = {}
     for o in overlays:
         if o.get("kind") == "image":
@@ -2536,8 +2374,8 @@ def render(project, progress=None, interrupted=None):
             arr = np.asarray(im.convert("RGBA"))
             imgs[id(o)] = to_rgba(arr, o.get("key"), use_alpha=True, sel=None if o.get("adjOff") else o.get("asel")) if (o.get("key") or {}).get("mode") in ("chroma", "ai") \
                 else Image.fromarray(np.ascontiguousarray(arr), "RGBA")
-            osel = None if o.get("adjOff") else o.get("asel")  # 範囲を選ぶ
-            if not o.get("adjOff") and (adj_on(o.get("adj")) or sel_on(osel)) and not adj_kf_on(o):  # 色・明るさの補正(キーフレームで変わるときは、コマごとに)
+            osel = None if o.get("adjOff") else o.get("asel")
+            if not o.get("adjOff") and (adj_on(o.get("adj")) or sel_on(osel)) and not adj_kf_on(o):
                 imgs[id(o)] = adjust_image(imgs[id(o)], o.get("adj"), osel)
     alpha_src = {}
     for it in clips + [o for o in overlays if o.get("kind") == "video"]:
@@ -2547,7 +2385,7 @@ def render(project, progress=None, interrupted=None):
     if a_items:
         mix = mix_audio(a_items, nframes / out_fps)
         if not np.any(mix):
-            mix = None  # 全部無音なら音の無いファイルにする
+            mix = None
     wr = _Writer(path, fmt, W, H, out_fps, mix, opts)
     readers, ov_readers = {}, {}
     try:
@@ -2577,7 +2415,6 @@ def render(project, progress=None, interrupted=None):
                         ov_readers.pop(id(o)).close()
                     continue
                 vis.append(o)
-            # 下のレイヤーで切り抜く: 下のレイヤーと切り抜くレイヤーは別の板に描いてから重ねる
             bases, hide = clip_bases(vis)
             need = {id(b) for b in bases.values()}
             alphas = {}
@@ -2631,10 +2468,9 @@ def _trans_all(o, local, length, key):
 
 
 def draw_clip(canvas, c, frame, local, length, use_alpha):
-    """つなげる動画を描く。枠に収めた大きさ × 大きさ(s)、位置・回転・不透明度・動き・トランジション・背景の透明化"""
     W, H = canvas.size
     arr = crop_arr(frame, c.get("crop"))
-    im = adjust_image(to_rgba(arr, c.get("key"), use_alpha, sel=None if c.get("adjOff") else c.get("asel")), adj_at(c, local), None if c.get("adjOff") else c.get("asel"))  # 色・明るさの補正(キーフレームがあればその時刻の値)・範囲を選ぶ
+    im = adjust_image(to_rgba(arr, c.get("key"), use_alpha, sel=None if c.get("adjOff") else c.get("asel")), adj_at(c, local), None if c.get("adjOff") else c.get("asel"))
     st = anim_state(c, ANIM_KEYS["clip"], local)
     pin, pout = _trans_all(c, local, length, "clip")
     dip = apply_trans_state(st, c.get("tin"), pin, "clip") or apply_trans_state(st, c.get("tout"), pout, "clip")
@@ -2647,18 +2483,14 @@ def draw_clip(canvas, c, frame, local, length, use_alpha):
     draw_item(canvas, im, cx, cy, w, h, st["rot"], st["opacity"], masks, dip, edge=c.get("edge"), blur=st.get("blur", 0.0) * H)
 
 
-# ---------------------------------------------------------------- 第22版: モザイク(置いた所の、下の段を描いた画面を加工する)
 MOSAIC_MODES = ("pixel", "blur", "fill")
 
 
 def mosaic_block_px(o, W, H):
-    """モザイクの大きさ(px)。block は短い辺に対しての割合(既定 3%)"""
     return max(2, int(round(min(0.2, max(0.005, _f(o.get("block"), 0.03))) * min(W, H))))
 
 
 def mosaic_image(canvas, o, cx, cy, w, h, rot):
-    """モザイクの中身(RGBA・w×h)。今の画面(ここより下の段を描いたもの)の、置いた所(回した枠の中)を切り出して、
-    pixel: ブロックごとの平均の色 / blur: ぼかす / fill: 塗りつぶす。shape が ellipse ならまるく"""
     W, H = canvas.size
     w, h = max(1, int(round(w))), max(1, int(round(h)))
     mode = o.get("mosaic") if o.get("mosaic") in MOSAIC_MODES else "pixel"
@@ -2666,8 +2498,6 @@ def mosaic_image(canvas, o, cx, cy, w, h, rot):
         img = Image.new("RGBA", (w, h), (*_rgb(o.get("color"), (0, 0, 0)), 255))
     else:
         blk = mosaic_block_px(o, W, H)
-        # 切り出す大きさ: pixel はマス目ちょうど(枠の左上から blk ごと。端のマスも blk 分を平均)、
-        # blur は枠のまわりも少し切り出してからぼかす(枠の縁が薄くならないように)
         if mode == "pixel":
             sw, sh = max(1, math.ceil(w / blk)), max(1, math.ceil(h / blk))
             rw, rh, m = sw * blk, sh * blk, 0
@@ -2676,7 +2506,6 @@ def mosaic_image(canvas, o, cx, cy, w, h, rot):
             rw, rh = w + 2 * m, h + 2 * m
         th = math.radians(rot)
         c, sn = math.cos(th), math.sin(th)
-        # 切り出す範囲が画面の外に出るときは、画面の端の色をのばしておく(外が透明のまま混ざらないように)
         ex = abs(c) * rw / 2 + abs(sn) * rh / 2
         ey = abs(sn) * rw / 2 + abs(c) * rh / 2
         mcx, mcy = cx + (c * (rw - w) - sn * (rh - h)) / 2 - c * m + sn * m, cy + (sn * (rw - w) + c * (rh - h)) / 2 - sn * m - c * m
@@ -2686,10 +2515,8 @@ def mosaic_image(canvas, o, cx, cy, w, h, rot):
         if over > 0:
             pad = int(min(math.ceil(over) + 2, max(W, H)))
             src = Image.fromarray(np.pad(np.asarray(src), ((pad, pad), (pad, pad), (0, 0)), mode="edge"), "RGBA")
-        # 切り出した板の点 (u, v) → 画面の点(枠の回転に合わせる)。u, v は枠の左上から(m だけ外側から始まる)
         ox, oy = w / 2 + m, h / 2 + m
         data = (c, -sn, cx + pad - ox * c + oy * sn, sn, c, cy + pad - ox * sn - oy * c)
-        # 透明な所の色が混ざって黒ずまないように、透明度を掛けた形(RGBa)で平均・ぼかしをする
         region = src.transform((rw, rh), Image.AFFINE, data, resample=Image.BILINEAR).convert("RGBa")
         if mode == "pixel":
             img = region.resize((sw, sh), Image.BOX).resize((rw, rh), Image.NEAREST).crop((0, 0, w, h))
@@ -2723,28 +2550,27 @@ def draw_overlay(canvas, o, img, local, length, font):
         if img is None:
             return
         w, h = img.width, img.height
-        bw, bh = (w - 4 * px, h - 4 * px) if fx is not None else (w, h)  # 止まる位置の枠(一文字ずつ動かすときの余白は除く)
+        bw, bh = (w - 4 * px, h - 4 * px) if fx is not None else (w, h)
     else:
         w, h = st["w"] * W, st["h"] * H
         bw, bh = w, h
-    # 見える範囲(トランジション中だけ)
     vtr = o.get("tin") if pin is not None and pin < 1 and (o.get("tin") or {}).get("vis") else o.get("tout") if pout is not None and pout < 1 and (o.get("tout") or {}).get("vis") else None
     vis = vis_rect(st["x"] * W, st["y"] * H, bw, bh, vtr) if vtr else None
     cx, cy = slide_pos(st, st["x"] * W, st["y"] * H, w, h, W, H)
     cx, cy, w, h = apply_motion(st, cx, cy, w, h, W, H)
-    if not pc_loop(o):  # 一文字ずつのループは文字ごとに(text_image)
+    if not pc_loop(o):
         cx, cy, w, h = apply_loop(st, o.get("loop"), local, cx, cy, w, h)
     masks = (None if pc_on(o.get("tin"), key) else trans_mask(o.get("tin"), pin, int(round(w)), int(round(h))),
              None if pc_on(o.get("tout"), key) else trans_mask(o.get("tout"), pout, int(round(w)), int(round(h))))
     if o.get("kind") in ("image", "video", "mosaic"):
-        masks += (shape_mask(o.get("mask"), w, h, local),)  # 図形マスク(モザイクはパスの形)
+        masks += (shape_mask(o.get("mask"), w, h, local),)
     if o.get("kind") == "shape":
-        img = shape_image(o, w, h, H)  # 図形のレイヤー(その時刻の大きさで描く)
+        img = shape_image(o, w, h, H)
     edge = o.get("edge") if o.get("kind") != "text" else None
     if o.get("kind") == "mosaic":
         img = mosaic_image(canvas, o, cx, cy, w, h, st["rot"])
         if isinstance(edge, dict) and edge.get("mode") != "feather":
-            edge = None  # モザイクは「ふちを透明に」だけ
+            edge = None
     draw_item(canvas, img, cx, cy, w, h, st["rot"], st["opacity"], masks, dip, edge=edge, blur=st.get("blur", 0.0) * H, outline=outline_of(o, H),
               blend=o.get("blend") if o.get("blend") in BLEND_MODES else None, vis=vis)
 
@@ -2763,7 +2589,6 @@ class CCAVideoEdit:
 
     @classmethod
     def IS_CHANGED(cls, **kwargs):
-        # 同じ内容でも押すたびに書き出す(ComfyUI が前の結果を使い回すと、消した前のファイルの場所を返してしまう)
         return float("nan")
 
     def run(self, project):

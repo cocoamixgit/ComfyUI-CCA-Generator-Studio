@@ -1,21 +1,13 @@
-// CCA Generator: 切り取る・抜く形(画像編集の「切り取る(範囲・形)」と、動画編集の「図形マスク」で共通)
-// 書き出し(videoedit.py の shape_pts / shape_mask)と同じ形・同じぼかし方にする
+import "./cca_dbg.js";
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 
-// [値, 画面に出す名前]
 export const SHAPES = [["rect", "四角"], ["rrect", "角丸の四角"], ["ellipse", "丸"], ["tri", "三角"], ["diamond", "ひし形"], ["pent", "五角形"],
   ["hex", "六角形"], ["oct", "八角形"], ["rtri", "正三角形"], ["rpent", "正五角形"], ["rhex", "正六角形"], ["roct", "正八角形"], ["star", "星"], ["spark", "きらめき"], ["heart", "ハート"], ["flower", "花"], ["drop", "しずく"], ["bubble", "吹き出し"],
   ["tile", "タイル"], ["dots", "水玉"]];
 export const SHAPE_KEYS = new Set(SHAPES.map(([v]) => v));
-// 正多角形(辺の長さと角がそろう。縦横を同じ割合で広げる)→ もとの形
 const REGULAR = { rtri: "tri", rpent: "pent", rhex: "hex", roct: "oct" };
-// 真ん中(0, 0)のまわりに作る形。c.center のときは、この真ん中を箱の真ん中に置く(回すと図形の真ん中で回る)
 const CENTERED = new Set(["tri", "pent", "hex", "oct", "star", "flower", "spark", "diamond"]);
 
-// 並べる形(タイル・水玉)。箱いっぱいに同じ形を並べる。
-// pitch = 並べる間かく(箱の短い辺に対して)、gap = すき間(間かくに対して)、odd / even = 奇数列・偶数列の大きさ(倍)、
-// rodd / reven = 奇数行・偶数行の大きさ(倍。列の倍率に掛ける)、stagger = 一行おきに半分ずらす、round = タイルの角の丸み。
-// alt = "check" は市松(列 + 行が奇数か偶数かで odd / even。行の倍率は使わない)。第40版の alt = "row"(行で交互)は、行の倍率として読む
 export const PATTERNS = new Set(["tile", "dots"]);
 export function rulesHtml(rules, input, del, add, tr = (x) => x) {
   const R = Array.isArray(rules) ? rules : [];
@@ -24,7 +16,6 @@ export function rulesHtml(rules, input, del, add, tr = (x) => x) {
     ${input(i, 3, r[3] ?? 1, 46)} ${tr("つおき")}・${tr("大きさ")} ${input(i, 4, Math.round((r[4] ?? 1) * 100), 56)}% ${del(i)}</div>`;
   return `<div class="prules" style="margin-top:6px"><div style="font-size:12px;opacity:.85">${tr("大きさを変える条件")}</div>${R.map(row).join("")}<div class="row" style="margin-top:4px">${add}</div></div>`;
 }
-// 条件の 1 つの値を変える(f: 0 = 段の何番目・1 = 段おき・2 = 横の何番目・3 = 横おき・4 = 大きさ %)
 export function setRule(rules, i, f, value) {
   const R = (Array.isArray(rules) ? rules : []).map((r) => [...r]);
   if (!R[i]) return R;
@@ -33,22 +24,17 @@ export function setRule(rules, i, f, value) {
   R[i][f] = f === 4 ? clamp(n, 0, 300) / 100 : f === 0 || f === 2 ? Math.max(1, Math.round(n)) : Math.max(0, Math.round(n));
   return R;
 }
-// 条件を足す(前の条件の段と横を 1 つずらす。1 つ目は「1 番目から 1 段おき・1 番目から 1 つおき・50%」= 2 つ足すと市松)/ 消す
 export function addRule(rules) {
   const R = (Array.isArray(rules) ? rules : []).map((r) => [...r]), last = R.at(-1);
   R.push(last ? [last[0] + 1, last[1], last[2] + 1, last[3], last[4]] : [1, 1, 1, 1, 0.5]);
   return R;
 }
-// rules = [[w, x, y, z, 大きさ], …]: 上から w 番目の段から x 段おき、その段の左から y 番目から z つおきの物の大きさ(倍)。後の条件が優先
 export const PAT_DEF = { pitch: 0.25, pitchY: 0, offX: 0, offY: 0, gap: 0.15, odd: 1, even: 1, rodd: 1, reven: 1, stagger: false, round: 0, alt: "col", rules: [] };
 export const PAT_KEYS = Object.keys(PAT_DEF);
 const numv = (v, d) => (v !== null && v !== "" && Number.isFinite(Number(v)) ? Number(v) : d);
 const patPitch = (c) => Math.max(2, clamp(numv(c.pitch, PAT_DEF.pitch), 0.005, 1) * Math.min(c.w, c.h));
-// 縦の並べる間かく(pitchY。0 なら横と同じ)
 const patPitchY = (c) => (numv(c.pitchY, 0) > 0 ? Math.max(2, clamp(numv(c.pitchY, 0), 0.0025, 1) * Math.min(c.w, c.h)) : patPitch(c));
-const patBase = (c) => patPitch(c) * (1 - clamp(numv(c.gap, PAT_DEF.gap), -1, 0.95)); // すき間がマイナスなら、間隔より大きく(重なる)
-// 欄に出す 1 つの大きさ・間隔(どちらも箱の短い辺に対しての割合。間隔はとなりとの間で、マイナスなら重なる)⇔ 保存する pitch・gap
-// 返り値 [大きさ, 横の間隔, 縦の間隔]
+const patBase = (c) => patPitch(c) * (1 - clamp(numv(c.gap, PAT_DEF.gap), -1, 0.95));
 export function patSizeSpace(c) {
   const p = clamp(numv(c.pitch, PAT_DEF.pitch), 0.005, 1), s = p * (1 - clamp(numv(c.gap, PAT_DEF.gap), -1, 0.95));
   const py = numv(c.pitchY, 0) > 0 ? clamp(numv(c.pitchY, 0), 0.0025, 1) : p;
@@ -57,11 +43,9 @@ export function patSizeSpace(c) {
 export function patFromSizeSpace(s, e, ey = e) {
   s = clamp(s, 0.001, 1);
   const r5 = (v) => Math.round(v * 1e5) / 1e5;
-  const p = clamp(s + Math.max(e, -s / 2), 0.005, 1), py = clamp(s + Math.max(ey, -s / 2), 0.0025, 1); // 重なるのは、1 つの大きさの半分まで
+  const p = clamp(s + Math.max(e, -s / 2), 0.005, 1), py = clamp(s + Math.max(ey, -s / 2), 0.0025, 1);
   return { pitch: r5(p), gap: r5(clamp(1 - s / p, -1, 0.95)), pitchY: Math.abs(py - p) < 1e-6 ? 0 : r5(py) };
 }
-// 並べる 1 つずつの [真ん中 x, 真ん中 y, 大きさ]。並びは箱の真ん中にそろえ、はしで欠ける分も入れる(箱の外は描く先で切れる)。
-// 列 q・行 r は、箱の左上のあたりを 0 番(1 番目 = 奇数番目)として数える
 export function patternItems(c) {
   const p = patPitch(c), py = patPitchY(c), base = patBase(c);
   let so = clamp(numv(c.odd, 1), 0, 2), se = clamp(numv(c.even, 1), 0, 2), ro = clamp(numv(c.rodd, 1), 0, 2), re = clamp(numv(c.reven, 1), 0, 2);
@@ -70,9 +54,8 @@ export function patternItems(c) {
   const md = (a, n) => ((a % n) + n) % n;
   if (c.alt === "row" && c.rodd == null && c.reven == null) { ro = so; re = se; so = se = 1; }
   const nq = Math.max(1, Math.round(c.w / p)), nr = Math.max(1, Math.round(c.h / py));
-  // 開始位置をずらす(1 つ分の間かくに対しての割合)
   const mx = c.x + c.w / 2 + clamp(numv(c.offX, 0), -1, 1) * p, my = c.y + c.h / 2 + clamp(numv(c.offY, 0), -1, 1) * py, out = [];
-  for (let r = -2; r <= nr + 1; r++) { // 大きいとはしの外の物も入るので、1 つ外まで
+  for (let r = -2; r <= nr + 1; r++) {
     const y = my + (r - (nr - 1) / 2) * py, sx = c.stagger && r & 1 ? p / 2 : 0;
     for (let q = -3; q <= nq + 1; q++) {
       const x = mx + (q - (nq - 1) / 2) * p + sx;
@@ -84,15 +67,12 @@ export function patternItems(c) {
   }
   return out;
 }
-// ぼかす幅の元にする長さ(並べる形は 1 つの大きさ、ほかは箱の短い辺)
 export const featherBase = (c) => (PATTERNS.has(c.shape) ? patBase(c) : Math.min(c.w, c.h));
 
-// 正多角形(星は inner > 0 で、へこんだ角を交互に)
 function polyRing(n, a0, inner = 0) {
   const m = inner ? n * 2 : n;
   return Array.from({ length: m }, (_, i) => { const a = a0 + (i * Math.PI * 2) / m, r = inner && i % 2 ? inner : 1; return [Math.cos(a) * r, Math.sin(a) * r]; });
 }
-// 角を丸めた四角の点(右回り。右上の角から)。tail は下の辺の途中に入れる点(吹き出しの口)
 function rrectPts(x0, y0, x1, y1, r, tail = null) {
   const pts = [], arc = (cx, cy, a0) => { for (let i = 0; i <= 8; i++) { const a = a0 + (i / 8) * (Math.PI / 2); pts.push([cx + Math.cos(a) * r, cy + Math.sin(a) * r]); } };
   arc(x1 - r, y0 + r, -Math.PI / 2);
@@ -102,7 +82,6 @@ function rrectPts(x0, y0, x1, y1, r, tail = null) {
   arc(x0 + r, y0 + r, Math.PI);
   return pts;
 }
-// 形の点を、真ん中 (0, 0)・幅と高さ 1 の箱いっぱいに広げる(四角・角丸・丸は線で描くので点は使わない)
 const ptsCache = new Map(), rawCache = new Map();
 export function shapePts(shape, points) {
   const key = `${shape}|${points ?? 5}`;
@@ -114,7 +93,6 @@ export function shapePts(shape, points) {
   ptsCache.set(key, pts);
   return pts;
 }
-// 生の点(多角形・星・花・きらめき・ひし形は真ん中 0, 0 のまわり)
 function rawPts(shape, points) {
   shape = REGULAR[shape] || shape;
   const key = `${shape}|${points ?? 5}`;
@@ -137,8 +115,6 @@ function rawPts(shape, points) {
   rawCache.set(key, pts);
   return pts;
 }
-// 箱(x, y, w, h)に置いた形の点。正多角形と c.uniform は縦横を同じ割合で広げる(箱に収める)。
-// c.center のときは、形の真ん中(多角形・星などの中心)を箱の真ん中に置く(回すと図形の真ん中で回る)
 export function placePts(c) {
   const { x, y, w, h } = c, cx = x + w / 2, cy = y + h / 2, base = REGULAR[c.shape] || c.shape;
   const uni = !!REGULAR[c.shape] || !!c.uniform, center = !!c.center && CENTERED.has(base);
@@ -156,7 +132,6 @@ export function placePts(c) {
   const k = Math.min(w / (x1 - x0), h / (y1 - y0)), mx = (x0 + x1) / 2, my = (y0 + y1) / 2;
   return raw.map(([px, py]) => [cx + (px - mx) * k, cy + (py - my) * k]);
 }
-// 形の線。c = { x, y, w, h(箱), shape, radius(角丸: 短い辺の半分に対して 0〜1), points(星の角の数), 並べる形の pitch など(PAT_DEF) }
 export function shapePath(g, c) {
   const { x, y, w, h } = c, cx = x + w / 2, cy = y + h / 2, s = c.shape || "rect";
   g.beginPath();
@@ -165,13 +140,12 @@ export function shapePath(g, c) {
   else if (s === "ellipse") g.ellipse(cx, cy, w / 2, h / 2, 0, 0, Math.PI * 2);
   else if (s === "path") tracePath(g, decodePath(c.pts, x, y, w, h), c.closed !== false);
   else if (PATTERNS.has(s)) {
-    // itemK / itemRot: 1 つずつの伸び縮み(倍)・回転(度。タイルだけ)。動画編集の図形マスクの動き
     const rr = clamp(numv(c.round, 0), 0, 1), ik = clamp(numv(c.itemK, 1), 0, 10), ia = (numv(c.itemRot, 0) * Math.PI) / 180;
     for (const [px, py, sz0] of patternItems(c)) {
       const sz = sz0 * ik, h2 = sz / 2;
       if (sz < 0.5) continue;
       if (s === "dots") { g.moveTo(px + h2, py); g.arc(px, py, h2, 0, Math.PI * 2); continue; }
-      g.save(); // 点の座標はその時の変換で入るので、回した四角を足してから元に戻す
+      g.save();
       g.translate(px, py);
       if (ia) g.rotate(ia);
       if (rr > 0 && g.roundRect) g.roundRect(-h2, -h2, sz, sz, rr * h2); else g.rect(-h2, -h2, sz, sz);
@@ -180,7 +154,6 @@ export function shapePath(g, c) {
   }
   else { placePts(c).forEach(([px, py], i) => { if (i) g.lineTo(px, py); else g.moveTo(px, py); }); g.closePath(); }
 }
-// 箱ぼかし(はしはそのまま延ばす)
 function boxBlur(a, w, h, r) {
   const t = new Float32Array(a.length), o = new Float32Array(a.length);
   const pass = (src, dst, n, m, stride, step) => {
@@ -198,8 +171,6 @@ function boxBlur(a, w, h, r) {
   pass(t, o, h, w, w, 1);
   return o;
 }
-// 形の板(w × h の canvas。白・透明度が形)。feather = ぼかす幅(短い辺に対しての割合。並べる形は 1 つの大きさに対しての割合)。
-// ぼかし: 標準偏差 f/2 でぼかしてから、0.5 → 0・0.977 → 1 に広げる(ふちで 0、内側へ幅 f でほぼ 1。外へははみ出さない)
 const BLUR_EDGE = 0.4772;
 export function shapeMaskCanvas(sh, w, h) {
   w = Math.max(1, Math.round(w)); h = Math.max(1, Math.round(h));
@@ -212,7 +183,7 @@ export function shapeMaskCanvas(sh, w, h) {
   shapePath(g, { ...sh, x: pad, y: pad, w, h });
   g.fillStyle = "#fff";
   g.fill();
-  if (sh.shape === "path") for (const m of sh.more || []) { tracePath(g, decodePath(m, pad, pad, w, h), sh.closed !== false); g.fill(); } // 足した範囲(動画のパスの図形マスク)
+  if (sh.shape === "path") for (const m of sh.more || []) { tracePath(g, decodePath(m, pad, pad, w, h), sh.closed !== false); g.fill(); }
   if (pad) {
     const img = g.getImageData(0, 0, cw, ch), d = img.data;
     let a = new Float32Array(cw * ch);
@@ -229,11 +200,8 @@ export function shapeMaskCanvas(sh, w, h) {
   return out;
 }
 
-// ---------------------------------------------------------------- 動画編集の「図形マスク」
-// mask = { shape, fit("square" | "fill"), size, x, y, rot, radius, points, feather, spin("" | "spin" | "swing"), spinSpeed, swing, pulse("" | "pulse"), pulseSpeed, pulseAmt }
 export const MASK_DEF = { fit: "square", size: 1, x: 0, y: 0, rot: 0, radius: 0.25, points: 5, feather: 0, spinSpeed: 0.25, swing: 20, pulseSpeed: 0.5, pulseAmt: 0.2, ...PAT_DEF };
 const num = (v, d) => (Number.isFinite(Number(v)) ? Number(v) : d);
-// 物の中の時刻 t(秒)での、形の箱(物の w × h の中。真ん中・幅・高さ・回転(度))
 export function maskBox(mk, w, h, t) {
   const size = clamp(num(mk.size, 1), 0.05, 3);
   let bw = mk.fit === "fill" ? w * size : Math.min(w, h) * size, bh = mk.fit === "fill" ? h * size : bw;
@@ -247,7 +215,6 @@ export function maskBox(mk, w, h, t) {
   if (PATTERNS.has(mk.shape)) return { cx, cy, bw, bh, ang: 0, itemRot: ang, itemK: k };
   return { cx, cy, bw: bw * k, bh: bh * k, ang, itemRot: 0, itemK: 1 };
 }
-// 形の板は、形・ぼかす幅・縦横比・大きさ(128 px ごと)が同じ間は作り直さない
 const maskCache = new Map();
 function baseMask(mk, bw, bh, b = {}) {
   const asp = Math.round((bw / Math.max(1e-6, bh)) * 100) / 100, L = Math.min(1024, Math.max(64, Math.ceil(Math.max(bw, bh) / 128) * 128));
@@ -262,7 +229,6 @@ function baseMask(mk, bw, bh, b = {}) {
   }
   return cv;
 }
-// cv(物の絵が入った canvas)を、時刻 t の図形マスク。外は透明
 const maskFull = document.createElement("canvas");
 export function applyShapeMask(cv, mk, t) {
   if (!mk || !(SHAPE_KEYS.has(mk.shape) || (mk.shape === "path" && mk.pts?.length > 2))) return;
@@ -277,13 +243,11 @@ export function applyShapeMask(cv, mk, t) {
   mg.drawImage(baseMask(mk, b.bw, b.bh, b), -b.bw / 2, -b.bh / 2, b.bw, b.bh);
   const g = cv.getContext("2d");
   g.save();
-  g.globalCompositeOperation = mk.invert ? "destination-out" : "destination-in"; // invert: 形の中を消す
+  g.globalCompositeOperation = mk.invert ? "destination-out" : "destination-in";
   g.drawImage(maskFull, 0, 0);
   g.restore();
 }
 
-// ---------------------------------------------------------------- パス(図形のレイヤー)
-// 点は枠の中の割合 [x, y, 入るハンドル x, y, 出るハンドル x, y](ハンドルも割合。無ければ null)。書き出しの path_points と同じ
 export function decodePath(pts, x0, y0, w, h) {
   return (pts || []).map((q) => {
     const o = { x: x0 + q[0] * w, y: y0 + q[1] * h };
@@ -292,7 +256,6 @@ export function decodePath(pts, x0, y0, w, h) {
     return o;
   });
 }
-// 点の並び P({ x, y, hi?, ho? })をつなぐ線。ハンドルがある所は曲線、無い所は直線
 export function tracePath(g, P, closed) {
   g.beginPath();
   const n = P.length;
@@ -305,7 +268,6 @@ export function tracePath(g, P, closed) {
   for (let i = 1; i < n; i++) seg(P[i - 1], P[i]);
   if (closed && n > 1) { seg(P[n - 1], P[0]); g.closePath(); }
 }
-// 点を曲線にする(前後の点を結ぶ向きのハンドル。長さは近い方の点までの 1/3)/ 角に戻す
 export function toggleCurvePoint(P, i, closed) {
   const q = P[i], n = P.length;
   if (q.hi || q.ho) { delete q.hi; delete q.ho; return; }
@@ -318,12 +280,7 @@ export function toggleCurvePoint(P, i, closed) {
   q.hi = [-q.ho[0], -q.ho[1]];
 }
 
-// ---------------------------------------------------------------- ふち取り(不透明な所のまわりに付ける縁)
-// 書き出し(videoedit.py の outline_alpha)と同じ作り方: 透明度 0.5 以上の所(物)からの距離が太さ t までを縁にし(外のふちは 1px でなめらかに)、
-// 物の内側(まわり 8 つも物の所)には付けない。物のふちの画素の下には敷くので、縁との間にすき間ができず、半透明の物の中に色も透けない。
-// ぼかすときは縁だけをぼかす
 const FAR = 1e20;
-// 2 乗した距離の 1 列分(f: 0 = 物の所、FAR = 外。距離は wg 倍)。放物線の下側をたどる方法
 function edtPass(f, n, off, stride, d, v, z, wg = 1) {
   let k = 0;
   v[0] = 0; z[0] = -FAR; z[1] = FAR;
@@ -346,23 +303,17 @@ function edtPass(f, n, off, stride, d, v, z, wg = 1) {
   }
   for (let q = 0; q < n; q++) f[off + q * stride] = d[q];
 }
-// wx・wy: 横・縦の距離の重み(楕円の距離にする)
 function edt2(f, W, H, wx = 1, wy = 1) {
   const n = Math.max(W, H), d = new Float64Array(n), v = new Int32Array(n), z = new Float64Array(n + 1);
   for (let x = 0; x < W; x++) edtPass(f, H, x, W, d, v, z, wy);
   for (let y = 0; y < H; y++) edtPass(f, W, y * W, 1, d, v, z, wx);
 }
-// ふち取りの太さ(上・下・左・右)。第40版の w(上下左右まとめて)も読む。scale を掛け、max までに収める
 export function outlineSides(ol, scale = 1, max = Infinity) {
   const w = Number(ol?.w ?? 0) || 0;
   const g = (k) => clamp((Number(ol?.[k] ?? w) || 0) * scale, 0, max);
   return { t: g("t"), b: g("b"), l: g("l"), r: g("r") };
 }
 const hexRgb = (hex) => { const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || "") || [0, "ff", "ff", "ff"]; return [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)]; };
-// src(canvas)の不透明な所のまわりの縁。t(太さ。数 = 上下左右同じ / { t, b, l, r } = 上・下・左・右)・blur(ぼかし)は src の px。
-// 上下左右が違うときは、横の半径 (左 + 右) / 2・縦の半径 (上 + 下) / 2 の楕円を、((右 - 左) / 2, (下 - 上) / 2) ずらして広げる(1 点なら、ちょうど上下左右の太さになる)。
-// edgeF > 0 なら、先に src のふち edgeF px を透明にぼかしたものとして作る(動画編集の「ふちを透明にぼかす」)。
-// 戻り値: { cv(縁だけの canvas。src より上下左右 pad ずつ大きい), pad }。縁が無ければ null
 export function outlineCanvas(src, t, blur, color, alpha = 1, edgeF = 0) {
   const w = src.width, h = src.height;
   const sd0 = typeof t === "object" && t ? t : { t, b: t, l: t, r: t };
@@ -385,19 +336,17 @@ export function outlineCanvas(src, t, blur, color, alpha = 1, edgeF = 0) {
     }
   }
   if (!any) return null;
-  edt2(f, W, H, 1 / (ax * ax), 1 / (ay * ay)); // 楕円の距離(1 = ふち)
+  edt2(f, W, H, 1 / (ax * ax), 1 / (ay * ay));
   let B = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
     for (let x = 0; x < W; x++) {
       const i = y * W + x;
-      // 物の内側(まわり 8 つも物の所。pad があるので、はしの画素は物にならない)
       const inner = fg[i] && fg[i - 1] && fg[i + 1] && fg[i - W] && fg[i + W] && fg[i - W - 1] && fg[i - W + 1] && fg[i + W - 1] && fg[i + W + 1];
       const xs = x - ox, ys = y - oy;
       const dn = xs >= 0 && xs < W && ys >= 0 && ys < H ? Math.sqrt(f[ys * W + xs]) : 1e10;
       B[i] = inner ? 0 : clamp((1 - dn) * sm + 0.5, 0, 1);
     }
   }
-  // ぼかし: 箱ぼかし 3 回(標準偏差 blur に合わせた幅)
   if (blur > 0.3) { const r = Math.max(1, Math.round((Math.sqrt(1 + 4 * blur * blur) - 1) / 2)); for (let i = 0; i < 3; i++) B = boxBlur(B, W, H, r); }
   const cv = document.createElement("canvas");
   cv.width = W; cv.height = H;
@@ -407,13 +356,11 @@ export function outlineCanvas(src, t, blur, color, alpha = 1, edgeF = 0) {
   return { cv, pad };
 }
 
-// ふち取り(内側): src の不透明な所の、ふち(透明な所・絵の端)から t px までを縁にする(物の上に重ねる。物の外には出ない)。
-// 書き出し(videoedit.py の inner_alpha)と同じ作り方。戻り値: src と同じ大きさの canvas(縁が無ければ null)
 export function innerOutlineCanvas(src, t, blur, color, alpha = 1) {
   const w = src.width, h = src.height;
   t = Math.max(0, Number(t) || 0); blur = Math.max(0, Number(blur) || 0);
   if (w < 1 || h < 1 || t < 0.05 || !(alpha > 0)) return null;
-  const W = w + 2, H = h + 2; // まわり 1px は「外」(絵の端もふちにする)
+  const W = w + 2, H = h + 2;
   let sd;
   try { sd = src.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, w, h).data; } catch { return null; }
   const f = new Float64Array(W * H).fill(0), A = new Float32Array(w * h);
@@ -439,7 +386,6 @@ export function innerOutlineCanvas(src, t, blur, color, alpha = 1) {
   return cv;
 }
 
-// パスの線(点と点の間。曲線はハンドルに沿う)に近いか。x, y, tol は点と同じ単位
 export function nearPathLine(pts, closed, x, y, tol) {
   const n = pts?.length || 0;
   if (n < 2) return false;
@@ -457,7 +403,6 @@ export function nearPathLine(pts, closed, x, y, tol) {
   }
   return false;
 }
-// 編集画面を閉じる前に聞く: 一時保存(🕘 履歴に残して閉じる)/ 保存しない / 編集に戻る。押したものを "keep" / "discard" / "back" で返す
 export function askClose(message, T = (x) => x) {
   return new Promise((res) => {
     const bg = document.createElement("div");
@@ -480,11 +425,45 @@ export function askClose(message, T = (x) => x) {
   });
 }
 
-// 右の欄の幅を、境目のドラッグで変える(ダブルクリックで元の幅)。幅はブラウザに残す。
-// main: 欄を並べている grid(列は ... var(--sidew, 既定の幅))、side: 右の欄、gap: 列の間(境目はその真ん中)
-// host: 幅の変数(--sidew)を置く要素(既定は main)。同じ host・key の境目どうしは、同じ幅で一緒に動く
-export function sideSplitter(main, key, side, { gap = 0, minSide = 240, minMain = 320, host = null } = {}) {
-  if (!main || !side || main.querySelector(":scope > .cca-split")) return;
+export function askDialog(message, { buttons, input = null, cancel = "cancel", T = (x) => x } = {}) {
+  return new Promise((res) => {
+    const bg = document.createElement("div");
+    bg.className = "cca-askclose";
+    bg.innerHTML = `<style>.cca-askclose{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
+.cca-askclose>div{background:#1b1f26;color:#e6e9ee;border:1px solid #39424f;border-radius:10px;padding:18px 20px;max-width:min(480px,92vw);font-size:14px}
+.cca-askclose p{margin:0 0 14px;line-height:1.6;white-space:pre-line}.cca-askclose .r{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.cca-askclose input{width:100%;box-sizing:border-box;margin:0 0 14px;padding:6px 8px;border-radius:6px;border:1px solid #4a5463;background:#262c35;color:#e6e9ee}
+.cca-askclose button{padding:6px 14px;border-radius:6px;border:1px solid #4a5463;background:#262c35;color:#e6e9ee;cursor:pointer}
+.cca-askclose button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff}</style>
+<div role="dialog" aria-modal="true"><p></p>${input ? '<input type="text">' : ""}<div class="r"></div></div>`;
+    bg.querySelector("p").textContent = message;
+    const row = bg.querySelector(".r"), inp = bg.querySelector("input");
+    if (inp) inp.value = input.value ?? "";
+    for (const b of buttons) { const e = document.createElement("button"); e.type = "button"; e.dataset.k = b.k; e.textContent = T(b.label); if (b.pri) e.className = "pri"; row.appendChild(e); }
+    const pri = (buttons.find((b) => b.pri) || buttons[0]).k;
+    const done = (k) => { bg.remove(); document.removeEventListener("keydown", key, true); res(input ? { k, value: inp.value } : k); };
+    const key = (e) => {
+      if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); done(cancel); }
+      else if (e.key === "Enter" && inp && e.target === inp) { e.preventDefault(); e.stopImmediatePropagation(); done(pri); }
+    };
+    bg.addEventListener("click", (e) => { const k = e.target.closest("button")?.dataset.k; if (k) done(k); else if (e.target === bg) done(cancel); });
+    document.addEventListener("keydown", key, true);
+    document.body.appendChild(bg);
+    (inp || bg.querySelector("button.pri") || bg.querySelector("button")).focus();
+    if (inp) inp.select();
+  });
+}
+export async function askYesNo(message, { T = (x) => x, ok = "OK", cancel = "キャンセル" } = {}) {
+  return (await askDialog(message, { T, buttons: [{ k: "ok", label: ok, pri: true }, { k: "cancel", label: cancel }] })) === "ok";
+}
+export async function askText(message, def = "", { T = (x) => x, ok = "OK", cancel = "キャンセル" } = {}) {
+  const r = await askDialog(message, { T, input: { value: def }, buttons: [{ k: "ok", label: ok, pri: true }, { k: "cancel", label: cancel }] });
+  return r.k === "ok" ? r.value : null;
+}
+export const askNotice = (message, { T = (x) => x, ok = "OK" } = {}) => askDialog(message, { T, buttons: [{ k: "ok", label: ok, pri: true }], cancel: "ok" });
+
+export function sideSplitter(main, key, side, { gap = 0, minSide = 240, minMain = 320, host = null, left = false, varName = "--sidew" } = {}) {
+  if (!main || !side || main.querySelector(`:scope > .cca-split[data-sk="${key}"]`)) return null;
   if (!document.getElementById("cca-split-css")) {
     const st = document.createElement("style");
     st.id = "cca-split-css";
@@ -495,27 +474,25 @@ export function sideSplitter(main, key, side, { gap = 0, minSide = 240, minMain 
   const LS = `cca_generator.sidew.${key}`;
   const bar = document.createElement("div");
   bar.className = "cca-split";
-  bar.title = "ドラッグで右の欄の幅を変えます(ダブルクリックで元の幅)";
+  bar.dataset.sk = key;
+  bar.title = left ? "ドラッグで左の欄の幅を変えます(ダブルクリックで元の幅)" : "ドラッグで右の欄の幅を変えます(ダブルクリックで元の幅)";
   if (getComputedStyle(main).position === "static") main.style.position = "relative";
   main.appendChild(bar);
-  const place = () => { bar.style.left = `${side.offsetLeft - gap / 2}px`; };
+  const place = () => { bar.style.left = `${left ? side.offsetLeft + side.offsetWidth + gap / 2 : side.offsetLeft - gap / 2}px`; };
   const mS = () => (typeof minSide === "function" ? minSide() : minSide), mM = () => (typeof minMain === "function" ? minMain() : minMain);
   const fit = (w) => Math.max(mS(), Math.min(w, (main.clientWidth || 4000) - mM()));
   const H = host || main;
-  const set = (w) => { H.style.setProperty("--sidew", `${Math.round(w)}px`); requestAnimationFrame(place); };
-  // 覚えた幅: 割合(.r)があれば、今の欄の幅 × 割合(画面の幅が変わっても同じ比率)。無ければ px
+  const set = (w) => { H.style.setProperty(varName, `${Math.round(w)}px`); requestAnimationFrame(place); };
   const savedW = () => {
     let px = 0, r = 0;
-    try { px = Number(localStorage.getItem(LS)) || 0; r = Number(localStorage.getItem(`${LS}.r`)) || 0; } catch { /* 読めなければ既定の幅 */ }
+    try { px = Number(localStorage.getItem(LS)) || 0; r = Number(localStorage.getItem(`${LS}.r`)) || 0; } catch { }
     return r > 0 && main.clientWidth > 0 ? r * main.clientWidth : px;
   };
   const w0 = savedW();
   if (w0) set(fit(w0));
-  // 窓・欄の大きさ・項目の横幅が変わって、今の幅では入らなくなったら直す(横幅を決めた項目・一番狭い幅より狭くしない)。
-  // 開いたとき(隠れていた欄が見えたとき)も直す。覚えた幅は変えない(広い画面に戻せば、その幅になる)
   const refit = () => {
     if (!side.offsetParent || !main.offsetParent || getComputedStyle(bar).display === "none") return;
-    const want = parseFloat(H.style.getPropertyValue("--sidew")) || side.getBoundingClientRect().width;
+    const want = parseFloat(H.style.getPropertyValue(varName)) || side.getBoundingClientRect().width;
     const f = fit(savedW() || want);
     if (Math.abs(f - side.getBoundingClientRect().width) > 1) set(f);
   };
@@ -528,27 +505,28 @@ export function sideSplitter(main, key, side, { gap = 0, minSide = 240, minMain 
     bar.classList.add("on");
     const move = (ev) => {
       const r = main.getBoundingClientRect(), pr = parseFloat(getComputedStyle(main).paddingRight) || 0;
-      set(fit(r.right - pr - ev.clientX - gap / 2));
+      set(fit(left ? ev.clientX - r.left - (parseFloat(getComputedStyle(main).paddingLeft) || 0) - gap / 2 : r.right - pr - ev.clientX - gap / 2));
     };
     const up = () => {
       bar.classList.remove("on");
       bar.removeEventListener("pointermove", move); bar.removeEventListener("pointerup", up);
       try {
-        const w = parseFloat(H.style.getPropertyValue("--sidew"));
+        const w = parseFloat(H.style.getPropertyValue(varName));
         localStorage.setItem(LS, String(w));
         if (main.clientWidth > 0) localStorage.setItem(`${LS}.r`, String(Math.round((w / main.clientWidth) * 10000) / 10000));
-      } catch { /* 残せなくても今は使える */ }
-      window.dispatchEvent(new Event("resize")); // プレビューの大きさを合わせ直す
+      } catch { }
+      window.dispatchEvent(new Event("resize"));
       window.dispatchEvent(new CustomEvent("cca-layout-change", { detail: { key: key } }));
     };
     bar.addEventListener("pointermove", move);
     bar.addEventListener("pointerup", up);
   });
   bar.addEventListener("dblclick", () => {
-    H.style.removeProperty("--sidew");
-    try { localStorage.removeItem(LS); localStorage.removeItem(`${LS}.r`); } catch { /* 無視 */ }
+    H.style.removeProperty(varName);
+    try { localStorage.removeItem(LS); localStorage.removeItem(`${LS}.r`); } catch { }
     requestAnimationFrame(place);
     window.dispatchEvent(new Event("resize"));
     window.dispatchEvent(new CustomEvent("cca-layout-change", { detail: { key: key } }));
   });
+  return bar;
 }

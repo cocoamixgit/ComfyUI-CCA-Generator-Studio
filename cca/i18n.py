@@ -1,11 +1,3 @@
-"""言語パック(サーバー側)。
-
-locales/<言語>/cca_panel.json の "strings" は「日本語の文 → その言語の文」。元の文は日本語。
-- パネル(web/cca_i18n.js)は画面の文字を訳す
-- ここの tr() は、サーバーから出すメッセージ(生成時のエラーなど)を訳す
-- 言語はパネルで選んだもの(「自動」なら ComfyUI の言語設定)。パネルが開いたときに知らせてくる
-同じフォルダの nodeDefs.json は ComfyUI 本体の仕組みで、ノード名・説明の訳に使われる。
-"""
 import json
 import os
 import re
@@ -31,7 +23,6 @@ def _valid(code):
 
 
 def load(code):
-    """言語パック(無ければ空)。ファイルを書き換えたら読み直す。"""
     if not _valid(code):
         return {}
     path = _pack_path(code)
@@ -62,7 +53,6 @@ def strings(code):
 
 
 def packs():
-    """選べる言語: 日本語(元の文)+ locales/<言語>/cca_panel.json があるもの"""
     out = [dict(JA)]
     try:
         names = sorted(os.listdir(LOCALES))
@@ -77,13 +67,12 @@ def packs():
 
 
 def _saved():
-    from . import store  # store も tr を使うので、ここで読む
+    from . import store
     d = store._read(CHOICE_FILE, {})
     return d if isinstance(d, dict) else {}
 
 
 def resolve(choice, comfy):
-    """選んだ言語("auto" なら ComfyUI の言語)→ 使う言語"""
     codes = [p["code"] for p in packs()]
     if choice and choice != "auto" and choice in codes:
         return choice
@@ -97,7 +86,6 @@ def resolve(choice, comfy):
 
 
 def info(comfy=None, choice=None):
-    """パネルに渡す: 選んだもの・使う言語・選べる言語・訳"""
     saved = _saved()
     if choice is None:
         choice = saved.get("choice", "auto")
@@ -128,7 +116,6 @@ def _fill(text, kw):
 
 
 def tr(text, **kw):
-    """サーバーから出す文を今の言語にする。{name} に kw の値を入れる(訳が無ければ日本語のまま)。"""
     code = current()
     out = text
     if code != "ja" or os.path.isfile(_pack_path("ja")):

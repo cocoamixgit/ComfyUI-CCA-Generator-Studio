@@ -1,28 +1,3 @@
-"""Full_generator.json から CCA Generator 用のワークフローを作る。
-
-使い方:
-    python build_workflow.py <入力: Full_generator.json> <出力: cca_generator_workflow.json>
-
-できあがりの構成(トップレベル):
-    [CCA Generator パネル] → [CCA 処理(全モデル)サブグラフ] → [Save Image] / [Save Video]
-                                                               + [使い方] [モデル別メモ]
-
-処理内容:
-  1. 操作系・ローダー系のノード(プロンプト・画像・サイズ・Global 系・ローダー・LoRA・Flow Selector など)を削除し、
-     パネルの出力へつなぎ替える
-  2. 残りの処理(モデルごとのサブグラフ 23 個・ルートのスイッチ・Fallback など)を
-     「CCA 処理(全モデル)」サブグラフ 1 つにまとめ、中を種別ごとに並べ直す
-  3. Flow Selector を CCAGeneratorRoutes に置き換える(処理サブグラフの中)
-  4. MOSS I2I サブグラフ内の Edit LoRA を外す(パネル側で適用するため)
-  5. Wan2.2 14B サブグラフの High/Low 切り替えステップを入力 split_step に置き換える
-  6. 出力サイズの「倍率指定」: MOSS / Qwen の画像→画像の縮小ノードの後ろに CCASizeSelect を挟む
-  7. Wan2.2 14B 画像→動画: WanImageToVideo を WanFirstLastFrameToVideo にして最後のフレーム(入力画像2)を受け取る
-  8. MiniMax H3 画像→動画: 画像2 = 途中のフレーム(CCAMidFrameGuide)、画像3 = 最後のフレーム
-  9. Qwen Image 画像→画像: 画像1と画像2を左右に並べて 1 枚にし(ImageStitch)、TextEncodeQwenImageEdit で渡す
-     (Qwen-Image-Edit で 2 枚を使うときの動く組み方。生成する潜在画像は今まで通り画像1から作る)
- 10. 第9版: FLUX.2 Klein / FLUX.3 Klein / LTX-2.5 / Kandinsky 6 の処理ノード(1 モデル = 1 ノード)と
-     ルートのスイッチを足す。MiniMax(画像・動画)は選べる一覧から外したので、処理はバイパスして折りたたむ
-"""
 import copy
 import importlib.util
 import json
@@ -48,14 +23,13 @@ def _load_notes():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     def hard_breaks(md):
-        # 段落内の改行をそのまま改行として表示する(Markdown の行末 2 スペース)
         return "\n".join(l + "  " if l.strip() and not l.lstrip().startswith(("#", "-", "|", "1.", "2.", "3.", "4."))
                          else l for l in md.split("\n"))
     return hard_breaks(mod.USAGE)
 
 PANEL_TYPE = "CCAGeneratorPanel"
 ROUTES_TYPE = "CCAGeneratorRoutes"
-SAMPLER_LIST_TYPE = None  # サブグラフ側の型(選択肢のカンマ連結)を元ファイルから拾う
+SAMPLER_LIST_TYPE = None
 
 PANEL_OUTPUTS = [
     ("positive", "STRING"), ("negative", "STRING"), ("width", "INT"), ("height", "INT"),
@@ -87,17 +61,14 @@ PANEL_LABELS = {
 EDIT_FORMAT_TYPE = "ai-toolkit,ai-toolkit (kv_cache off),Moss-Image-Edit"
 MOSS_I2I_ENCODERS = (23, 24)   # TextEncodeMOSSImageEdit(positive / negative)
 QWEN_I2I = dict(vae_encode=108, ksampler=109, scale=105, encoders=(106, 107))
-MOSS_I2I_SCALE = 22            # ImageScaleToTotalPixels(今まで通りの出力サイズ)
+MOSS_I2I_SCALE = 22
 WAN14_I2V = dict(inst=295, i2v=148)
 H3_I2V = dict(inst=299, i2v=192, guider=196)
-# Wan のシフト(ModelSamplingSD3)のノード。インスタンスID: [ノードID]
 WAN_SHIFT_NODES = {294: [131, 132], 295: [144, 145], 296: [324], 297: [166]}
-# 動画のインスタンスID: (長さ length を持つノード, CreateVideo, fps をパネルから受け取るか)
 VIDEO_NODES = {294: (135, 139, True), 295: (148, 152, True), 296: (159, 162, True), 297: (169, 172, True),
                298: (178, 186, False), 299: (192, 200, False), 300: (206, 214, False)}
-HIRES_SOURCE_SWITCH = 240      # 画像ルートの最後(この出力に Hires. fix を挟む)
+HIRES_SOURCE_SWITCH = 240
 
-# (元ノードID, 元出力スロット) -> パネル出力名
 REMAP = {
     (1, 0): "positive", (2, 0): "negative", (4, 0): "width", (5, 0): "height",
     (3, 0): "image_1", (3, 1): "mask_1", (269, 0): "image_2",
@@ -119,10 +90,9 @@ REMOVE = {
 FLOW_SELECTOR = 303
 SAVE_IMAGE, SAVE_VIDEO, MEMO = 261, 262, 301
 MOSS_I2I_EDIT_LORA = 31
-WAN14 = {294: (136, 137), 295: (149, 150)}  # インスタンスID: (High の KSamplerAdvanced, Low の)
+WAN14 = {294: (136, 137), 295: (149, 150)}
 WAN14_DEFAULT_SPLIT = 10
 
-# 処理サブグラフ内の並び(行 = 種別、列 = T2x / I2x / R2V)
 ROWS = [
     ("MOSS", [280, 281]), ("SD1.5", [282, 283]), ("SDXL", [284, 285]),
     ("Illustrious", [286, 287]), ("Anima", [288, 367]), ("Krea2", [289, 374]),
@@ -131,9 +101,7 @@ ROWS = [
 ]
 IMAGE_SWITCHES = [240, 241, 242, 243, 244, 245, 246, 247, 248, 377, 249, 378, 250, 251, 252, 253, 238]
 VIDEO_SWITCHES = [254, 255, 256, 257, 258, 259, 260, 239]
-# 選べる一覧から外した種別(処理はワークフローに残し、バイパスして折りたたむ)
 HIDDEN_ROWS = ("MiniMax-H3-Image", "MiniMax H3")
-# 第9版で足す処理: (行の名前, ノードの種類, 表示名, ルート番号, 入力, 出力の型)
 _IMG_IN = [("model", "MODEL"), ("clip", "CLIP"), ("vae", "VAE"), ("positive", "STRING"), ("negative", "STRING"),
            ("seed", "INT"), ("steps", "INT"), ("cfg", "FLOAT"), ("sampler_name", "COMBO"), ("scheduler", "COMBO"),
            ("width", "INT"), ("height", "INT"), ("size_by_scale", "BOOLEAN"), ("ref_images", "CCA_IMAGES")]
@@ -152,9 +120,11 @@ NEW_ROUTES = [
     ("SenseNova-U1.6", "CCASenseNova", "SenseNova-U1.6(テキスト→画像 / 画像→画像)※追加ノード ComfyUI-SenseNova-U1", 27,
      [("model", "MODEL"), ("positive", "STRING"), ("seed", "INT"), ("steps", "INT"), ("cfg", "FLOAT"), ("width", "INT"),
       ("height", "INT"), ("size_by_scale", "BOOLEAN"), ("ref_images", "CCA_IMAGES")], "IMAGE"),
+    ("Prism-T8", "CCAPrism", "Prism-T8(テキスト→動画 / 画像→動画)※追加ノード Comfyui-Prism-T8", 28,
+     [("model", "MODEL"), ("positive", "STRING"), ("negative", "STRING"), ("seed", "INT"), ("steps", "INT"), ("cfg", "FLOAT"),
+      ("width", "INT"), ("height", "INT"), ("video_length", "INT"), ("video_fps", "FLOAT"), ("video_shift", "FLOAT"),
+      ("ref_images", "CCA_IMAGES")], "VIDEO"),
 ]
-
-
 
 
 class Ids:
@@ -193,7 +163,6 @@ def convert(src):
     inner_ids = {n["id"] for n in d["nodes"]} - REMOVE - {SAVE_IMAGE, SAVE_VIDEO, MEMO}
     inner_nodes = {i: nodes[i] for i in inner_ids}
 
-    # サブグラフ入力に使うサンプラー/スケジューラーの型(元のサブグラフ入力の型を流用)
     combo_types = {}
     for s in d["definitions"]["subgraphs"]:
         for i in s["inputs"]:
@@ -202,11 +171,10 @@ def convert(src):
             if i["name"].endswith("_scheduler"):
                 combo_types.setdefault("scheduler", i["type"])
 
-    # ---- 処理サブグラフの入力スロット(パネル出力の順)----
-    used = []  # 処理サブグラフが受け取るパネル出力名
-    inner_links = []  # 処理サブグラフ内のリンク(dict 形式)
-    top_links = []  # トップレベルのリンク(list 形式)
-    slot_links = {}  # 入力名 -> 内部リンクID の一覧
+    used = []
+    inner_links = []
+    top_links = []
+    slot_links = {}
 
     def slot_of(name):
         if name not in used:
@@ -220,15 +188,15 @@ def convert(src):
                             "target_id": target_id, "target_slot": target_slot, "type": typ})
         return lid
 
-    pending_inputs = []  # (name, link_id) 入力ノード(-10)からのリンク。スロット番号は後で確定
+    pending_inputs = []
     out_image_link = out_video_link = None
     for link in d["links"]:
         lid, o, os_, t, ts, ty = link[:6]
         if t in REMOVE:
-            continue  # 削除ノードへの入力は捨てる
+            continue
         if t in (SAVE_IMAGE, SAVE_VIDEO):
             if o in REMOVE:
-                continue  # 保存先(270/271)は後でパネルから直接つなぐ
+                continue
             if t == SAVE_IMAGE and nodes[t]["inputs"][ts]["name"] == "images":
                 out_image_link = (lid, o, os_, ty)
             elif t == SAVE_VIDEO and nodes[t]["inputs"][ts]["name"] == "video":
@@ -250,11 +218,9 @@ def convert(src):
             continue
         add_inner(o, os_, t, ts, ty, lid)
 
-    # route → Routes ノード
     rl = add_inner(-10, None, routes_id, 0, "INT")
     pending_inputs.append((slot_of("route"), rl))
 
-    # ---- Wan2.2 14B: split_step 入力を追加 ----
     for inst_id, (high_id, low_id) in WAN14.items():
         inst = inner_nodes[inst_id]
         sg = sgs[inst["type"]]
@@ -288,7 +254,6 @@ def convert(src):
         if b:
             b[3] += 20
 
-    # ---- MOSS I2I: 内部の Edit LoRA を外す ----
     moss_i2i = next(s for s in sgs.values() if s["name"].startswith("MOSS | Image to Image"))
     sub_nodes = {n["id"]: n for n in moss_i2i["nodes"]}
     lora = sub_nodes[MOSS_I2I_EDIT_LORA]
@@ -304,9 +269,7 @@ def convert(src):
     moss_i2i["links"] = [l for l in moss_i2i["links"] if l["id"] != out_link["id"]]
     moss_i2i["nodes"] = [n for n in moss_i2i["nodes"] if n["id"] != MOSS_I2I_EDIT_LORA]
 
-    # ---- サブグラフ定義を編集するための小道具 ----
     def sg_unlink(sg, link_id):
-        """サブグラフ内のリンクを外す(接続元の outputs.links からも消す)。"""
         link = next((l for l in sg["links"] if l["id"] == link_id), None)
         if link is None:
             return
@@ -339,8 +302,6 @@ def convert(src):
         return len(node["inputs"]) - 1
 
     def add_sg_input(inst_id, name, typ, label, targets):
-        """処理サブグラフの入力 name → モデルのサブグラフ(inst)の新しい入力 → 中の targets へつなぐ。
-        targets: [(ノードID, 入力名, ウィジェット入力か)]"""
         inst = inner_nodes[inst_id]
         sg = sgs[inst["type"]]
         lid = add_inner(-10, None, inst_id, len(inst["inputs"]), typ)
@@ -363,16 +324,12 @@ def convert(src):
             b[3] += 20
         return sg
 
-    # ---- MOSS I2I: 参照画像(縮小済み)と Edit 形式をパネルから受け取る ----
     moss_inst = next(i for i, n in inner_nodes.items() if sgs.get(n["type"], {}).get("name", "").startswith("MOSS | Image to Image"))
     add_sg_input(moss_inst, "ref_image_1", "IMAGE", "参照画像1 (縮小済み)",
                  [(n, "images.image_0", False) for n in MOSS_I2I_ENCODERS])
     add_sg_input(moss_inst, "edit_format", EDIT_FORMAT_TYPE, "Edit 形式",
                  [(n, "edit_format", True) for n in MOSS_I2I_ENCODERS])
 
-    # ---- 画像→画像のマスク(塗った所だけ作り直す)。SetLatentNoiseMask を VAEEncode と KSampler の間に入れる ----
-    # Qwen Image(第4版)と、SD1.5・SDXL・Illustrious・Anima・Krea2(第17版)。マスクが無いときはパネルが全体を塗ったマスクを渡す
-    # (= ふつうの画像→画像と同じ)
     def add_noise_mask(name_prefix, enc_id=None, ks_id=None):
         inst = next(i for i, n in inner_nodes.items() if sgs.get(n["type"], {}).get("name", "").startswith(name_prefix))
         sg = sgs[inner_nodes[inst]["type"]]
@@ -405,7 +362,6 @@ def convert(src):
                    "Anima | Image to Image", "Krea2 | Image to Image"):
         add_noise_mask(prefix)
 
-    # ---- サブグラフに新しいノードを足す小道具 ----
     def sg_add_node(sg, node_type, title, pos, inputs, outputs, widgets=None, size=(260, 80)):
         nid = ids.new_node()
         sg["nodes"].append({
@@ -422,14 +378,12 @@ def convert(src):
         return next(i for i, x in enumerate(sg["inputs"]) if x["name"] == name)
 
     def sg_link_input(sg, name, target_id, target_slot, typ):
-        """サブグラフに元からある入力 name → 中のノードへつなぐ"""
         slot = sg_input_slot(sg, name)
         lid = sg_link(sg, -10, slot, target_id, target_slot, typ)
         sg["inputs"][slot].setdefault("linkIds", []).append(lid)
         return lid
 
     def sg_move_outputs(sg, from_id, from_slot, to_id, to_slot, typ):
-        """from の出力の行き先を全部 to の出力からに付け替える"""
         moved = [l for l in sg["links"] if l["origin_id"] == from_id and l["origin_slot"] == from_slot]
         sub = {n["id"]: n for n in sg["nodes"]}
         for l in moved:
@@ -438,7 +392,6 @@ def convert(src):
             sg_link(sg, to_id, to_slot, l["target_id"], l["target_slot"], typ)
         return len(moved)
 
-    # ---- 出力サイズの「倍率指定」: MOSS / Qwen の画像→画像は縮小ノードの後ろで画像1 × 倍率に差し替える ----
     for inst_id, scale_id, img_input in ((moss_inst, MOSS_I2I_SCALE, "in_00"), (qwen_inst, QWEN_I2I["scale"], "in_00")):
         sg = sgs[inner_nodes[inst_id]["type"]]
         src = next(n for n in sg["nodes"] if n["id"] == scale_id)
@@ -453,7 +406,6 @@ def convert(src):
         add_sg_input(inst_id, "size_by_scale", "BOOLEAN", "倍率指定", [(sel, "size_by_scale", True)])
 
     def sg_drop_link(sg, link_id):
-        """リンクを外し、サブグラフ入力の linkIds と接続先の link も片付ける"""
         link = next((l for l in sg["links"] if l["id"] == link_id), None)
         if link is None:
             return
@@ -466,8 +418,6 @@ def convert(src):
                 n["inputs"][link["target_slot"]]["link"] = None
 
     def sg_retype(sg, node, new_type, spec, title=None):
-        """ノードの種類を変え、入力を spec [(名前, 型, ウィジェットか)] の並びにする。同じ名前の入力のリンクは引き継ぎ、
-        無くなる入力のリンクは外す"""
         old = {i["name"]: i for i in node["inputs"]}
         for name, inp in old.items():
             if inp.get("link") is not None and name not in [x[0] for x in spec]:
@@ -486,13 +436,11 @@ def convert(src):
         if title:
             node["title"] = title
 
-    # ---- MOSS I2I: 生成の始まり。マスクが無ければ元の画像(VAEEncodeForInpaint はマスク全体だと灰色から作り直すため) ----
     msg = sgs[inner_nodes[moss_inst]["type"]]
     inp_enc = next(n for n in msg["nodes"] if n["type"] == "VAEEncodeForInpaint")
     sg_retype(msg, inp_enc, "CCAEditLatent", [("pixels", "IMAGE", False), ("vae", "VAE", False), ("mask", "MASK", False),
                                               ("grow_mask_by", "INT", True)], title="生成の始まり(マスクが無ければ元の画像)")
 
-    # ---- Qwen Image 画像→画像: 画像1と画像2を左右に並べて 1 枚にして TextEncodeQwenImageEdit に渡す ----
     qsg = sgs[inner_nodes[qwen_inst]["type"]]
     qsub = {n["id"]: n for n in qsg["nodes"]}
     scale_node = qsub[QWEN_I2I["scale"]]
@@ -517,7 +465,6 @@ def convert(src):
                   [("clip", "CLIP", False), ("prompt", "STRING", True), ("vae", "VAE", False), ("image", "IMAGE", False)])
         sg_link(qsg, ref_scale, 0, enc_id, 3, "IMAGE")
 
-    # ---- Wan2.2 14B 画像→動画: 最後のフレーム(入力画像2)----
     wsg = sgs[inner_nodes[WAN14_I2V["inst"]]["type"]]
     wnode = next(n for n in wsg["nodes"] if n["id"] == WAN14_I2V["i2v"])
     if wnode["type"] != "WanImageToVideo":
@@ -545,7 +492,6 @@ def convert(src):
                  title="最初・最後のフレーム → 動画")
     add_sg_input(WAN14_I2V["inst"], "image_2", "IMAGE", "入力画像2(最後のフレーム)", [(wnode["id"], "end_image", False)])
 
-    # ---- MiniMax H3 画像→動画: 途中のフレーム(入力画像3)----
     hsg = sgs[inner_nodes[H3_I2V["inst"]]["type"]]
     hsub = {n["id"]: n for n in hsg["nodes"]}
     i2v, guider = hsub[H3_I2V["i2v"]], hsub[H3_I2V["guider"]]
@@ -556,7 +502,6 @@ def convert(src):
                       [("positive", "CONDITIONING", False), ("latent", "LATENT", False), ("vae", "VAE", False),
                        ("position", "INT", True), ("image", "IMAGE", False)],
                       [("positive", "CONDITIONING")], [50], size=(300, 140))
-    # 画像2(元は最後のフレーム)を途中のフレームへ付け替える。最後のフレームは画像3
     lf_slot = next(i for i, x in enumerate(i2v["inputs"]) if x["name"] == "last_frame")
     old_lf = i2v["inputs"][lf_slot]["link"]
     img2_slot = next(l for l in hsg["links"] if l["id"] == old_lf)["origin_slot"]
@@ -573,17 +518,14 @@ def convert(src):
     add_sg_input(H3_I2V["inst"], "mid_frame_pos", "INT", "途中のフレームの位置(%)", [(mid, "position", True)])
     add_sg_input(H3_I2V["inst"], "image_3", "IMAGE", "入力画像3(最後のフレーム)", [(i2v["id"], "last_frame", False)])
 
-    # ---- 動画の長さ(フレーム数)と fps をパネルから受け取る(MiniMax H3 は音声が 24fps 前提のため fps は固定)----
     for inst_id, (len_id, cv_id, fps_on) in VIDEO_NODES.items():
         add_sg_input(inst_id, "video_length", "INT", "フレーム数", [(len_id, "length", True)])
         if fps_on:
             add_sg_input(inst_id, "video_fps", "FLOAT", "fps", [(cv_id, "fps", True)])
 
-    # ---- Wan のシフトをパネルから受け取る(通常 8、Wan2.2 14B Turbo は 5)----
     for inst_id, shift_ids in WAN_SHIFT_NODES.items():
         add_sg_input(inst_id, "video_shift", "FLOAT", "シフト", [(nid, "shift", True) for nid in shift_ids])
 
-    # ---- 第9版: 新しいモデルの処理ノード + ルートのスイッチ(切替の先頭に足す)----
     new_rows, new_img_sw, new_vid_sw = [], [], []
     for row, node_type, title, route, node_inputs, out_type in NEW_ROUTES:
         nid = ids.new_node()
@@ -611,9 +553,9 @@ def convert(src):
         }
         head = out_image_link if out_type == "IMAGE" else out_video_link
         lid, o, os_, ty = head
-        add_inner(o, os_, sw, 0, out_type, lid)          # これまでの切替の先頭 → 偽のとき
-        add_inner(nid, 0, sw, 1, out_type)              # このモデル → 真のとき
-        add_inner(routes_id, route, sw, 2, "BOOLEAN")   # ルート番号
+        add_inner(o, os_, sw, 0, out_type, lid)
+        add_inner(nid, 0, sw, 1, out_type)
+        add_inner(routes_id, route, sw, 2, "BOOLEAN")
         new_head = (ids.new_link(), sw, 0, out_type)
         if out_type == "IMAGE":
             out_image_link = new_head
@@ -623,14 +565,12 @@ def convert(src):
             new_vid_sw.insert(0, sw)
         new_rows.append((row, [nid]))
 
-    # ---- MiniMax(画像・動画): 選べる一覧から外したので、処理はバイパス(素通し)して折りたたむ ----
     for row, members in ROWS:
         if row in HIDDEN_ROWS:
             for nid in members:
                 inner_nodes[nid]["mode"] = 4
                 inner_nodes[nid].setdefault("flags", {})["collapsed"] = True
 
-    # ---- Hires. fix: 画像ルートの出力に挟む ----
     hires_id = ids.new_node()
     hires_inputs = [("image", "IMAGE"), ("hires", "CCA_HIRES"), ("model", "MODEL"), ("clip", "CLIP"),
                     ("vae", "VAE"), ("positive", "STRING"), ("negative", "STRING"), ("seed", "INT"),
@@ -650,7 +590,6 @@ def convert(src):
         pending_inputs.append((slot_of(n), l2))
     out_image_link = (ids.new_link(), hires_id, 0, "IMAGE")
 
-    # ---- 入力スロット番号の確定(パネル出力の順に並べる)----
     used.sort(key=lambda n: OUT[n])
     slot_index = {n: i for i, n in enumerate(used)}
     by_id = {l["id"]: l for l in inner_links}
@@ -658,7 +597,6 @@ def convert(src):
         by_id[lid]["origin_slot"] = slot_index[name]
         slot_links[name].append(lid)
 
-    # ---- 処理サブグラフの出力 ----
     outputs = []
     for name, info in (("IMAGE", out_image_link), ("VIDEO", out_video_link)):
         lid, o, os_, ty = info
@@ -666,7 +604,6 @@ def convert(src):
         outputs.append({"id": _uuid(), "name": name, "type": ty, "linkIds": [lid],
                         "localized_name": name, "label": "画像" if name == "IMAGE" else "動画"})
 
-    # ---- 内部ノードの入出力の link 参照を付け直す ----
     routes_node = {
         "id": routes_id, "type": ROUTES_TYPE, "pos": [0, 0], "size": [240, 600], "flags": {},
         "order": 0, "mode": 0,
@@ -688,11 +625,9 @@ def convert(src):
         for i, inp in enumerate(n.get("inputs", [])):
             inp["link"] = linked_inputs.get((n["id"], i))
 
-    # ---- 並べ直し ----
     col_x = [460, 1060, 1660]
     y = 0
     groups = []
-    # 並び: 元の行(MiniMax は最後にまとめる) + 第9版の行
     rows = ([r for r in ROWS if r[0] not in HIDDEN_ROWS] + new_rows
             + [(f"{t}(使わない・バイパス中)", m) for t, m in ROWS if t in HIDDEN_ROWS])
     for title, members in rows:
@@ -700,7 +635,7 @@ def convert(src):
         x_i = 0
         for nid in members:
             n = inner_nodes[nid]
-            if n["type"] == "ComfySwitchNode":  # MiniMax-H3-Image の I2I サイズ切替
+            if n["type"] == "ComfySwitchNode":
                 n["pos"] = [col_x[2], y + (0 if nid == 266 else 140)]
                 n["size"] = [270, 100]
                 continue
@@ -733,7 +668,6 @@ def convert(src):
     routes_node["pos"] = [100, 0]
     inner_nodes[hires_id]["pos"] = [sw_x + 380, 0]
 
-    # ---- 処理サブグラフの定義 ----
     inputs = []
     for i, name in enumerate(used):
         typ = dict(PANEL_OUTPUTS)[name]
@@ -753,7 +687,6 @@ def convert(src):
         "groups": groups, "links": inner_links, "extra": {},
     }
 
-    # ---- トップレベル ----
     save_image = nodes[SAVE_IMAGE]
     save_video = nodes[SAVE_VIDEO]
     panel_links = {i: [] for i in range(len(PANEL_OUTPUTS))}
@@ -791,7 +724,6 @@ def convert(src):
         "outputs": [{"name": n, "label": PANEL_LABELS[n], "type": t, "links": panel_links[i],
                      "slot_index": i} for i, (n, t) in enumerate(PANEL_OUTPUTS)],
         "title": "CCA Generator",
-        # cca_init: 初回読み込み時に前回設定/既定値で埋める(JS 側で消える)
         "properties": {"Node name for S&R": PANEL_TYPE, "cca_init": True},
         "color": "#1f3b4d", "bgcolor": "#24485e",
     }
@@ -803,7 +735,6 @@ def convert(src):
         "title": "CCA 処理(全モデル)", "properties": {"Node name for S&R": "CCA 処理(全モデル)"},
         "widgets_values": [], "color": "#2b2b3b", "bgcolor": "#35354a",
     }
-    # キャンバスのメモは 1 つだけ(パネルの開き方)。モデルごとの使い方はパネルの「? 使い方」で見る
     usage_md = _load_notes()
     usage = {
         "id": usage_id, "type": "MarkdownNote", "pos": [1800, 0], "size": [420, 200], "flags": {},
@@ -832,7 +763,6 @@ def convert(src):
     return d
 
 
-# ---------------------------------------------------------------- 検証
 def validate(d):
     errors = []
 
@@ -897,7 +827,6 @@ def validate(d):
 
 
 def use_cca_save(wf):
-    """第25版: 画像の保存を CCA の保存ノード(生成情報 parameters を PNG に入れる)に替える。入力・出力は Save Image と同じ"""
     def swap(nodes):
         for n in nodes:
             if n.get("type") == "SaveImage":

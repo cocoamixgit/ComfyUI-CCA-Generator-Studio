@@ -1,5 +1,4 @@
-// 3D の結果(GLB)を表示する。three.js(MIT。web/lib/three)は初めて使うときに読み込む
-// 操作: ドラッグで回転・ホイールで拡大縮小・右ドラッグで移動
+// Uses three.js (MIT License; web/lib/three), loaded on first use.
 const LIB = new URL("./lib/three/", import.meta.url).href;
 let libs = null;
 function loadLibs() {
@@ -20,7 +19,6 @@ function disposeAll(root) {
   });
 }
 
-// 周囲の光(環境マップ)を作る。金属の面は、周りの光が無いと真っ黒になるため(ライトだけでは足りない)
 function makeEnv(THREE, renderer) {
   const s = new THREE.Scene();
   s.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshBasicMaterial({ color: 0x8f959e, side: THREE.BackSide })));
@@ -42,7 +40,6 @@ function makeEnv(THREE, renderer) {
   return rt;
 }
 
-// box の中に url の 3D モデルを出す。戻り値の destroy() で片付ける
 export function view3d(box, url, { onError } = {}) {
   let alive = true, stop = () => {};
   loadLibs().then(({ THREE, GLTFLoader, OrbitControls }) => {
@@ -85,7 +82,6 @@ export function view3d(box, url, { onError } = {}) {
       if (!alive) { disposeAll(g.scene); return; }
       model = g.scene;
       scene.add(model);
-      // 真ん中に置き、全体が見える距離から斜め上を向く
       const b = new THREE.Box3().setFromObject(model);
       const c = b.getCenter(new THREE.Vector3());
       const r = b.getSize(new THREE.Vector3()).length() / 2 || 1;

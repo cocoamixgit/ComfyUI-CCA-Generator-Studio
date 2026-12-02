@@ -1,5 +1,3 @@
-// CCA Generator: 生成結果の動画・音声の右に出すレベルメーター(左右 2 本・dB の目盛り・ピークの線)
-// 色は動画編集の音量のメーターと同じ(緑 → 黄 → 赤)。-60 dB 〜 0 dB
 const DB_MIN = -60;
 const TICKS = [0, -6, -12, -24, -48];
 const HOLD_MS = 1500;
@@ -11,20 +9,18 @@ export const METER_CSS = `
 `;
 
 let actx = null;
-const meters = new WeakMap(); // 動画・音声の要素ごとに 1 回だけ WebAudio につなぐ
+const meters = new WeakMap();
 
 function audioCtx() {
   if (!actx) actx = new (window.AudioContext || window.webkitAudioContext)();
   return actx;
 }
-// パネルを押したとき(ユーザーの操作の中)に呼ぶ。止まっている WebAudio を動かす
 export function primeAudio() {
-  try { const c = audioCtx(); if (c.state === "suspended") c.resume(); } catch { /* 使えない環境ではメーターなし */ }
+  try { const c = audioCtx(); if (c.state === "suspended") c.resume(); } catch { }
 }
 const toDb = (v) => (v > 0 ? 20 * Math.log10(v) : -Infinity);
 const frac = (db) => Math.max(0, Math.min(1, (db - DB_MIN) / -DB_MIN));
 
-// media(video / audio)の音を、box の中のメーターに出す。戻り値の destroy() で止める
 export function attachMeter(media, box) {
   box.innerHTML = `<canvas></canvas><div class="lr"><span>L</span><span>dB</span><span>R</span></div>`;
   const cv = box.querySelector("canvas");
@@ -39,12 +35,12 @@ export function attachMeter(media, box) {
       src.connect(split);
       split.connect(l, 0);
       split.connect(r, 1);
-      src.connect(ctx.destination); // 音はそのまま聞こえる
+      src.connect(ctx.destination);
       an = { l, r, buf: new Float32Array(2048), mono: src.channelCount === 1 };
       meters.set(media, an);
     }
   } catch { an = null; }
-  const resume = () => { try { if (actx?.state === "suspended") actx.resume(); } catch { /* 押したときに再開する */ } };
+  const resume = () => { try { if (actx?.state === "suspended") actx.resume(); } catch { } };
   media.addEventListener("play", resume);
   const peak = [DB_MIN, DB_MIN], held = [DB_MIN, DB_MIN], heldAt = [0, 0];
   let raf = 0, alive = true;
@@ -65,7 +61,6 @@ export function attachMeter(media, box) {
     const playing = an && !media.paused && !media.ended;
     for (let c = 0; c < 2; c++) {
       const db = playing ? level(c ? an.r : an.l) : -Infinity;
-      // 下がるときはゆっくり(目で追えるように)
       peak[c] = Math.max(isFinite(db) ? db : DB_MIN, peak[c] - 1.2);
       if (peak[c] >= held[c] || now - heldAt[c] > HOLD_MS) { held[c] = peak[c]; heldAt[c] = now; }
       const x = (c ? 42 : 4) * k, w = 10 * k;
@@ -85,7 +80,6 @@ export function attachMeter(media, box) {
       const hf = frac(held[c]);
       if (hf > 0) { g.fillStyle = held[c] > -1 ? "#ff6b6b" : "#ffffff"; g.fillRect(x, bot - h * hf - k, w, 2 * k); }
     }
-    // 目盛り(dB)
     g.fillStyle = "#6b7480";
     g.font = `${9 * k}px sans-serif`;
     g.textAlign = "center";

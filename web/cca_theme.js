@@ -1,79 +1,30 @@
+import "./cca_dbg.js";
 import { T } from "./cca_i18n.js";
 import { api } from "../../scripts/api.js";
-import { hoverPreview, hidePreview, mediaKind } from "./cca_hoverpv.js";
-// 配色(テーマ)の切り替え。生成パネル・画像編集・動画編集の色を、選んだ配色に置き換える。
-// 画面の色はもとの配色(クラシック。暗い色)で書いてあり、ここで 1 色ずつ置き換える:
-//   - 色の少ない色(背景・線・文字): もとの明るさの順に、配色の背景 bg → 文字 fg の間の色にする(明るい配色では明るさが逆になる)
-//   - 青緑の色(ボタンなどの強調): 配色の accent の色合い、黄色(目印): accent2 の色合い。ほかの色(赤のエラー・緑など)は色合いを残す
-//   - 半透明の黒・白(影など)はそのまま
-// 置き換えるのは、パネル・編集画面の <style> と、その中の要素の style 属性。プレビュー(画像・動画の中身)は置き換えない。
+import { hoverPreview, hoverText, hidePreview, mediaKind } from "./cca_hoverpv.js";
 const KEY = "cca_generator.theme";
-// ---- 配色の項目(テーマのファイル 1 つ分。web/themes/<id>.js に export default { … } で書く)。色は #rgb・#rgba・#rrggbb・#rrggbbaa(最後の 2 桁が不透明度 00〜ff)で書ける
-//   id      保存に使う名前(変えない)
-//   name    プルダウンに出す名前(英語などの表示は言語パックで訳す)
-//   light   true = 明るい配色(地が明るく文字が暗い)。もとの暗い配色の明るさを逆にして使う
-//   bg      地の色: パネル・編集画面の地。欄(カード)・入力欄・タイムラインの地・ダイアログの地も、この色から fg 寄りに作る
-//   fg      文字の色: ふつうの文字。線・枠・薄い文字(説明・ヒント)は bg と fg の間の色になる
-//   accent  強調の色(もとは青緑): 生成ボタン・選んでいるボタン(タスク・ツール・選択中)・「＋ 追加」など主なボタン・選んだレイヤーの枠・スライダー
-//   accent2 目印の色(もとは黄): スナップのオン・強調表示の枠・目印の文字など
-//   grad    [上の色, 下の色]: 地のグラデーション(省略すると bg から作る)
-//   alpha   不透明度(0〜1): { panel: 地のグラデーション(既定 1), card: 欄(既定 0.86), go: 生成ボタン(既定 0.78) }
-//   hueMap  [[色合い(0〜360), 色], …]: その色合い(±28)の色を、指定した色の色合いにする(差し色)
-//   rainbow true = 色の付いた所を色鉛筆の 7 色に寄せる
-//   classic true = 置き換えない(もとの配色)
-//   select  セレクト(プルダウン)の色。書いた項目だけ置き換わり、書かない項目はこれまで通り(vars の --card・--text など)の色になる
-//           色は #rrggbb・rgba(...) などそのまま使われる(明るさの置き換えはしない)
-//             bg 閉じている時の箱の地 / fg その文字 / border その枠 / arrow ▾ の色
-//             menuBg 開いた一覧の地 / menuFg 一覧の文字 / menuBorder 一覧の枠
-//             hoverBg・hoverFg カーソルを乗せた・キーで選んでいる項目 / selectedBg・selectedFg 今選ばれている項目 / groupFg グループ見出し
-//           例: select: { bg: "#fffcf8", fg: "#2b1e16", border: "#c9b49b", menuBg: "#fffcf8", hoverBg: "#ead7c0", selectedBg: "#9c5c26", selectedFg: "#ffffff" }
-//   onFg    地が濃い色のボタン(選んでいるボタン(.on)・「開く」など)の文字色。スナップ以外。書いた配色だけ置き換わり、書かない配色はこれまで通り
-//   snapOn  スナップがオンの時の色: { bg 地 / fg 文字 / border 枠 }。書いた項目だけ置き換わる
-// 色の不透明度: bg・fg に付けると地・欄・線・文字が、accent・accent2・hueMap の色に付けると、その色から作る所が透ける。
-// エラーの赤・成功の緑などは色合いを残し、明るさだけ配色に合わせる。半透明の黒・白(影など)はそのまま。
-//   look    形と背景(書いた項目だけ置き換わる。書かない項目は今の見た目と同じ)
-//             グラデーションは 9 か所(0%・12.5%・25%・…・100% の等間隔)の色で書く。色は #rrggbb・rgba(...)・color-mix(...)・var(--…) が使える
-//             9 個より少なく書いたときは、0%〜100% に等間隔に並べて、間の色を混ぜて 9 か所にする
-//             block   ブロック(項目の欄。sections に書いた項目):
-//                       back: { gradation: [9 色], angle: 角度(度) }。既定は var(--sec-tint)(0%)→ 欄の地(52%)→ var(--sec-accent) 8%(100%)
-//                       radius 角丸(px) / border 枠の太さ(px) / opacity 欄の地の不透明度(0〜1。alpha.card と同じ)
-//             button  ボタン: back: { gradation: [9 色], angle }(ボタンのつや。既定は deco.btnGrad)/ radius 角丸(px)
-//             go      生成ボタン: back: { gradation: [9 色], angle }(既定はボタンと同じ)/ radius 角丸(px)
-//             panel   パネル・編集画面の地: back: { gradation: [9 色], angle }(既定は grad の 2 色・170 度)
-//             modal   ダイアログの枠(画像の合成・ギャラリー・履歴・設定・使い方・PNGinfo・確認など): back / radius / border / borderColor
-//             backdrop ダイアログの後ろの暗い部分の色(1 色)
-//             editor  画像編集・動画編集の画面の地: back / radius / border / borderColor
-//             inner   入れ子の枠(出力サイズの枠・入力画像の枠・LoRA の枠・結果の表示・説明の枠など): back / radius / border / borderColor
-//             item    一覧の項目(ギャラリー・履歴・レイヤーの行・履歴の画像・サンプルワードなど): back / radius / border / borderColor
-//             input   入力欄・プルダウン(生成パネル・編集画面・ダイアログ): back / radius / border / borderColor
-//             borderColor(枠の色)は block・button・go にも書ける。color(文字の色)は notice・license・clip に書ける
-//             notice  お知らせ: { error, info, warn } それぞれ back / radius / border / borderColor / color(エラー・お知らせ・注意の欄・帯)
-//             license ライセンスの札: { ok 商用可, cond 条件付き, out 生成物のみ商用可, no 非商用のみ, unknown 不明 } それぞれ back / borderColor / color
-//             clip    動画編集のタイムラインのクリップ: { clip 動画(つなげる), video 重ねる動画, image 画像, text 文字, shape 図形, mosaic モザイク, audio 音声, selected 選んでいる }
-//                       それぞれ back / radius / border / borderColor / color
-//             overlay 画像の上に重ねて出すもの(色。書いた色だけ置き換わる):
-//                       frame 選んだ物の枠 / handleBg・handleBorder 取っ手 / crop 切り取りの枠 / dim 切り取りの外の暗い部分 / guide 吸い付きの目印
-//                       artboard アートボードの枠 / remove オブジェクト除去の範囲 / brush・brush2 ブラシの円(外・内) / textedit 文字の編集枠 / caret 文字の入力位置
-//                       path パスの線 / pathhandle パスの曲線の取っ手 / volume 音量の線
-//             selection 文字を選んだときの色: { bg, fg }
-//           例: look: { block: { back: { gradation: ["#111", "#222", "#333", "#444", "#555", "#666", "#777", "#888", "#999"], angle: 135 }, radius: 12, opacity: 0.86 },
-//                       button: { radius: 8 } }
-// テーマの一覧。web/themes/ のファイル(1 ファイル 1 テーマ)を読み込んで入れる(loadThemes)。並びは order の小さい順
 export const THEMES = [];
 let themesLoading = null;
 export function loadThemes(reload = false) {
   if (themesLoading && !reload) return themesLoading;
-  const bust = reload ? `?t=${Date.now()}` : ""; // 取り込んだあとは、ブラウザに残っている古いファイルを使わない
+  const bust = reload ? `?t=${Date.now()}` : "";
   themesLoading = (async () => {
-    let files = [];
+    let files = [], user = [];
     try {
       const r = await api.fetchApi("/cca_generator/themes", { cache: "no-store" });
-      files = (await r.json()).files || [];
+      const j = await r.json();
+      files = j.files || []; user = j.user || [];
+      FONTS = j.fonts && typeof j.fonts === "object" ? j.fonts : {};
     } catch (e) { console.warn("[CCA Generator] テーマの一覧を読めませんでした:", e); }
     const base = new URL("./themes/", import.meta.url);
-    const list = await Promise.all(files.map((f) => import(new URL(f, base).href + bust).then((m) => m.default)
-      .catch((e) => { console.warn(`[CCA Generator] テーマ ${f} を読めませんでした:`, e); return null; })));
-    const ok = list.filter((t) => t && typeof t === "object" && t.id);
+    const imp = (url, f) => import(url).then((m) => m.default)
+      .catch((e) => { console.warn(`[CCA Generator] テーマ ${f} を読めませんでした:`, e); return null; });
+    const ubust = `?t=${Date.now()}`;
+    const list = await Promise.all([...files.map((f) => imp(new URL(f, base).href + bust, f)),
+      ...user.map((f) => imp(api.apiURL(`/cca_generator/themes/user/${encodeURIComponent(f)}`) + ubust, f))]);
+    const byId = new Map();
+    for (const t of list) if (t && typeof t === "object" && t.id) byId.set(t.id, t);
+    const ok = [...byId.values()];
     ok.sort((a, b) => (a.order ?? 9999) - (b.order ?? 9999) || String(a.id).localeCompare(String(b.id)));
     if (!ok.some((t) => t.id === "classic")) ok.push({ id: "classic", name: "クラシック", light: false, classic: true, order: 9999 });
     THEMES.splice(0, THEMES.length, ...ok);
@@ -82,10 +33,9 @@ export function loadThemes(reload = false) {
   return themesLoading;
 }
 const DEFAULT = "cca10";
-let cur = null; // 今の配色(クラシックなら null = 置き換えない)
+let cur = null;
 const cache = new Map();
 
-// #rgb・#rgba・#rrggbb・#rrggbbaa → [r, g, b, 不透明度(0〜255)]
 const hex = (h) => {
   let s = String(h).replace("#", "");
   if (s.length <= 4) s = [...s].map((c) => c + c).join("");
@@ -105,38 +55,34 @@ function hsl2rgb(h, s, l) {
   return [r, g, b].map((v) => Math.round((v + m) * 255));
 }
 const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
-const PENCIL = [0, 28, 52, 120, 188, 222, 282]; // 色鉛筆の 7 色の色合い(赤・橙・黄・緑・水色・青・紫)
+const PENCIL = [0, 28, 52, 120, 188, 222, 282];
 const hueDist = (a, b) => { const d = Math.abs(a - b) % 360; return Math.min(d, 360 - d); };
-// もとの明るさ l(0〜1)→ 背景から文字までの間の色
 function ramp(th, l) {
   const t = clamp((l - 0.05) / 0.88, 0, 1), e = t * t * (3 - 2 * t) * 0.35 + t * 0.65;
   const a = hex(th.bg), b = hex(th.fg);
   return a.map((v, i) => Math.round(v + (b[i] - v) * e));
 }
 function mapRGB(th, r, g, b, a) {
-  if (a < 1 && ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255))) return null; // 影など
+  if (a < 1 && ((r === 0 && g === 0 && b === 0) || (r === 255 && g === 255 && b === 255))) return null;
   const [h, s, l] = rgb2hsl(r, g, b);
   const base = ramp(th, l);
-  if (s < 0.2 || (s < 0.35 && (l < 0.2 || l > 0.85))) return base; // 色の少ない色
+  if (s < 0.2 || (s < 0.35 && (l < 0.2 || l > 0.85))) return base;
   const teal = Math.abs(h - 172) < 24, blue = h >= 196 && h <= 255, yellow = h >= 38 && h <= 58;
   let H = h, S = s;
-  let A = base[3]; // 不透明度(色の元にした配色の色のもの)
+  let A = base[3];
   const hit = th.hueMap?.find(([c]) => hueDist(c, h) < 28);
-  const hitMode = hit?.[2]; // "dark" = 中くらいの明るさの色を濃くする / "pale" = 白っぽくする
+  const hitMode = hit?.[2];
   if (teal || blue || yellow) { const src = hex((teal || blue) ? th.accent : th.accent2), [ah, as] = rgb2hsl(...src); H = ah; S = Math.max(0.25, Math.min(as, s)); A = src[3]; }
-  else if (hit) { const src = hex(hit[1]), [ah, as] = rgb2hsl(...src); H = ah; S = Math.max(0.35, Math.min(as, s)); A = src[3]; } // 色合いを差し色に
-  else if (th.rainbow) { H = PENCIL.reduce((p, q) => (hueDist(q, h) < hueDist(p, h) ? q : p)); S = Math.max(S, 0.75); } // いちばん近い色鉛筆の色に
+  else if (hit) { const src = hex(hit[1]), [ah, as] = rgb2hsl(...src); H = ah; S = Math.max(0.35, Math.min(as, s)); A = src[3]; }
+  else if (th.rainbow) { H = PENCIL.reduce((p, q) => (hueDist(q, h) < hueDist(p, h) ? q : p)); S = Math.max(S, 0.75); }
   const bl = rgb2hsl(...base)[2];
-  // 背景に近い暗い色・文字に近い明るい色は、置き換えた明るさにして色合いだけ残す
   if (l < 0.26 || l > 0.84) return [...hsl2rgb(H, Math.min(S, hitMode ? 0.22 : 0.5), bl), A];
   if (teal || blue) { const [, , al] = rgb2hsl(...hex(th.accent)); return [...hsl2rgb(H, S, clamp(al + (l - 0.4) * 0.8, 0.2, 0.8)), A]; }
-  // 中くらいの明るさの色(文字や印): 明るい配色では暗めにして読めるようにする
   if (hit && hitMode === "dark") return [...hsl2rgb(H, S, 0.24), A];
   if (hit && hitMode === "pale") return [...hsl2rgb(H, S, 0.68), A];
   return [...hsl2rgb(H, S, th.light ? clamp(1.05 - l, 0.3, 0.55) : l), A];
 }
 const toHex = ([r, g, b]) => `#${[r, g, b].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-// 置き換えた色 v([r, g, b, 不透明度 0〜255])と、もとの色の不透明度 a(0〜1)→ CSS の色
 const fmt = (v, a) => { const A = ((v[3] ?? 255) / 255) * a; return A >= 0.999 ? toHex(v) : `rgba(${v[0]},${v[1]},${v[2]},${Math.round(A * 1000) / 1000})`; };
 function mapToken(tok, th) {
   const k = `${th.id}|${tok}`;
@@ -161,19 +107,65 @@ function mapToken(tok, th) {
   cache.set(k, out);
   return out;
 }
-// 宣言の中の色だけ(#cca-ui のような id は、後ろが - なので色にしない)
 const COLOR = /(^|[:,\s(])(#[0-9a-fA-F]{3,8}|rgba?\([^)]*\))(?![0-9a-zA-Z_-])/g;
+let FONTS = {}, fontRes = null, fontTried = false, uiFont = { fam: "", scale: 1, prompt: 0 }, fontSig = "";
+export function themeFontOf(id = themeChoice()) { return { font: "", size: 100, prompt: 0, ...(FONTS[id] || {}) }; }
+export function setFontResolver(r) { fontRes = r; applyFont(); }
+export async function saveThemeFont(id, v) {
+  const r = await api.fetchApi("/cca_generator/themes/font", { method: "POST", body: JSON.stringify({ id, ...v }) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || `${r.status}`);
+  FONTS = j.fonts || FONTS;
+  applyFont();
+}
+function syncFont() {
+  const f = themeFontOf();
+  let fam = "";
+  if (f.font && fontRes) {
+    fam = String(fontRes.css(f.font) || "").replace(/,\s*sans-serif\s*$/, "").trim();
+    if (!fam && !fontTried) { fontTried = true; Promise.resolve(fontRes.load()).then(() => applyFont()).catch(() => {}); }
+  }
+  const next = { fam, scale: Math.max(0.5, Math.min(2, (Number(f.size) || 100) / 100)), prompt: Math.max(0, Math.min(64, Number(f.prompt) || 0)) };
+  const sig = JSON.stringify(next);
+  if (sig === fontSig) return false;
+  uiFont = next; fontSig = sig;
+  return true;
+}
+export function applyFont() {
+  if (!syncFont()) return;
+  all();
+  promptCss();
+  refreshCustomSelects();
+}
+function promptCss() {
+  let st = document.getElementById("cca-theme-font");
+  if (!st) { st = document.createElement("style"); st.id = "cca-theme-font"; document.head.appendChild(st); }
+  st.textContent = uiFont.prompt ? `#cca-ui textarea{font-size:${uiFont.prompt}px !important}` : "";
+}
+const FONT_SKIP = /textarea\.tedit|\.msp\b/;
+const FONT_SHORT = /(font\s*:\s*(?:(?:italic|oblique|normal|bold|bolder|lighter|small-caps|\d{3})\s+)*)([\d.]+)px(?:\s*\/\s*([\d.]+)px)?/g;
+const FONT_SIZE = /(font-size\s*:\s*)([\d.]+)px/g;
+function withFont(text) {
+  const { fam, scale } = uiFont;
+  if (!fam && scale === 1) return text;
+  const k = (v) => `${Math.round(parseFloat(v) * scale * 100) / 100}px`;
+  return text.replace(/([^{}]+)\{([^{}]*)\}/g, (rule, sel, body) => {
+    if (FONT_SKIP.test(sel)) return rule;
+    let b = body;
+    if (scale !== 1) b = b.replace(FONT_SHORT, (m, pre, sz, lh) => pre + k(sz) + (lh ? `/${k(lh)}` : "")).replace(FONT_SIZE, (m, pre, sz) => pre + k(sz));
+    if (fam) b = b.replace(/(font(?:-family)?\s*:[^;{}]*?)(?=system-ui)/g, `$1${fam},`);
+    return `${sel}{${b}}`;
+  });
+}
 export function mapCss(text, th = cur) {
   if (!th || !text) return text;
   return fixTextColors(text.replace(COLOR, (all, pre, tok) => pre + mapToken(tok, th)), th);
 }
-// ---- 文字の色の読みやすさ: 置き換えた文字の色(color: の値)が、欄の地の色に対して薄すぎる(コントラスト 4.5 未満)ときは、
-// テーマの文字の色(fg)に近づけて 4.5 以上にする。ほとんど地と同じ明るさの色(濃い色のボタンの上の文字など、別の地の上に乗る文字)は動かさない
 const lumOf3 = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const ratioOf = (a, b) => { const x = lumOf3(a), y = lumOf3(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const TEXT_DECL = /(^|[{;\s])(color\s*:\s*)([^;}]+)/g;
 function fixTextColors(text, th) {
-  if (th.textContrast === false) return text; // テーマで止められる
+  if (th.textContrast === false) return text;
   const ground = hex(th.vars?.["--card"] || th.bg), fg = hex(th.fg);
   if (!ground || !fg) return text;
   return text.replace(TEXT_DECL, (all, pre, prop, val) => pre + prop + val.replace(COLOR, (m, p2, tok) => {
@@ -191,14 +183,13 @@ function fixTextColors(text, th) {
   }));
 }
 
-// ---- 置き換える所
 const ROOT = '#cca-ui, #cca-vedit, #cca-imged, [id^="cca-"], [class^="cca-"], [class*=" cca-"]';
-const SKIP = '.stage, [data-c="stage"], [data-no-theme]'; // 画像・動画の中身は置き換えない
+const SKIP = '.stage, [data-c="stage"], [data-no-theme]';
 const styleOrig = new WeakMap(), attrRec = new WeakMap();
 function doStyle(st) {
-  if (st.id === "cca-theme-deco" || st.id === "cca-disabled-check") return; // 飾り(配色ごとに作る)・使えないチェックボックス(どの配色でも同じグレー)は置き換えない
+  if (st.id === "cca-theme-deco" || st.id === "cca-disabled-check" || st.id === "cca-theme-font") return;
   if (!styleOrig.has(st)) { if (!/#cca-|\.cca-/.test(st.textContent)) return; styleOrig.set(st, st.textContent); }
-  const want = mapCss(styleOrig.get(st));
+  const want = withFont(mapCss(styleOrig.get(st)));
   if (st.textContent !== want) { st.__ccaSet = want; st.textContent = want; }
 }
 function doAttr(el) {
@@ -222,8 +213,6 @@ function all() {
   for (const s of document.querySelectorAll("style")) doStyle(s);
   for (const r of document.querySelectorAll(ROOT)) for (const e of [r, ...r.querySelectorAll("[style]")]) doAttr(e);
 }
-// th.onFg: 地が濃い色なのに文字も暗いボタン(「開く」など)に印を付け、onFg の文字色にする。クラス名ではなく実際の色で見分ける。
-// 「選んでいるボタン(.on)」は、オンとオフで地が変わるので印は付けず、CSS(decoCss)で指定する
 const ONFG_ATTR = "data-cca-onfg";
 function rgbaOf(css) {
   const m = /^(rgba?|color)\(([^)]*)\)/.exec(css || "");
@@ -249,25 +238,34 @@ function refreshOnFg() {
   for (const b of document.querySelectorAll(`[${ONFG_ATTR}]`)) b.removeAttribute(ONFG_ATTR);
   markOnFg(document.documentElement);
 }
-// テーマの select 項目 → CSS 変数。一覧(メニュー)は body 直下に作るので、開くたびに MENU_VARS の変数を一覧へ写す
 const SELECT_VARS = {
   bg: "--sel-bg", fg: "--sel-fg", border: "--sel-border", arrow: "--sel-arrow",
   menuBg: "--sel-menu-bg", menuFg: "--sel-menu-fg", menuBorder: "--sel-menu-border",
   hoverBg: "--sel-hover-bg", hoverFg: "--sel-hover-fg",
   selectedBg: "--sel-selected-bg", selectedFg: "--sel-selected-fg",
-  groupFg: "--sel-group-fg"
+  groupFg: "--sel-group-fg",
+  group1Bg: "--sel-grp-1", group2Bg: "--sel-grp-2", group3Bg: "--sel-grp-3", group4Bg: "--sel-grp-4", group5Bg: "--sel-grp-5",
+  group1Bar: "--sel-grp-bar-1", group2Bar: "--sel-grp-bar-2", group3Bar: "--sel-grp-bar-3", group4Bar: "--sel-grp-bar-4", group5Bar: "--sel-grp-bar-5"
 };
 const MENU_VARS = ["--text", "--muted", "--border", "--card", "--card2", "--accent", "--accent-fg", ...Object.values(SELECT_VARS)];
 const customSelects = new WeakMap();
-// フォントを選ぶ欄(select[data-font-preview]): 一覧の項目を、そのフォントの見本で見せる。fn(値, 要素) で要素にフォントを付ける(動画編集が登録する)
 let fontPreviewFn = null;
 export function setFontPreview(fn) { fontPreviewFn = fn; }
+function fontPv(select, v, el) {
+  if (select.getAttribute("data-font-preview") === "edge") {
+    if (!v) { el.style.fontFamily = ""; el.style.fontWeight = ""; el.style.fontStyle = ""; return; }
+    if (v.startsWith("n:")) { el.style.fontFamily = `"${v.slice(2)}",` + '"Yu Mincho","Hiragino Mincho ProN","MS Mincho",serif'; return; }
+    if (fontPreviewFn) fontPreviewFn(v.slice(2), el);
+    return;
+  }
+  if (select.getAttribute("data-font-preview") === "family") { el.style.fontFamily = (v ? `"${v}",` : "") + '"Yu Mincho","Hiragino Mincho ProN","MS Mincho",serif'; return; }
+  if (fontPreviewFn) fontPreviewFn(v, el);
+}
 const FONT_SAMPLE = "あいうえお 永 Abc 123";
 
-// モデル・LoRA などのファイル名は、拡張子を出さない(選ぶ値はそのまま)
 const noExt = (t) => String(t ?? "").replace(/\.(safetensors|ckpt|pt|pth|gguf|bin|sft|onnx)(?=$|[\s(（\[])/gi, "");
 function initCustomSelects() {
-  const roots = LOOK_ROOTS; // 生成パネル・編集画面・すべてのダイアログのプルダウンを作り直す
+  const roots = LOOK_ROOTS;
 
   let style = document.getElementById("cca-custom-select-style");
   if (!style) {
@@ -391,6 +389,17 @@ function initCustomSelects() {
         font-size: .85em;
         font-weight: bold;
       }
+      .cca-select-menu [data-grp] { position: relative; padding-left: 13px; --g: 67; }
+      .cca-select-menu [data-grp="2"] { --g: 134; }
+      .cca-select-menu [data-grp="3"] { --g: 201; }
+      .cca-select-menu [data-grp="4"] { --g: 268; }
+      .cca-select-menu [data-grp="5"] { --g: 335; }
+      .cca-select-menu [data-grp="1"] { --bar: var(--sel-grp-bar-1, hsl(var(--g) 70% 60%)); background-color: var(--sel-grp-1, hsl(var(--g) 70% 60% / .10)); }
+      .cca-select-menu [data-grp="2"] { --bar: var(--sel-grp-bar-2, hsl(var(--g) 70% 60%)); background-color: var(--sel-grp-2, hsl(var(--g) 70% 60% / .10)); }
+      .cca-select-menu [data-grp="3"] { --bar: var(--sel-grp-bar-3, hsl(var(--g) 70% 60%)); background-color: var(--sel-grp-3, hsl(var(--g) 70% 60% / .10)); }
+      .cca-select-menu [data-grp="4"] { --bar: var(--sel-grp-bar-4, hsl(var(--g) 70% 60%)); background-color: var(--sel-grp-4, hsl(var(--g) 70% 60% / .10)); }
+      .cca-select-menu [data-grp="5"] { --bar: var(--sel-grp-bar-5, hsl(var(--g) 70% 60%)); background-color: var(--sel-grp-5, hsl(var(--g) 70% 60% / .10)); }
+      .cca-select-menu [data-grp]::before { content: ""; position: absolute; left: 0; top: 4px; bottom: 4px; width: 3px; background: var(--bar); }
       .cca-select-lic {
         margin-left: 6px;
       }
@@ -422,9 +431,8 @@ function initCustomSelects() {
       : (cs.width && cs.width !== "auto" ? cs.width : "");
     wrap.style.width = fixedWidth;
     wrap.style.flex = cs.flex;
-    // 幅が決まっているときはこれまで通り。決まっていない(非表示のうちに作られた)ときだけ中身の幅に合わせ、親からははみ出さない
     wrap.style.minWidth = fixedWidth ? cs.minWidth : "max-content";
-    wrap.style.maxWidth = cs.maxWidth !== "none" ? cs.maxWidth : "100%"; // 作ったときの幅(px)のままだと、欄が狭くなったときに隣の部品に重なるので、親の幅までに収める
+    wrap.style.maxWidth = cs.maxWidth !== "none" ? cs.maxWidth : "100%";
 
     const button = document.createElement("button");
     button.type = "button";
@@ -465,14 +473,13 @@ function initCustomSelects() {
     menu.setAttribute("data-no-theme", "");
     menu.setAttribute("role", "listbox");
     menu.hidden = true;
-    // 画像・動画のファイルの項目は、カーソルを乗せるとその絵をカーソルの横に出す
     hoverPreview(menu, ".cca-select-option", (it) => it.dataset.pv || "");
+    hoverText(menu, ".cca-select-option[data-pvt]", (it) => (select._ccaPvText ? select._ccaPvText(it.dataset.pvt) : null));
 
     function sync() {
       const text = noExt(select.selectedOptions[0]?.textContent ?? "");
       if (labelText.textContent !== text) labelText.textContent = text;
-      // フォントを選ぶ欄: 選んでいるフォントで名前を見せる
-      if (select.hasAttribute("data-font-preview") && fontPreviewFn && labelText._fk !== select.value) { labelText._fk = select.value; try { fontPreviewFn(select.value, labelText); } catch { /* 見本が出せなくても選べる */ } }
+      if (select.hasAttribute("data-font-preview") && (fontPreviewFn || ["family", "edge"].includes(select.getAttribute("data-font-preview"))) && labelText._fk !== select.value) { labelText._fk = select.value; try { fontPv(select, select.value, labelText); } catch { } }
       button.disabled = select.disabled;
 
       const texts = Array.from(select.options, o => noExt(o.textContent));
@@ -490,7 +497,7 @@ function initCustomSelects() {
 
     function refresh() {
       const c = getComputedStyle(select);
-      for (const prop of ["color", "backgroundColor", "border"]) button.style[prop] = c[prop];
+      for (const prop of ["color", "backgroundColor", "border", "fontFamily", "fontSize", "lineHeight"]) button.style[prop] = c[prop];
     }
 
     function close() {
@@ -503,20 +510,18 @@ function initCustomSelects() {
       sync();
       menu.replaceChildren();
       let hasNote = false;
-      // 絞り込み(生成パネル・フォルダ設定・モデルの案内の選択欄)
       let filter = null;
-      const fontPv = select.hasAttribute("data-font-preview") && !!fontPreviewFn;
-      menu.classList.toggle("fontpv", fontPv);
-      // フォントの見本: 見えている項目だけ、そのフォントを読み込んで付ける
+      const fontPvOn = select.hasAttribute("data-font-preview") && (!!fontPreviewFn || ["family", "edge"].includes(select.getAttribute("data-font-preview")));
+      menu.classList.toggle("fontpv", fontPvOn);
       menu._io?.disconnect();
-      menu._io = fontPv ? new IntersectionObserver((ents) => {
+      menu._io = fontPvOn ? new IntersectionObserver((ents) => {
         for (const en of ents) {
           if (!en.isIntersecting) continue;
           menu._io.unobserve(en.target);
-          try { fontPreviewFn(en.target.dataset.fv, en.target); } catch { /* 見本が出せなくても選べる */ }
+          try { fontPv(select, en.target.dataset.fv, en.target); } catch { }
         }
       }, { root: menu, rootMargin: "120px 0px" }) : null;
-      if (select.closest("#cca-ui, #cca-dirs, #cca-guide") || fontPv) {
+      if (select.closest("#cca-ui, #cca-dirs, #cca-guide") || fontPvOn) {
         filter = document.createElement("input");
         filter.type = "text";
         filter.className = "cca-select-filter";
@@ -534,7 +539,6 @@ function initCustomSelects() {
           "aria-selected",
           String(index === select.selectedIndex)
         );
-        // 説明書き(data-note)・ライセンス表示(data-lic-html)がある選択肢は、名前の下に説明を出す(生成パネルの「利用モデルの種類」)
         const note = option.dataset?.note || "";
         const lic = option.dataset?.licHtml || "";
         if (note || lic) {
@@ -556,7 +560,7 @@ function initCustomSelects() {
             item.title = `${option.textContent} — ${note}`;
             hasNote = true;
           }
-        } else if (fontPv) {
+        } else if (fontPvOn) {
           const name = document.createElement("span");
           name.className = "cca-select-fname";
           name.textContent = option.textContent;
@@ -572,6 +576,7 @@ function initCustomSelects() {
         }
         item.disabled = option.disabled;
         if (mediaKind(option.value)) item.dataset.pv = option.value;
+        if (option.hasAttribute("data-pvt") && option.value) item.dataset.pvt = option.value;
 
         item.addEventListener("click", () => {
           select.selectedIndex = index;
@@ -585,15 +590,21 @@ function initCustomSelects() {
         menu.appendChild(item);
       };
 
+      let grpNo = 0;
       Array.from(select.children).forEach(child => {
         if (child.tagName === "OPTGROUP") {
+          grpNo += 1;
+          const gk = /^[1-5]$/.test(child.dataset.grp || "") ? child.dataset.grp : "";
           const heading = document.createElement("div");
           heading.className = "cca-select-group";
           heading.textContent = child.label;
+          if (gk) heading.dataset.grp = gk;
           menu.appendChild(heading);
 
           Array.from(child.children).forEach(option => {
+            const before = menu.children.length;
             addOption(option, Array.from(select.options).indexOf(option));
+            if (gk && menu.children.length > before) menu.lastElementChild.dataset.grp = gk;
           });
         } else if (child.tagName === "OPTION") {
           addOption(child, Array.from(select.options).indexOf(child));
@@ -609,13 +620,12 @@ function initCustomSelects() {
 
       const r = button.getBoundingClientRect();
       menu.style.minWidth = `${r.width}px`;
-      if (fontPv) {
+      if (fontPvOn) {
         const nw = Math.min(window.innerWidth - 16, Math.max(r.width, 360));
         menu.style.width = `${nw}px`;
         menu.style.maxWidth = `${nw}px`;
         menu.style.left = `${Math.max(8, Math.min(r.left, window.innerWidth - nw - 8))}px`;
       } else if (hasNote) {
-        // 説明書きは折り返して表示する(幅は、選択欄の幅か 300px の大きいほう)
         const nw = Math.min(window.innerWidth - 16, Math.max(r.width, 300));
         menu.style.width = `${nw}px`;
         menu.style.maxWidth = `${nw}px`;
@@ -626,7 +636,6 @@ function initCustomSelects() {
         menu.style.left = `${r.left}px`;
       }
 
-      // 非表示のままでは高さが 0 になり 320 で計算してしまうので、見えない状態で表示して実際の高さを測る
       const place = () => {
         const menuHeight = menu.offsetHeight;
         const below = window.innerHeight - r.bottom;
@@ -681,7 +690,6 @@ function initCustomSelects() {
     });
 
     button.addEventListener("keydown", event => {
-      // 上下キー: 開かずに、前・次の選択肢へ(ふつうのプルダウンと同じ)。Alt + 下・Enter・スペースで一覧を開く
       if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.altKey && menu.hidden) {
         event.preventDefault();
         event.stopPropagation();
@@ -729,7 +737,6 @@ function initCustomSelects() {
 
     select.addEventListener("change", sync);
     select.addEventListener("input", sync);
-    // プログラムから値・選択肢・無効状態が変わったときも表示を合わせる(change が出ないため、表示が古いままになっていた)
     new MutationObserver(() => sync()).observe(select, { childList: true, subtree: true, attributes: true, attributeFilter: ["disabled", "selected", "label"], characterData: true });
     for (const prop of ["value", "selectedIndex"]) {
       const d = Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype, prop);
@@ -749,20 +756,16 @@ function refreshCustomSelects() {
   for (const s of document.querySelectorAll("select.cca-select-native")) customSelects.get(s)?.refresh();
 }
 let obs = null;
-// 使えない(押せない)チェックボックス・ラジオボタン: 中をグレーにして、枠も見えるように(どのテーマでも)
 function disabledCheckCss() {
   if (document.getElementById("cca-disabled-check")) return;
   const s = document.createElement("style");
   s.id = "cca-disabled-check";
   const R = LOOK_ROOTS.split(",").map((x) => x.trim()).filter(Boolean).map((x) => `${x} input[type=checkbox]:disabled`).join(",");
   const check = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 12 12'%3E%3Cpath d='M2.5 6.2l2.3 2.3 4.7-5' fill='none' stroke='%23444' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E";
-  // 編集画面の入力欄の決まり(地の色・半透明)より強く当てる(!important)
   s.textContent = `${R}{-webkit-appearance:none !important;appearance:none !important;width:13px !important;height:13px !important;margin:3px 3px 3px 4px;flex:none;box-sizing:border-box !important;border:1.5px solid #8c8c8c !important;border-radius:3px !important;background:#a9a9a9 center/11px 11px no-repeat !important;opacity:1 !important;filter:none !important;box-shadow:none !important;outline:none !important;cursor:default !important;vertical-align:middle}
 ${R.split(",").map((x) => `${x}:checked`).join(",")}{background-image:url("${check}") !important}`;
   document.head.appendChild(s);
 }
-// 横に並べた行(ボタンなど)が折り返したときは、各行の物を行の幅いっぱいに広げる(1 個だけ取り残されて見えないように)。
-// 折り返していない行はそのまま。プルダウンは先に縮めて、となりのボタンと同じ行に入りやすくする
 const WRAP_ROWS = ".row, .tools, .transport, .ph2, .adjp, .ckrow, .hd, .ft";
 let wrapTimer = 0, wrapRo = null;
 function markWrapped() {
@@ -771,7 +774,7 @@ function markWrapped() {
     if (!root.offsetParent && getComputedStyle(root).position !== "fixed") continue;
     for (const r of root.querySelectorAll(WRAP_ROWS)) {
       if (!r.offsetParent || r.closest(".tl, .stage, .frame")) continue;
-      if (wrapRo && !r._ccaWrapObs) { r._ccaWrapObs = true; wrapRo.observe(r); } // 行の幅が変わったら見直す
+      if (wrapRo && !r._ccaWrapObs) { r._ccaWrapObs = true; wrapRo.observe(r); }
       let wrapped = false;
       if (getComputedStyle(r).flexWrap === "wrap") {
         const kids = [...r.children].filter((c) => c.offsetParent && getComputedStyle(c).position !== "absolute");
@@ -812,17 +815,15 @@ export async function startTheme() {
   initCustomSelects();
   });
   obs.observe(document.documentElement, { subtree: true, childList: true, attributes: true, attributeFilter: ["style"], characterData: true });
-  if (cur) all();
+  syncFont();
+  if (cur || fontSig !== JSON.stringify({ fam: "", scale: 1, prompt: 0 })) all();
+  promptCss();
   initCustomSelects();
   applyDeco();
   refreshOnFg();
 }
 function themeOf(id) { const t = THEMES.find((x) => x.id === id) || THEMES.find((x) => x.id === DEFAULT); return !t || t.classic ? null : prepTheme(t); }
-// ---------------------------------------------------------------- テーマの値の確かめと直し
-// AI などが作ったテーマでも崩れないようにする: 色の書き方をそろえる・地の明るさと light を合わせる・
-// 文字と地のコントラストが足りない組み合わせ(書いた色どうし)を、読める色に直す。直したものは写しに入れ、元のテーマは変えない
 let ctx2d = null;
-// どんな CSS の色(#rgb・#rrggbbaa・rgb()・rgba()・hsl()・色の名前)でも [r, g, b, 不透明度 0〜255] に。読めなければ null
 function colorOf(v) {
   if (typeof v !== "string" || !v.trim()) return null;
   const s = v.trim();
@@ -832,23 +833,20 @@ function colorOf(v) {
     ctx2d.fillStyle = "#010203";
     ctx2d.fillStyle = s;
     const o = String(ctx2d.fillStyle);
-    if (o === "#010203") return null; // 読めない色(そのままになる)
+    if (o === "#010203") return null;
     if (o.startsWith("#")) return hex(o);
     const m = o.match(/[\d.]+/g);
     return m ? [+m[0], +m[1], +m[2], Math.round((m[3] != null ? +m[3] : 1) * 255)] : null;
   } catch { return null; }
 }
 const hex8 = (c) => `#${c.slice(0, 3).map((v) => clamp(Math.round(v), 0, 255).toString(16).padStart(2, "0")).join("")}${(c[3] ?? 255) >= 255 ? "" : clamp(Math.round(c[3]), 0, 255).toString(16).padStart(2, "0")}`;
-const over = (c, g) => { const a = (c[3] ?? 255) / 255; return [0, 1, 2].map((i) => c[i] * a + g[i] * (1 - a)); }; // 地 g の上に重ねた色
-// グラデーション・色の並び(配列か CSS)の平均の色
+const over = (c, g) => { const a = (c[3] ?? 255) / 255; return [0, 1, 2].map((i) => c[i] * a + g[i] * (1 - a)); };
 function avgColor(v, ground) {
   const list = (Array.isArray(v) ? v : String(v || "").match(/#[0-9a-f]{3,8}\b|rgba?\([^)]*\)|hsla?\([^)]*\)/gi) || []).map(colorOf).filter(Boolean);
   if (!list.length) return null;
   const s = list.map((c) => over(c, ground)).reduce((a, c) => a.map((x, i) => x + c[i]), [0, 0, 0]);
   return s.map((x) => x / list.length);
 }
-// 地 bg の上で、文字 fg のコントラストが min 未満なら、読める色を返す(テーマの文字の色・地の色・白・黒の順に、足りるもの。
-// どれも足りなければいちばん読めるもの)。足りていれば null
 let candFg = [[255, 255, 255], [0, 0, 0]];
 function readable(fg, bg, min = 3) {
   if (!fg || !bg) return null;
@@ -862,7 +860,6 @@ export function prepTheme(t) {
   if (prepCache.has(t)) return prepCache.get(t);
   const th = JSON.parse(JSON.stringify(t));
   const fixed = [];
-  // 色の書き方を #rrggbb(aa) にそろえる(処理が 16 進の色を前提にしている所)
   const norm = (o, k) => { if (typeof o?.[k] !== "string") return; const c = colorOf(o[k]); if (c && !/^#[0-9a-f]{3,8}$/i.test(o[k].trim())) o[k] = hex8(c); else if (!c) { fixed.push(k); delete o[k]; } };
   for (const k of ["bg", "fg", "accent", "accent2"]) norm(th, k);
   if (Array.isArray(th.grad)) th.grad.forEach((_, i) => norm(th.grad, i));
@@ -871,8 +868,7 @@ export function prepTheme(t) {
   if (!th.fg) th.fg = lumOf3(hex(th.bg)) > 0.35 ? "#1a1a1a" : "#eeeeee";
   if (!th.accent) th.accent = th.light ? "#2b6cb0" : "#38b2ac";
   if (!th.accent2) th.accent2 = th.accent;
-  if (!th.sections || typeof th.sections !== "object") th.sections = {}; // 書いていなければ、ブロックは強調色から色を付ける
-  // 色の変数(vars): 書いていない項目は、地・文字・強調色から作る(文字の色などはこの変数を使うので、無いと読めなくなる)
+  if (!th.sections || typeof th.sections !== "object") th.sections = {};
   {
     const B = hex(th.bg), F = hex(th.fg), mx = (t) => hex8(B.map((v, i) => v + (F[i] - v) * t)), lt = lumOf3(B) > 0.35;
     const ac = hex(th.accent), onAc = ratioOf(F, ac) >= ratioOf(B, ac) ? th.fg : th.bg;
@@ -883,7 +879,6 @@ export function prepTheme(t) {
       ...(th.vars && typeof th.vars === "object" ? th.vars : {}),
     };
   }
-  // light は地の明るさに合わせる(書き忘れ・逆に書いたとき)
   const bgL = lumOf3(hex(th.bg)), light = bgL > 0.35;
   if (typeof th.light !== "boolean" || th.light !== light) { if (typeof th.light === "boolean") fixed.push("light"); th.light = light; }
   const bg = over(hex(th.bg), [128, 128, 128]);
@@ -892,9 +887,10 @@ export function prepTheme(t) {
   if (ratioOf(over(hex(th.fg), ground), ground) < 3) { th.fg = ratioOf([255, 255, 255], ground) > ratioOf([0, 0, 0], ground) ? "#f2f2f2" : "#1a1a1a"; fixed.push("fg"); candFg = [hex(th.fg), bg]; }
   const accent = over(colorOf(th.vars?.["--accent"]) || hex(th.accent), ground);
   const fix = (o, k, bgc, min = 3) => { if (!o || o[k] == null) return; const c = colorOf(o[k]); if (!c) { fixed.push(k); delete o[k]; return; } const n = readable(c, bgc, min); if (n) { o[k] = n; fixed.push(k); } };
-  if (th.vars) fix(th.vars, "--accent-fg", accent, 2);
-  fix(th, "onFg", accent, 2);
-  if (th.deco) fix(th.deco, "goColor", accent, 2);
+  // text on the accent color (highlighted buttons, selected tabs): at least 4.5:1 so it stays readable in every theme
+  if (th.vars) fix(th.vars, "--accent-fg", accent, 4.5);
+  fix(th, "onFg", accent, 4.5);
+  if (th.deco) fix(th.deco, "goColor", accent, 3);
   const sl = th.select;
   if (sl) {
     const g = (k) => colorOf(sl[k]) ? over(colorOf(sl[k]), ground) : null;
@@ -910,7 +906,7 @@ export function prepTheme(t) {
     fix(tn, "descColor", ground, 4.5);
     if (colorOf(tn.infoBg)) fix(tn, "infoFg", over(colorOf(tn.infoBg), ground), 3);
     if (tn.spin && colorOf(tn.spin.bg)) fix(tn.spin, "fg", over(colorOf(tn.spin.bg), ground), 3);
-    if (tn.layerSel) { // 選んでいるレイヤーの行の文字: 書いていなければ、地に合わせて読める色にする
+    if (tn.layerSel) {
       const lb = avgColor(tn.layerSel.bg, ground) || ground;
       tn.layerSel.fg = tn.layerSel.fg && colorOf(tn.layerSel.fg) ? tn.layerSel.fg : th.fg;
       fix(tn.layerSel, "fg", lb);
@@ -924,16 +920,13 @@ export function prepTheme(t) {
     const b = v?.back?.gradation ? avgColor(v.back.gradation, ground) : null;
     if (b && v.color) fix(v, "color", b);
   }
-  // リンクの色: 書いていなければ強調色から、地に対して読める色を作る
   th.link = th.link && colorOf(th.link) ? th.link : th.accent;
   fix(th, "link", ground, 4.5);
-  // 強調色の地に乗る白い文字(回転の取っ手など)
   th._accentFg = readable([255, 255, 255], accent) ? (readable([0, 0, 0], accent) ? "#ffffff" : "#000000") : "#ffffff";
   if (fixed.length) console.info(`[CCA Generator] テーマ「${th.id}」の読みにくい色・読めない値を直しました:`, [...new Set(fixed)].join(", "));
   prepCache.set(t, th);
   return th;
 }
-// テーマのファイルの中身(.js・.txt)→ テーマ。AI の説明文・Markdown のコードブロック・JSON の形でも、値の部分を取り出して読む
 export async function themeFromText(text) {
   const src = String(text || "").replace(/^﻿/, "");
   const ok = (t) => t && typeof t === "object" && !Array.isArray(t);
@@ -941,26 +934,22 @@ export async function themeFromText(text) {
     const url = URL.createObjectURL(new Blob([code], { type: "text/javascript" }));
     try { return (await import(url)).default; } finally { URL.revokeObjectURL(url); }
   };
-  try { const t = await load(src); if (ok(t)) return t; } catch { /* 次の読み方で */ }
-  // コードブロック(大きい順)と全体から、最初の { から最後の } までを値として読む
+  try { const t = await load(src); if (ok(t)) return t; } catch { }
   const blocks = [...src.matchAll(/```[^\n]*\n([\s\S]*?)(```|$)/g)].map((m) => m[1]).sort((a, b) => b.length - a.length);
   for (const s of [...blocks, src]) {
     const i = s.indexOf("{"), j = s.lastIndexOf("}");
     if (i < 0 || j <= i) continue;
     const body = s.slice(i, j + 1);
-    try { const t = await load(`export default (${body});`); if (ok(t)) return t; } catch { /* 次へ */ }
-    try { const t = JSON.parse(body); if (ok(t)) return t; } catch { /* 次へ */ }
+    try { const t = await load(`export default (${body});`); if (ok(t)) return t; } catch { }
+    try { const t = JSON.parse(body); if (ok(t)) return t; } catch { }
   }
   const open = (src.match(/\{/g) || []).length, close = (src.match(/\}/g) || []).length;
   throw new Error(open > close ? T("ファイルが途中で切れているようです(最後が }; で終わっていません)。AI に「続きを最後まで」と頼むか、省略できる項目を減らして作り直してもらってください")
     : T("export default { … } の形のテーマではありません"));
 }
 export function themeChoice() { try { return localStorage.getItem(KEY) || DEFAULT; } catch { return DEFAULT; } }
-// 飾り: 背景のグラデーション・ボタンのハイライトと内側の影(半透明に見えるように)・生成ボタン(少し透かした強調の色・白い縁・黒のぼかしの影)・欄を少し透かす
 const mixHex = (a, b, t) => toHex(hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t)));
-// ---------------------------------------------------------------- 形と背景(look): 9 か所のグラデーション
 const STOPS9 = [0, 12.5, 25, 37.5, 50, 62.5, 75, 87.5, 100];
-// 一番上の , で分ける(かっこの中の , は分けない)
 function splitTop(s) {
   const out = [];
   let d = 0, cur = "";
@@ -972,7 +961,6 @@ function splitTop(s) {
   if (cur.trim()) out.push(cur.trim());
   return out;
 }
-// "linear-gradient(180deg, A, B 48%, C)" → { angle, stops: [[位置, 色], …] }。位置の無い色は前後の間に等間隔に置く
 function parseGrad(css) {
   const m = /^\s*linear-gradient\((.*)\)\s*$/s.exec(css || "");
   if (!m) return null;
@@ -993,7 +981,6 @@ function parseGrad(css) {
   }
   return { angle, stops: st.map(([c, q]) => [q, c]) };
 }
-// [[位置, 色], …] → 9 か所の色(間は前後の色を混ぜる)
 function to9(stops) {
   return STOPS9.map((q) => {
     if (q <= stops[0][0]) return stops[0][1];
@@ -1004,7 +991,6 @@ function to9(stops) {
     return `color-mix(in srgb, ${ca} ${w}%, ${cb})`;
   });
 }
-// テーマの back({ gradation, angle })→ CSS の変数(--<名前>-angle・--<名前>-g1〜g9)。書かなければ既定の色から作る
 function nineVars(name, back, defAngle, defStops) {
   const g = back?.gradation;
   const list = Array.isArray(g) && g.length ? (g.length === 9 ? g : to9(g.map((c, i) => [g.length === 1 ? 0 : (i * 100) / (g.length - 1), c]))) : to9(defStops);
@@ -1013,22 +999,19 @@ function nineVars(name, back, defAngle, defStops) {
 }
 const gradOf = (name) => `linear-gradient(var(--${name}-angle), ${STOPS9.map((q, i) => `var(--${name}-g${i + 1}) ${q}%`).join(", ")})`;
 const pxOf = (v) => (typeof v === "number" ? `${v}px` : String(v));
-// look の種類ごとの場所(:where で弱くして使う。!important で元の色に勝つ)
-const LOOK_ROOTS = "#cca-ui,#cca-vedit,#cca-imged,#cca-setio,#cca-mask,#cca-comp,#cca-pnginfo,#cca-layout,#cca-gal,#cca-hbox,#cca-wm,#cca-dirs,#cca-mediadirs,#cca-guide,#cca-addon,#cca-mg,#cca-gfont,#cca-vpick,#cca-pdfpick,#cca-pop,.cca-askclose";
+const LOOK_ROOTS = "#cca-ui,#cca-vedit,#cca-imged,#cca-setio,#cca-site,#cca-firstrun,#cca-mask,#cca-comp,#cca-story,#cca-ms,#cca-pnginfo,#cca-layout,#cca-gal,#cca-hbox,#cca-wm,#cca-dirs,#cca-mediadirs,#cca-guide,#cca-addon,#cca-mg,#cca-gfont,#cca-vpick,#cca-pdfpick,#cca-pop,.cca-askclose,#cca-viewer,#cca-vw-dlg,#cca-vw-pop,#cca-vw-full,#cca-vw-toast";
 const LOOK_SEL = {
-  modal: "#cca-comp .box, #cca-gal .win, #cca-hbox .hb, #cca-layout .win, #cca-mg .win, #cca-pnginfo .box, #cca-setio .bx, .cca-askclose > div, #cca-guide .box, #cca-addon .box, #cca-dirs .box, #cca-mediadirs .box, #cca-pop, #cca-gfont .pb, #cca-vpick .pb, #cca-pdfpick .pb, #cca-wm .wb, #cca-mask .mb",
+  modal: "#cca-comp .box, #cca-story .box, #cca-ms .box, #cca-gal .win, #cca-hbox .hb, #cca-layout .win, #cca-mg .win, #cca-pnginfo .box, #cca-setio .bx, #cca-site .bx, .cca-askclose > div, #cca-guide .box, #cca-addon .box, #cca-dirs .box, #cca-mediadirs .box, #cca-pop, #cca-gfont .pb, #cca-vpick .pb, #cca-pdfpick .pb, #cca-wm .wb, #cca-mask .mb",
   inner: "#cca-ui .card .card, #cca-ui .sizebox, #cca-ui .slot, #cca-ui .drop, #cca-ui .viewer, #cca-ui .audiohelp, #cca-ui .layoutrow, #cca-ui .help, .cca-help, #cca-ui .info .txt, #cca-ui .tilebox, #cca-ui .tprev, #cca-ui .foldbox, #cca-ui .wced, #cca-ui .editinfo, #cca-layout .row, #cca-layout .bx .h, #cca-mg .licbox, #cca-vedit .kfrow, #cca-imged .guide .lead, #cca-setio .msg, #cca-comp .guide",
   editor: "#cca-imged > .box, #cca-vedit > .box",
   item: "#cca-gal .it, #cca-hbox .it, #cca-hbox .th, #cca-wm .it, #cca-wm .it .th, #cca-imged .ly, #cca-ui .hist .t, #cca-ui .words .chip",
   input: `:is(${LOOK_ROOTS}) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), textarea, select), .cca-select-button`,
 };
-// お知らせ・ライセンスの札・タイムラインのクリップ(種類ごと)
 const LOOK_SUB = {
   notice: { error: "#cca-toast .t.error, #cca-ui .inl-msg.error, #cca-ui .err", info: "#cca-toast .t.info, #cca-ui .inl-msg.info", warn: "#cca-ui .warn, #cca-vedit .warn" },
   license: { ok: ".cca-lic.ok.ok", cond: ".cca-lic.cond.cond", out: ".cca-lic.out.out", no: ".cca-lic.no.no", unknown: ".cca-lic.unknown.unknown" },
   clip: { clip: "#cca-vedit .blk.clip.clip", video: "#cca-vedit .blk.video.video", image: "#cca-vedit .blk.image.image", text: "#cca-vedit .blk.text.text", shape: "#cca-vedit .blk.shape.shape", mosaic: "#cca-vedit .blk.mosaic.mosaic", audio: "#cca-vedit .blk.audio.audio", selected: "#cca-vedit .blk.sel.sel.sel" },
 };
-// 1 つの場所に、back・radius・border・borderColor・color を当てる。weak = :where で弱くする(sel の強さで当てるときは false)
 function lookPartsCss(sel, cfg, name, weak) {
   if (!cfg) return "";
   const parts = [];
@@ -1041,7 +1024,6 @@ function lookPartsCss(sel, cfg, name, weak) {
   const kids = cfg.color ? `\n${sel.split(",").map((x) => `${x.trim()} *:not(canvas)`).join(",")}{color:${cfg.color} !important}` : "";
   return `${weak ? `:where(${sel})` : sel}{${parts.join(";")}}${kids}`;
 }
-// 画像の上に重ねて出すもの: CSS で描いている部品は規則で、キャンバスに描いている色は変数(--ov-<名前>)で
 function lookOverlayCss(o) {
   if (!o) return "";
   const E = ":is(#cca-imged,#cca-vedit)", out = [];
@@ -1055,8 +1037,7 @@ function lookOverlayCss(o) {
   if (o.guide) out.push(`#cca-vedit .dmark .v,#cca-vedit .dmark .h{background:${o.guide} !important}\n#cca-vedit .dmark .lb{border-color:${o.guide} !important}`);
   return out.join("\n");
 }
-const LOOK_BACKDROP = "#cca-comp, #cca-gal, #cca-hbox, #cca-pnginfo, #cca-setio, #cca-guide, #cca-addon, #cca-dirs, #cca-mg, #cca-layout, #cca-mask, #cca-zoom, #cca-gfont, #cca-vpick, #cca-pdfpick, #cca-wm, .cca-askclose";
-// 枠と中: back(9 か所のグラデーション)・radius(角丸)・border(枠の太さ)・borderColor(枠の色)のうち、書いたものだけ
+const LOOK_BACKDROP = "#cca-comp, #cca-story, #cca-ms, #cca-gal, #cca-hbox, #cca-pnginfo, #cca-setio, #cca-site, #cca-guide, #cca-addon, #cca-dirs, #cca-mg, #cca-layout, #cca-mask, #cca-zoom, #cca-gfont, #cca-vpick, #cca-pdfpick, #cca-wm, .cca-askclose";
 function lookRoleCss(name, cfg) {
   if (!cfg) return "";
   const parts = [];
@@ -1065,9 +1046,8 @@ function lookRoleCss(name, cfg) {
   if (cfg.border != null) parts.push(`border-width:${pxOf(cfg.border)} !important;border-style:solid !important`);
   if (cfg.borderColor) parts.push(`border-color:${cfg.borderColor} !important`);
   if (!parts.length) return "";
-  // プルダウン(見た目を作り直したボタン)は、ボタンのつやより強くする
   const strong = name === "input" ? `\n:is(${LOOK_ROOTS}) .cca-select-button.cca-select-button.cca-select-button{${parts.join(";")}}` : "";
-  const weak = !["modal", "editor"].includes(name); // ダイアログ・編集画面の地は、パネルの地の規則に勝つように弱くしない
+  const weak = !["modal", "editor"].includes(name);
   return `${weak ? `:where(${LOOK_SEL[name]})` : LOOK_SEL[name]}{${parts.join(";")}}${strong}`;
 }
 function decoCss(th) {
@@ -1086,9 +1066,9 @@ function decoCss(th) {
     goShadow: "inset 0 2px 0 rgba(255,255,255,.45), inset 0 -6px 12px rgba(0,0,0,.22), 0 6px 16px rgba(0,0,0,.45)",
     ...(th.deco || {})
   };
-  const ga = (c) => fmt(hex(c), al.panel); // グラデーションの色(色の不透明度 × panel)
+  const ga = (c) => fmt(hex(c), al.panel);
   const [g0, g1] = (th.grad || (th.light ? [th.bg, mixHex(th.bg, th.fg, 0.45) + hex(th.bg)[3].toString(16).padStart(2, "0")] : [mixHex(th.bg, th.accent, 0.22) + hex(th.bg)[3].toString(16).padStart(2, "0"), th.bg])).map(ga);
-  const [ar, ag, ab, aa] = hex(th.accent), B = `:is(${LOOK_ROOTS}) button:not(:disabled):not(.errx)`; // 生成パネル・編集画面・すべてのダイアログのボタン
+  const [ar, ag, ab, aa] = hex(th.accent), B = `:is(${LOOK_ROOTS}) button:not(:disabled):not(.errx):not(.cca-tag)`;
   const varLines = [
     ...Object.entries(th.vars || {}).map(([k, v]) => `${k}:${v}`),
     ...Object.entries(SELECT_VARS).filter(([k]) => th.select?.[k] != null).map(([k, name]) => `${name}:${th.select[k]}`)
@@ -1097,7 +1077,6 @@ function decoCss(th) {
     .filter(([k]) => th.select?.[k] != null)
     .map(([k, prop]) => `${prop}:var(${SELECT_VARS[k]}) !important`).join(";");
   const cardPct = Math.round(clamp(lk.block?.opacity ?? al.card, 0, 1) * 100);
-  // 形と背景(look)。ブロック: 今の 3 か所(0%・52%・100%)の色を 9 か所に割り当て直したものが既定
   const blkVars = nineVars("blk", lk.block?.back, "135deg", [[0, "var(--sec-tint)"], [52, `color-mix(in srgb,var(--card) ${cardPct}%,transparent)`], [100, "color-mix(in srgb,var(--sec-accent) 8%,transparent)"]]);
   const blkShape = [lk.block?.radius != null ? `border-radius:${pxOf(lk.block.radius)} !important` : "", lk.block?.border != null ? `border-width:${pxOf(lk.block.border)} !important` : "",
     lk.block?.borderColor ? `border-color:${lk.block.borderColor} !important` : ""].filter(Boolean).map((x) => `;${x}`).join("");
@@ -1106,10 +1085,8 @@ function decoCss(th) {
   const btnShape = (lk.button?.radius != null ? `;border-radius:${pxOf(lk.button.radius)}` : "") + (lk.button?.borderColor ? `;border-color:${lk.button.borderColor} !important` : "");
   const goBack = lk.go?.back || btnDef ? `${nineVars("go", lk.go?.back, btnDef?.angle || "180deg", btnDef?.stops || [[0, "transparent"], [100, "transparent"]])};background-image:${gradOf("go")} !important;` : "";
   const goShape = (lk.go?.radius != null ? `border-radius:${pxOf(lk.go.radius)} !important;` : "") + (lk.go?.borderColor ? `border-color:${lk.go.borderColor} !important;` : "");
-  // sections に書いていない項目(生成ボタン・生成結果など)にも、look に書いたブロックの背景・形を使う(:where で弱くして、sections の色が勝つようにする)
-  const blkAllCss = lk.block?.back || blkShape ? `:where(#cca-ui .area > [data-sec], #cca-imged [data-sec], #cca-vedit [data-sec], #cca-setio [data-sec], #cca-mask [data-sec], #cca-comp section, #cca-imged section, #cca-vedit section, #cca-pnginfo section, #cca-setio .sec){--sec-tint:transparent;--sec-accent:var(--accent);--sec-border:var(--border)${lk.block?.back ? `;${blkVars};background:${gradOf("blk")} !important` : ""}${blkShape}}` : "";
+  const blkAllCss = lk.block?.back || blkShape ? `:where(#cca-ui .area > [data-sec], #cca-imged [data-sec], #cca-vedit [data-sec], #cca-setio [data-sec], #cca-site [data-sec], #cca-mask [data-sec], #cca-comp section, #cca-story section, #cca-ms section, #cca-imged section, #cca-vedit section, #cca-pnginfo section, #cca-setio .sec, #cca-site .sec){--sec-tint:transparent;--sec-accent:var(--accent);--sec-border:var(--border)${lk.block?.back ? `;${blkVars};background:${gradOf("blk")} !important` : ""}${blkShape}}` : "";
   const ROOTS = `:is(${LOOK_ROOTS})`;
-  // 選んでいるボタン(.on)の文字色(スナップ以外)。.on.on は、項目ごとの色指定(.seg button.on)より優先させるため
   const snapOn = [["bg", "background-color"], ["fg", "color"], ["border", "border-color"]]
     .filter(([k]) => th.snapOn?.[k] != null)
     .map(([k, prop]) => `${prop}:${th.snapOn[k]} !important`).join(";");
@@ -1123,17 +1100,16 @@ function decoCss(th) {
     return `${sel}{${cfg ? `--sec-accent:${cfg.accent};--sec-tint:${cfg.tint};--sec-border:${cfg.border};` : ""}${blkVars};background:${gradOf("blk")} !important;border-color:var(--sec-border) !important;box-shadow:${deco.secCardShadow} !important${blkShape}}`
       + headRule
       + `${sel} .sec-grip{color:color-mix(in srgb,var(--sec-accent) 78%,var(--muted)) !important}`
-      + `${sel} button.pri,${sel} .seg button.on{background-color:var(--sec-accent) !important;color:var(--accent-fg) !important;border-color:var(--sec-accent) !important}`;
+      + `${sel} button.pri,${sel} .seg button.on,${sel} .tabs button.on{background-color:var(--sec-accent) !important;color:var(--accent-fg) !important;border-color:var(--sec-accent) !important}`;
   };
   const secCss = [
-    // sections に書いていない生成パネルの欄(マイナスプロンプト・範囲別指定・生成ボタン・生成結果など)も、強調色から同じ形で色を付ける(:where で弱く。書いた項目の色が勝つ)
     th.sections ? `:where(#cca-ui .area > [data-sec]){--sec-accent:var(--accent);--sec-tint:color-mix(in srgb,var(--accent) 22%,transparent);--sec-border:color-mix(in srgb,var(--accent) 46%,transparent)}\n`
       + secRule(":where(#cca-ui .area > [data-sec])", null) : "",
     ...Object.entries(th.sections || {}).map(([sec, cfg]) => secRule(`:is(#cca-ui [data-sec="${sec}"], #cca-imged [data-sec="${sec}"], #cca-vedit [data-sec="${sec}"], #cca-setio [data-sec="${sec}"], #cca-mask [data-sec="${sec}"])`, cfg)),
   ].filter(Boolean).join("\n");
   const textCss = [
     `:is(${LOOK_ROOTS}){color:var(--text)}`,
-    th.link ? `:is(${LOOK_ROOTS}) a[href],:is(${LOOK_ROOTS}) a[href]:visited{color:${th.link} !important}` : "",
+    th.link ? `:is(${LOOK_ROOTS}) a[href],:is(${LOOK_ROOTS}) a[href]:visited,#cca-ui .brand b{color:${th.link} !important}` : "",
     th._accentFg ? `:is(#cca-imged,#cca-vedit) .bb-rot{color:${th._accentFg} !important}` : "",
     `:is(${LOOK_ROOTS}) :is(summary,.sec-head,h1,h2,h3,h4,b,strong){color:var(--text)}`,
     `:is(${LOOK_ROOTS}) :is(.note,.hint,.help,.sub,.muted,.desc,.tip,small,label){color:var(--muted) !important}`,
@@ -1141,11 +1117,11 @@ function decoCss(th) {
     `:is(${LOOK_ROOTS}) :is(input,textarea,select){color:var(--text) !important}`,
     `:is(${LOOK_ROOTS}) select option:hover{background:var(--hover, revert) !important;color:var(--text) !important}`,
     `:is(${LOOK_ROOTS}) select option:checked{background:var(--checked, revert) !important;color:var(--text) !important}`,
-    `:is(${LOOK_ROOTS}) button.pri,:is(${LOOK_ROOTS}) .seg button.on{background-color:var(--accent) !important;color:var(--accent-fg) !important;border-color:var(--accent) !important}`
+    `:is(${LOOK_ROOTS}) button.pri,:is(${LOOK_ROOTS}) .seg button.on,:is(${LOOK_ROOTS}) .tabs button.on,#cca-hbox .bd.m,#cca-hbox .bd.c{background-color:var(--accent) !important;color:var(--accent-fg) !important;border-color:var(--accent) !important}`
   ].join("\n");
   return `${varLines ? `${LOOK_ROOTS},#cca-zoom{${varLines}}\n` : ""}#cca-ui{${nineVars("pnl", lk.panel?.back, "170deg", [[0, g0], [100, g1]])};background-image:${gradOf("pnl")}
 #cca-imged > .box, #cca-vedit > .box, ${LOOK_SEL.modal}{${nineVars("mdl", null, "170deg", [[0, "var(--bg)"], [100, "var(--panel, var(--bg))"]])};background-image:${gradOf("mdl")} !important} !important}
-#cca-ui .card, #cca-vedit .card, #cca-imged .card, #cca-comp .card, #cca-pnginfo .card{background-color:color-mix(in srgb, var(--card) ${cardPct}%, transparent);box-shadow:${deco.cardShadow}}
+#cca-ui .card, #cca-vedit .card, #cca-imged .card, #cca-comp .card, #cca-story .card, #cca-ms .card, #cca-pnginfo .card{background-color:color-mix(in srgb, var(--card) ${cardPct}%, transparent);box-shadow:${deco.cardShadow}}
 ${B}{${btnBack};box-shadow:${deco.btnShadow}${btnShape}}
 ${B}:hover{filter:brightness(1.06)}
 ${B}:active{box-shadow:${deco.btnActiveShadow}}
@@ -1154,8 +1130,6 @@ ${B}:active{box-shadow:${deco.btnActiveShadow}}
 ${varLines ? `\n:is(${LOOK_ROOTS}) :is(input[type=checkbox],input[type=radio],input[type=range]){accent-color:var(--accent)}` : ""}
 ${textCss}${blkAllCss ? `\n${blkAllCss}` : ""}${["editor", "modal", "inner", "item", "input"].map((k) => lookRoleCss(k, lk[k])).filter(Boolean).map((x) => `\n${x}`).join("")}${lk.backdrop ? `\n:where(${LOOK_BACKDROP}){background-color:${lk.backdrop} !important}` : ""}${Object.entries(LOOK_SUB).flatMap(([g, m]) => Object.entries(m).map(([k, sel]) => lookPartsCss(sel, lk[g]?.[k], `${g}-${k}`, g === "notice"))).filter(Boolean).map((x) => `\n${x}`).join("")}${lk.overlay ? `\n${lookOverlayCss(lk.overlay)}` : ""}${lk.selection ? `\n:is(${LOOK_ROOTS}) ::selection,:is(${LOOK_ROOTS})::selection{${lk.selection.bg ? `background:${lk.selection.bg} !important;` : ""}${lk.selection.fg ? `color:${lk.selection.fg} !important` : ""}}` : ""}${secCss ? `\n${secCss}` : ""}${onCss ? `\n${onCss}` : ""}${tuneCss(th) ? `\n${tuneCss(th)}` : ""}${th.extraCss ? `\n${th.extraCss}` : ""}${selBtn ? `\n.cca-select-button{${selBtn}}` : ""}`;
 }
-// th.tune → CSS。書いた項目だけ出す(書かない項目・tune 自体が無い配色は何も出さない)
-// 数字欄の上下ボタン: 地の色 + 白い ▲▼ の矢印(SVG)
 function spinDecl({ bg, fg }) {
   const c = encodeURIComponent(fg);
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='12' height='22' viewBox='0 0 12 22'><path d='M2.5 8 6 4.5 9.5 8M2.5 14 6 17.5 9.5 14' fill='none' stroke='${fg}' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'/></svg>`;
@@ -1164,7 +1138,7 @@ function spinDecl({ bg, fg }) {
 function tuneCss(th) {
   const t = th.tune;
   if (!t) return "";
-  const R = `:is(${LOOK_ROOTS})`; // 生成パネル・編集画面・すべてのダイアログ
+  const R = `:is(${LOOK_ROOTS})`;
   const sel = (arr) => arr.map((x) => `${R} ${x}`).join(", ");
   const decl = (o) => Object.entries(o).filter(([, v]) => v != null).map(([k, v]) => `${k}:${v} !important`).join(";");
   const op = t.solid ? 1 : null;
@@ -1173,20 +1147,19 @@ function tuneCss(th) {
     [sel([":is(.sec-head,summary,h4)"]), { opacity: op, "font-weight": t.headWeight }],
     [sel(["label.l", "label.l span", "label.fl", "summary span"]), { color: t.labelColor, opacity: op, "font-weight": t.labelWeight }],
     [sel(["div.note", "div.ibox", "div.hint", "div.help", "div.sub", "div.desc", "div.tip", "p"]), { color: t.descColor, opacity: op, "font-weight": t.descWeight }],
-    // ⓘボタン: 編集画面の部品の決まりより強く当てる(.ib を重ねて優先度を上げる)。ボタン共通の明るいグラデーションは重ねない
-    [sel(["button.ib.ib.ib", "button.ib.ib.ib:hover", "button.ib.ib.ib.on"]), { color: t.infoFg, "background-color": t.infoBg, "background-image": t.infoBg ? "none" : null, "border-color": t.infoBorder, "text-shadow": t.infoBg ? "none" : null, "font-weight": t.infoBg ? 700 : null }],
+    [sel(["button.ib.ib.ib", "button.ib.ib.ib:hover", "button.ib.ib.ib.on"]), { width: "22px", "min-width": "22px", "max-width": "22px", height: "22px", "min-height": "22px", "box-sizing": "border-box", "aspect-ratio": "1 / 1", flex: "none", "border-radius": "999px", padding: "0", color: t.infoFg, "background-color": t.infoBg, "background-image": t.infoBg ? "none" : null, "border-color": t.infoBorder, "text-shadow": t.infoBg ? "none" : null, "font-weight": t.infoBg ? 700 : null }],
     ...Object.entries(t.groupFix || {}).flatMap(([g, v]) => [
       [sel([`.ly.grp[style*="--g:${g}"]`]), { "--g": v.hue }],
       [sel([`.ly.grp[style*="--g:${g}"] .gtag`]), { color: v.fg }]
     ]),
     ...(t.scroll ? ((S) => [
-      [`${S}, ${S} *`, { "scrollbar-color": `${t.scroll.thumb} ${t.scroll.track}` }], // 新しい Chrome・Firefox
-      [`${S} ::-webkit-scrollbar, ${S}::-webkit-scrollbar`, { width: "12px", height: "12px", background: t.scroll.track }], // 古い Chrome
+      [`${S}, ${S} *`, { "scrollbar-color": `${t.scroll.thumb} ${t.scroll.track}` }],
+      [`${S} ::-webkit-scrollbar, ${S}::-webkit-scrollbar`, { width: "12px", height: "12px", background: t.scroll.track }],
       [`${S} ::-webkit-scrollbar-track, ${S}::-webkit-scrollbar-track`, { background: t.scroll.track }],
       [`${S} ::-webkit-scrollbar-thumb, ${S}::-webkit-scrollbar-thumb`, { background: t.scroll.thumb, "border-radius": "8px", border: `2px solid ${t.scroll.track}` }],
       [`${S} ::-webkit-scrollbar-thumb:hover, ${S}::-webkit-scrollbar-thumb:hover`, { background: t.scroll.hover || t.scroll.thumb }],
       [`${S} ::-webkit-scrollbar-button, ${S}::-webkit-scrollbar-button`, { display: "none" }]
-    ])(`:is(${R.slice(4, -1)},[id^="cca-"],.cca-select-menu)`) : []), // 生成パネルの外にあるダイアログ・プルダウンの一覧も含める
+    ])(`:is(${R.slice(4, -1)},[id^="cca-"],.cca-select-menu)`) : []),
     ...(t.layerSel ? [[sel([".ly.sel"]), { background: t.layerSel.bg, "border-color": t.layerSel.border, color: t.layerSel.fg }]] : []),
     ...(t.check ? [[sel(["input[type=checkbox]", "input[type=radio]"]), { "accent-color": t.check, "color-scheme": "light" }]] : []),
     ...(t.spin ? [[sel(["input[type=number]::-webkit-inner-spin-button"]), spinDecl(t.spin)]] : []),
@@ -1201,9 +1174,11 @@ function applyDeco() {
   st.textContent = decoCss(cur);
 }
 export function setTheme(id) {
-  try { localStorage.setItem(KEY, id); } catch { /* 保存できなくても今の画面には使う */ }
+  try { localStorage.setItem(KEY, id); } catch { }
   cur = themeOf(id);
+  syncFont();
   all();
+  promptCss();
   applyDeco();
   refreshOnFg();
   refreshCustomSelects();

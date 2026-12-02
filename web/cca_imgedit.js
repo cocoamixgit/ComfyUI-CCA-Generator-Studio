@@ -1,22 +1,10 @@
-// CCA Generator: 画像編集(第24版から、画像・文字をすべて「レイヤー」として並べる)
-// - キャンバス(書き出す大きさ)の上に、開いた画像・置いた画像・文字を重ねる。どれもバウンディングボックスで動かす・大きさ・回転、
-//   重ねる順(前へ・後ろへ)・不透明度・見せる / 隠す。消しゴム・背景を消す・オブジェクト除去などは「作業する画像」(選んだ画像)に掛かる
-// - 画像: input フォルダの画像から選ぶ / アップロード / ドラッグ&ドロップ / Ctrl+V。生成結果は「この画像を編集する」で開く
-// - 背景を透明にする: 自動(ComfyUI 本体の BiRefNet)+ しきい値・縮める/広げる・縁のぼかし(数値)/ 色で抜く(似た色の幅)
-//   / 消しゴム・戻すブラシ(手で直す)
-// - オブジェクト除去: 塗った所を FLUX.2 Klein 4B + オブジェクト除去 LoRA で消す(サーバーの CCAObjectRemove。四角の外は元のまま)
-// - 透かし: 登録した画像(ロゴなど)を右下・左下・右上・左上・真ん中に、大きさ・余白・不透明度を決めて入れる(cca_watermark.js)
-// - 文字: 動画編集と同じ項目(フォント・縁のずれ・背景の丸み・折り返し・テンプレート)。バウンディングボックスで動かし、「画像に描き込む」で確定
-//   (保存・ダウンロードのときも描き込む)
-// - 元に戻す / やり直す、保存(生成パネルの「画像の保存先」のフォルダに「元の名前_edit.png」)/ ダウンロード / 入力画像1に使う
-// - 一時保存(📌・Ctrl+S)と自動保存(数分ごと・閉じるとき・別の画像を開くとき)。🕘 履歴から開き直す(cca_history.js)
-// 生成パネル(cca_ui.js)から openImageEditor() で開く。
+import "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm, prompt } from "./cca_i18n.js";
 import { openWatermark, watermarkKey } from "./cca_watermark.js";
 import { curBrush, newStroke, strokeDab, strokeTo, texMul, setupBrushPanel, BRUSH_CSS, finishStroke, bumpBrushSize } from "./cca_brush.js";
 import { frameHlHtml, frameHlCss, bindFrameHl, frameHlPad } from "./cca_framehl.js";
-import { rulesHtml, setRule, addRule, SHAPES, shapePath as cutShapePath, PATTERNS, PAT_DEF, PAT_KEYS, patSizeSpace, patFromSizeSpace, featherBase, outlineCanvas, outlineSides, innerOutlineCanvas, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js"; // 図形ツールの shapePath と分ける
+import { rulesHtml, setRule, addRule, SHAPES, shapePath as cutShapePath, PATTERNS, PAT_DEF, PAT_KEYS, patSizeSpace, patFromSizeSpace, featherBase, outlineCanvas, outlineSides, innerOutlineCanvas, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js";
 import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss } from "./cca_sections.js";
 import { saveEntry, openHistory, historyKey, makeThumb, newSid, fmtTime, fileUrl, HIST_EVERY } from "./cca_history.js";
 import { fontApi } from "./cca_videoedit.js";
@@ -29,10 +17,8 @@ import { textLayout, drawTextAt, textSectionsHtml, applyTextField, setTextField,
 const MAX_UNDO = 30;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-// オブジェクト除去: FLUX.2 Klein 4B(LoRA は 4B Base で学習)と、fal のオブジェクト除去 LoRA
 const RM = {
   unet: { re: /klein.*4b|4b.*klein/i, not: /9b/i, prefer: /base/i, rec: "flux-2-klein-base-4b-fp8.safetensors", kind: "diffusion_models" },
-  // 同じ配布ページの flux-object-remove-lora.safetensors は配布元で途中までしか入っていないので、ComfyUI 用に変換した方を先にする
   lora: { re: /object[-_ ]?remov|kdekt5q7/i, prefer: /kdekt5q7|comfy[-_]?converted/i, rec: "kDEkt5q7tDLKOpQJIVMPx_pytorch_lora_weights_comfy_converted.safetensors", kind: "loras" },
   clip: { re: /qwen_?3_?4b/i, not: /vl/i, rec: "qwen_3_4b.safetensors", kind: "text_encoders" },
   vae: { re: /flux2[-_]vae/i, not: /small/i, rec: "flux2-vae.safetensors", kind: "vae" },
@@ -40,11 +26,10 @@ const RM = {
 const RM_LABEL = { unet: "拡散モデル", lora: "オブジェクト除去 LoRA", clip: "テキストエンコーダー", vae: "VAE" };
 
 let ui = null;
-// 画像の上に重ねて描く色: テーマの look.overlay(CSS の変数 --ov-<名前>)。書いていなければ d(今の色)
 const ovc = (k, d) => { try { return (ui && getComputedStyle(ui).getPropertyValue(`--ov-${k}`).trim()) || d; } catch { return d; } };
 let ctx = null;
 const st = {
-  W: 0, H: 0, layers: [], aimg: null, isel: null, // キャンバスの大きさ・レイヤー(下から上へ)・作業する画像・選んだ画像(の id)
+  W: 0, H: 0, layers: [], aimg: null, isel: null,
   source: "", name: "",
   undo: [], redo: [], dirty: false, saved: null,
   tool: "select", snap: true, msel: [], brush: 40, balpha: 100, bhard: 100, bsmooth: 0, bcolor: "#222222", btype: "round", pen: false, penWhat: "both", tol: 32, contig: true, rmMethod: "lama", mzsize: 16, mzmode: "pixel",
@@ -52,34 +37,30 @@ const st = {
   bg: null, bgp: { thr: 0, grow: 0, feather: 0 },
   view: { z: 1, px: 0, py: 0, k: 1, ox: 0, oy: 0 },
   drag: null, mouse: null, space: false, busy: false,
-  out: { fmt: "png", q: 92, bg: "transparent", color: "#ffffff", name: "" }, // 書き出し(形式・画質・背景・ファイル名)
-  path: null, popt: { color: "#ff3b30", alpha: 1, width: 4, feather: 0 }, // パスツール: 置いた点・色などの設定
-  crop: null, // トリミング中の枠(キャンバスの px)
-  lcrop: null, // 画像のレイヤーの切り取りの範囲を画面で決めている間: { id, before(元に戻す用), L0(やめたときに戻す値) }
+  out: { fmt: "png", q: 92, bg: "transparent", color: "#ffffff", name: "" },
+  path: null, popt: { color: "#ff3b30", alpha: 1, width: 4, feather: 0 },
+  crop: null,
+  lcrop: null,
   shapeType: "rect", shapeStyle: loadShapeStyle("shape"), lineStyle: loadShapeStyle("line"),
-  tedit: null, blink: true, // 画像の上で編集している文字の id・入力位置の点滅 // 図形: 次に置く形・最後に使った見た目(塗る図形 / 線)
-  job: null, tmpFiles: [], // 時間のかかる処理の進み具合 / 終わったら消す temp の画像
-  ver: 0, // 変えるたびに増える(自動保存は、前に保存したときから増えていたら保存する)
+  tedit: null, blink: true,
+  job: null, tmpFiles: [],
+  ver: 0,
   hist: { sid: "", ver: -1, timer: null, q: Promise.resolve() },
 };
-// 「保存していない変更」の印を付けるたびに ver を進める
 {
   let dirty = false;
   Object.defineProperty(st, "dirty", { get: () => dirty, set: (v) => { dirty = !!v; if (v) st.ver++; }, enumerable: true });
 }
-// 作業する画像(消しゴム・背景を消す・オブジェクト除去などの相手)。st.img / st.orig / st.paint は、その画像の今の画素・開いたときの画素・除去範囲の塗り
 const activeImg = () => st.layers.find((l) => l.kind === "image" && l.id === st.aimg) || null;
 for (const [k, f] of [["img", "cv"], ["orig", "orig"], ["paint", "paint"]]) {
   Object.defineProperty(st, k, { get: () => activeImg()?.[f] || null, set: (v) => { const L = activeImg(); if (L) L[f] = v; }, enumerable: true });
 }
-// 文字 = レイヤーのうちの文字(重ねる順は st.layers の並び)
 Object.defineProperty(st, "texts", {
   get: () => st.layers.filter((l) => l.kind === "text"),
   set: (arr) => { st.layers = st.layers.filter((l) => l.kind !== "text").concat((arr || []).map((t) => ({ ...t, kind: "text" }))); },
   enumerable: true,
 });
 const selImage = () => st.layers.find((l) => l.kind === "image" && l.id === st.isel) || null;
-// 選んだレイヤー(画像か図形。文字は st.tsel)
 const selObj = () => st.layers.find((l) => l.kind !== "text" && l.id === st.isel) || null;
 const imageLayers = () => st.layers.filter((l) => l.kind === "image");
 
@@ -177,7 +158,7 @@ function css() {
 #cca-imged .shapes button{padding:4px 7px;font-size:12.5px}
 #cca-imged textarea.tedit{position:absolute;left:0;top:0;width:4px;height:20px;min-height:0;padding:0;margin:0;border:0;opacity:0;resize:none;overflow:hidden;
   white-space:pre;font-size:16px;line-height:20px;z-index:6;pointer-events:none;background:transparent;color:transparent;caret-color:transparent}
-#cca-imged .g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:2px 14px} /* 2 列が入らない幅では 1 列に */
+#cca-imged .g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:2px 14px}
 #cca-imged .g2 label.fl{grid-template-columns:minmax(0,1fr) minmax(4.9em,7em)}
 #cca-imged .g2 > label.fl:has(.cca-cpk),#cca-imged .g2 > label.fl:has(input[type=color]){grid-column:1 / -1;grid-template-columns:5.5em minmax(0,1fr)}
 #cca-imged input[type=text]{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:3px 6px;font:inherit;font-size:13px;width:100%;box-sizing:border-box}
@@ -197,7 +178,6 @@ ${cardCss("#cca-imged .side", "> section[data-sec]", { image: "blue", layers: "t
 }
 
 const range = (k, label, min, max, step, val, extra = "") => `<label class="rg" data-rg="${k}" ${extra}>${label}<input type="range" data-c="${k}" min="${min}" max="${max}" step="${step}" value="${val}"><input type="number" data-n="${k}" min="${min}" max="${max}" step="${step}" value="${val}"></label>`;
-// 「色で抜く」の設定(似た色の幅・つながっている所だけ)。ツール欄と「背景を透明にする」欄の両方に置き、同じ値にそろえる
 const wandOpts = (id, hid = "") => `<div data-wand="${id}" ${hid}>
           ${range("tol", "似た色の幅", 0, 160, 1, 32)}
           <div class="note">「似た色の幅」は、「色で抜く」でクリックしたときに使います。変えたあとは、もう一度クリックして再処理してください(すでに抜いた所は変わりません。やり直すときは Ctrl+Z で戻してからクリックします)。</div>
@@ -380,29 +360,309 @@ function build() {
     </div></div>`;
   document.body.appendChild(ui);
   bind();
-  enhanceNotes(ui); // 説明文は ⓘ で折りたたむ
+  enhanceNotes(ui);
 }
 
 const $ = (sel) => ui.querySelector(sel);
 const $$ = (sel) => [...ui.querySelectorAll(sel)];
-// 画像が要るボタン(読み込み中・処理中は押せない)。refresh と busy で同じものを使う
 const BUSY_KEYS = ["save", "download", "copyimg", "use", "bg", "rm", "rmclear", "wm", "txadd", "hsave"];
 function busy(text) {
   st.busy = !!text;
   const b = $(".busy");
   if (!st.job) { b.classList.remove("job"); b.textContent = text || ""; }
   b.classList.toggle("on", !!text);
-  // 終わったら画面全体を合わせる(読み込み中に refresh すると、文字・透かし・ダウンロードなども押せないままになるため)
   if (text) { for (const k of BUSY_KEYS) { const el = $(`[data-c="${k}"]`); if (el) el.disabled = true; } }
   else refresh();
 }
 
-// ---------------------------------------------------------------- 画像
+// ---------------------------------------------------------------- SVG -> path layers (vector shapes that can be moved, resized and recolored one by one)
+const SVG_MAX_SHAPES = 5000;
+const SVG_NS = "http://www.w3.org/2000/svg", XLINK_NS = "http://www.w3.org/1999/xlink";
+const isSvgValue = (v) => /\.svg(?![a-z0-9_])/i.test(String(v || ""));
+function arcCubics(x1, y1, rx, ry, ang, fa, fs, x2, y2) {
+  rx = Math.abs(rx); ry = Math.abs(ry);
+  if (!rx || !ry || (x1 === x2 && y1 === y2)) return null;
+  const phi = (ang * Math.PI) / 180, cs = Math.cos(phi), sn = Math.sin(phi);
+  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2, xp = cs * dx + sn * dy, yp = -sn * dx + cs * dy;
+  const lam = (xp * xp) / (rx * rx) + (yp * yp) / (ry * ry);
+  if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+  const den = rx * rx * yp * yp + ry * ry * xp * xp;
+  let co = Math.sqrt(Math.max(0, (rx * rx * ry * ry - den) / den));
+  if (fa === fs) co = -co;
+  const cxp = (co * rx * yp) / ry, cyp = (-co * ry * xp) / rx;
+  const cx = cs * cxp - sn * cyp + (x1 + x2) / 2, cy = sn * cxp + cs * cyp + (y1 + y2) / 2;
+  const angle = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  const t1 = angle(1, 0, (xp - cxp) / rx, (yp - cyp) / ry);
+  let dt = angle((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry);
+  if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+  const n = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9)), d = dt / n, kk = (4 / 3) * Math.tan(d / 4);
+  const pt = (t) => [cx + rx * Math.cos(t) * cs - ry * Math.sin(t) * sn, cy + rx * Math.cos(t) * sn + ry * Math.sin(t) * cs];
+  const dv = (t) => [-rx * Math.sin(t) * cs - ry * Math.cos(t) * sn, -rx * Math.sin(t) * sn + ry * Math.cos(t) * cs];
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = t1 + i * d, b = a + d, p0 = pt(a), p1 = pt(b), d0 = dv(a), d1 = dv(b);
+    out.push([p0[0] + kk * d0[0], p0[1] + kk * d0[1], p1[0] - kk * d1[0], p1[1] - kk * d1[1], i === n - 1 ? x2 : p1[0], i === n - 1 ? y2 : p1[1]]);
+  }
+  return out;
+}
+// the "d" of a <path> -> sub paths of points with Bezier handles ({x, y, hi: incoming handle, ho: outgoing handle})
+function svgPathSubs(d) {
+  const s = String(d || "");
+  let i = 0;
+  const sep = () => { while (i < s.length && /[\s,]/.test(s[i])) i++; };
+  const NUM = /[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/y;
+  const num = () => { sep(); NUM.lastIndex = i; const m = NUM.exec(s); if (!m) throw new Error("number"); i = NUM.lastIndex; return +m[0]; };
+  const flag = () => { sep(); const c = s[i++]; if (c !== "0" && c !== "1") throw new Error("flag"); return c === "1"; };
+  const subs = [];
+  let cur = null, x = 0, y = 0, sx = 0, sy = 0, lc = null, lq = null, cmd = "", pc = "";
+  const start = (nx, ny) => { cur = { pts: [{ x: nx, y: ny }], closed: false }; subs.push(cur); };
+  const last = () => cur.pts[cur.pts.length - 1];
+  const line = (nx, ny) => { if (!cur) start(x, y); cur.pts.push({ x: nx, y: ny }); x = nx; y = ny; };
+  const cubic = (c1x, c1y, c2x, c2y, nx, ny) => {
+    if (!cur) start(x, y);
+    const p = last();
+    p.ho = [c1x - p.x, c1y - p.y];
+    cur.pts.push({ x: nx, y: ny, hi: [c2x - nx, c2y - ny] });
+    x = nx; y = ny; lc = [c2x, c2y];
+  };
+  try {
+    for (;;) {
+      sep();
+      if (i >= s.length) break;
+      if (/[A-Za-z]/.test(s[i])) cmd = s[i++];
+      else if (!cmd) break;
+      const C = cmd.toUpperCase(), rel = cmd !== C, ox = rel ? x : 0, oy = rel ? y : 0;
+      if (C === "Z") {
+        if (cur) {
+          cur.closed = true;
+          const a = cur.pts[0], b = last();
+          if (cur.pts.length > 1 && Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6) { if (b.hi) a.hi = b.hi; cur.pts.pop(); }
+          cur = null;
+        }
+        x = sx; y = sy; lc = lq = null; cmd = ""; pc = "Z";
+        continue;
+      }
+      if (C === "M") {
+        const nx = num() + ox, ny = num() + oy;
+        start(nx, ny); x = sx = nx; y = sy = ny;
+        cmd = rel ? "l" : "L"; lc = lq = null; pc = "M";
+        continue;
+      }
+      if (C === "L") { const nx = num() + ox, ny = num() + oy; line(nx, ny); }
+      else if (C === "H") line(num() + ox, y);
+      else if (C === "V") line(x, num() + oy);
+      else if (C === "C") { const v = [num() + ox, num() + oy, num() + ox, num() + oy, num() + ox, num() + oy]; cubic(...v); }
+      else if (C === "S") {
+        const c1 = (pc === "C" || pc === "S") && lc ? [2 * x - lc[0], 2 * y - lc[1]] : [x, y];
+        const v = [num() + ox, num() + oy, num() + ox, num() + oy];
+        cubic(c1[0], c1[1], ...v);
+      } else if (C === "Q" || C === "T") {
+        const q = C === "Q" ? [num() + ox, num() + oy] : (pc === "Q" || pc === "T") && lq ? [2 * x - lq[0], 2 * y - lq[1]] : [x, y];
+        const nx = num() + ox, ny = num() + oy, x0 = x, y0 = y;
+        cubic(x0 + (2 / 3) * (q[0] - x0), y0 + (2 / 3) * (q[1] - y0), nx + (2 / 3) * (q[0] - nx), ny + (2 / 3) * (q[1] - ny), nx, ny);
+        lq = q;
+      } else if (C === "A") {
+        const rx = num(), ry = num(), ang = num(), fa = flag(), fs = flag(), nx = num() + ox, ny = num() + oy;
+        const segs = arcCubics(x, y, rx, ry, ang, fa, fs, nx, ny);
+        if (segs) for (const c of segs) cubic(...c); else line(nx, ny);
+      } else break;
+      if (C !== "Q" && C !== "T") lq = null;
+      if (C !== "C" && C !== "S") lc = null;
+      pc = C;
+    }
+  } catch { /* the rest of a broken "d" is left out, like browsers do */ }
+  return subs.filter((q) => q.pts.length >= 2);
+}
+function svgElemSubs(el) {
+  const n = el.nodeName.toLowerCase(), A = (k) => parseFloat(el.getAttribute(k)) || 0;
+  if (n === "path") return svgPathSubs(el.getAttribute("d"));
+  if (n === "rect") {
+    const x = A("x"), y = A("y"), w = A("width"), h = A("height");
+    return w > 0 && h > 0 ? [{ closed: true, pts: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] }] : [];
+  }
+  if (n === "circle" || n === "ellipse") {
+    const cx = A("cx"), cy = A("cy"), rx = n === "circle" ? A("r") : A("rx"), ry = n === "circle" ? A("r") : A("ry"), K = 0.5523;
+    if (!(rx > 0 && ry > 0)) return [];
+    return [{ closed: true, pts: [
+      { x: cx + rx, y: cy, hi: [0, -K * ry], ho: [0, K * ry] }, { x: cx, y: cy + ry, hi: [K * rx, 0], ho: [-K * rx, 0] },
+      { x: cx - rx, y: cy, hi: [0, K * ry], ho: [0, -K * ry] }, { x: cx, y: cy - ry, hi: [-K * rx, 0], ho: [K * rx, 0] }] }];
+  }
+  if (n === "line") return [{ closed: false, pts: [{ x: A("x1"), y: A("y1") }, { x: A("x2"), y: A("y2") }] }];
+  const v = String(el.getAttribute("points") || "").trim().split(/[\s,]+/).map(Number), pts = [];
+  for (let k = 0; k + 1 < v.length; k += 2) if (Number.isFinite(v[k]) && Number.isFinite(v[k + 1])) pts.push({ x: v[k], y: v[k + 1] });
+  return pts.length >= 2 ? [{ closed: n === "polygon", pts }] : [];
+}
+function cssColor(c) {
+  const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?/.exec(c || "");
+  if (!m) return null;
+  const a = m[4] == null ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4];
+  return { hex: "#" + [m[1], m[2], m[3]].map((q) => clamp(Math.round(+q), 0, 255).toString(16).padStart(2, "0")).join(""), a };
+}
+// a paint of an element (fill / stroke): a color, or the first color of a gradient
+const svgRef = (root, e) => { const id = (e.getAttribute("href") || e.getAttributeNS(XLINK_NS, "href") || "").replace(/^#/, ""); return id ? root.querySelector(`#${CSS.escape(id)}`) : null; };
+const numOr = (v, d) => (Number.isFinite(v) ? v : d);
+function svgPaint(root, v) {
+  if (!v || v === "none") return null;
+  const id = /url\(\s*["']?#([^"')]+)/.exec(v)?.[1];
+  if (id) {
+    const g = root.querySelector(`#${CSS.escape(id)}`), n = g?.nodeName.toLowerCase();
+    if (n === "lineargradient" || n === "radialgradient") {
+      const stop = svgStops(root, g)[0];
+      const c = stop ? cssColor(getComputedStyle(stop).stopColor) : null;
+      return c ? { ...c, gref: g } : null;
+    }
+    // a pattern (a repeated picture) cannot be a shape fill: use the first color in it
+    if (n === "pattern") for (const e of g.querySelectorAll("path,rect,circle,ellipse,polygon,polyline")) { const c = cssColor(getComputedStyle(e).fill); if (c) return c; }
+    return /\)\s*(\S.*)$/.test(v) ? cssColor(/\)\s*(\S.*)$/.exec(v)[1]) : null;  // the fallback color after url(...)
+  }
+  return cssColor(v);
+}
+// the stops / an attribute of a gradient, following href to the gradient it is based on
+function svgStops(root, g) {
+  for (let e = g, n = 0; e && n < 10; n++, e = svgRef(root, e)) { const s2 = e.querySelectorAll("stop"); if (s2.length) return [...s2]; }
+  return [];
+}
+function svgGradAttr(root, g, k) {
+  for (let e = g, n = 0; e && n < 10; n++, e = svgRef(root, e)) if (e.hasAttribute(k)) return e.getAttribute(k);
+  return null;
+}
+// an SVG gradient as the shape's gradient: its own coordinates, and a matrix from them to the shape (0..1 of its box)
+function svgGradient(root, gEl, el, Md, x0, y0, w, h, W, H, fillA) {
+  const lin = gEl.nodeName.toLowerCase() === "lineargradient", A = (k) => svgGradAttr(root, gEl, k);
+  const box = (A("gradientUnits") || "objectBoundingBox") !== "userSpaceOnUse";
+  const len = (k, d, dim) => { const v = A(k); if (v == null || v.trim() === "") return d; const n = parseFloat(v); return !Number.isFinite(n) ? d : /%\s*$/.test(v) ? (n / 100) * (box ? 1 : dim) : n; };
+  let m = new DOMMatrix([1 / w, 0, 0, 1 / h, -x0 / w, -y0 / h]).multiply(Md);
+  if (box) { const b = el.getBBox(); m = m.multiply(new DOMMatrix([b.width || 1, 0, 0, b.height || 1, b.x, b.y])); }
+  const gt = A("gradientTransform");
+  if (gt) {
+    const t = document.createElementNS(SVG_NS, "g");
+    t.setAttribute("transform", gt);
+    root.appendChild(t);
+    const cm = t.transform.baseVal.consolidate()?.matrix;
+    t.remove();
+    if (cm) m = m.multiply(new DOMMatrix([cm.a, cm.b, cm.c, cm.d, cm.e, cm.f]));
+  }
+  const D = Math.hypot(W, H) / Math.SQRT2;
+  let c;
+  if (lin) c = [len("x1", 0, W), len("y1", 0, H), len("x2", box ? 1 : W, W), len("y2", 0, H)];
+  else { const cx = len("cx", box ? 0.5 : W / 2, W), cy = len("cy", box ? 0.5 : H / 2, H); c = [len("fx", cx, W), len("fy", cy, H), cx, cy, len("r", box ? 0.5 : D / 2, D)]; }
+  let last = 0;
+  const stops = svgStops(root, gEl).map((st2) => {
+    const cs = getComputedStyle(st2), col = cssColor(cs.stopColor) || { hex: "#000000", a: 1 }, o = st2.getAttribute("offset") || "0";
+    last = Math.max(last, clamp(/%\s*$/.test(o) ? parseFloat(o) / 100 : numOr(parseFloat(o), 0), 0, 1));
+    return { p: last, c: col.hex, a: col.a * numOr(parseFloat(cs.stopOpacity), 1) };
+  });
+  if (!stops.length || ![m.a, m.b, m.c, m.d, m.e, m.f].every(Number.isFinite)) return null;
+  return { on: true, type: lin ? "linear" : "radial", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops, svg: { m: [m.a, m.b, m.c, m.d, m.e, m.f], c } };
+}
+// <use> -> a <g> with a copy of what it shows (so it is read like any other shape)
+function svgExpandUse(live) {
+  for (let pass = 0; pass < 6; pass++) {
+    const uses = [...live.querySelectorAll("use")].filter((u) => !u.closest("defs,clipPath,mask,pattern,symbol,marker"));
+    if (!uses.length) return;
+    for (const u of uses) {
+      const ref = svgRef(live, u), gEl = document.createElementNS(SVG_NS, "g");
+      for (const at of [...u.attributes]) if (!/^(x|y|width|height|href|xlink:href|id|transform)$/.test(at.name)) gEl.setAttribute(at.name, at.value);
+      gEl.setAttribute("transform", `${u.getAttribute("transform") || ""} translate(${parseFloat(u.getAttribute("x")) || 0},${parseFloat(u.getAttribute("y")) || 0})`);
+      if (ref && !ref.contains(u)) {
+        if (ref.nodeName.toLowerCase() === "symbol") for (const ch of ref.childNodes) gEl.appendChild(ch.cloneNode(true));
+        else { const cl = ref.cloneNode(true); cl.removeAttribute("id"); gEl.appendChild(cl); }
+      }
+      u.replaceWith(gEl);
+    }
+  }
+}
+// reads an SVG and makes one path layer per drawn element; returns { W, H, layers, skipped } or null
+async function svgVector(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) return null;
+  const txt = await r.text();
+  // as XML (an SVG without xmlns gets it); when that fails, the HTML parser, which also reads slightly broken SVG
+  let doc = new DOMParser().parseFromString(txt.replace(/<svg\b(?![^>]*\sxmlns=)/i, '<svg xmlns="http://www.w3.org/2000/svg"'), "image/svg+xml");
+  let svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) { doc = new DOMParser().parseFromString(txt, "text/html"); svg = doc.querySelector("svg"); }
+  if (!svg) return null;
+  const vb = String(svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const dim = (k, i) => { const a = svg.getAttribute(k) || ""; return /%$/.test(a) || !parseFloat(a) ? vb[i] || 1024 : parseFloat(a); };
+  let W = dim("width", 2), H = dim("height", 3);
+  const k0 = Math.min(1, 4096 / Math.max(W, H));
+  W = Math.max(1, Math.round(W * k0)); H = Math.max(1, Math.round(H * k0));
+  const host = document.createElement("div");
+  host.style.cssText = `position:fixed;left:-100000px;top:0;width:${W}px;height:${H}px;overflow:hidden;opacity:0;pointer-events:none`;
+  const live = document.importNode(svg, true);
+  live.setAttribute("width", W); live.setAttribute("height", H);
+  host.appendChild(live);
+  document.body.appendChild(host);
+  try {
+    svgExpandUse(live);
+    const R = live.getBoundingClientRect(), layers = [];
+    const els = [...live.querySelectorAll("path,rect,circle,ellipse,polygon,polyline,line")].filter((e) => !e.closest("defs,clipPath,mask,pattern,symbol,marker"));
+    const skipped = [...live.querySelectorAll("text,image,foreignObject")].filter((e) => !e.closest("defs,clipPath,mask,pattern,symbol,marker")).length;
+    if (els.length > SVG_MAX_SHAPES) return { W, H, layers: [], skipped, tooMany: els.length };
+    const nz = (v, s2) => (v == null ? null : Math.round((v / s2) * 1e5) / 1e5);
+    for (const el of els) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const m = el.getScreenCTM();
+      if (!m) continue;
+      const P = (x, y) => [m.a * x + m.c * y + m.e - R.left, m.b * x + m.d * y + m.f - R.top];
+      const V = (h) => (h ? [m.a * h[0] + m.c * h[1], m.b * h[0] + m.d * h[1]] : null);
+      const subs = svgElemSubs(el).map((sp) => ({ closed: sp.closed, pts: sp.pts.map((q) => { const [x, y] = P(q.x, q.y); return { x, y, hi: V(q.hi), ho: V(q.ho) }; }) }));
+      if (!subs.length) continue;
+      const fill = svgPaint(live, cs.fill), stroke = svgPaint(live, cs.stroke);
+      const sw = stroke ? (parseFloat(cs.strokeWidth) || 0) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 0;
+      if (!fill && !(stroke && sw > 0)) continue;
+      let op = 1;
+      for (let e = el; e && e !== live; e = e.parentElement) op *= clamp(parseFloat(getComputedStyle(e).opacity), 0, 1) || 0;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const sp of subs) for (const q of sp.pts) for (const [x, y] of [[q.x, q.y], ...["hi", "ho"].filter((k) => q[k]).map((k) => [q.x + q[k][0], q.y + q[k][1]])]) {
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+      const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+      const norm = (pts) => pts.map((q) => [nz(q.x - x0, w), nz(q.y - y0, h), nz(q.hi?.[0], w), nz(q.hi?.[1], h), nz(q.ho?.[0], w), nz(q.ho?.[1], h)]);
+      const shut = (sp) => sp.closed || !!fill;  // SVG fills an open sub path as if it were closed
+      layers.push({
+        id: tuid++, kind: "shape", shape: "path", cx: x0 + w / 2, cy: y0 + h / 2, w, h, rot: 0, opacity: op, hidden: false,
+        closed: shut(subs[0]), fill: fill?.hex || "#000000", fillA: fill ? clamp((fill.gref ? 1 : fill.a) * numOr(parseFloat(cs.fillOpacity), 1), 0, 1) : 0,
+        stroke: stroke?.hex || "#000000", strokeW: stroke ? sw : 0, pts: norm(subs[0].pts),
+        ...(subs.length > 1 ? { subs: subs.slice(1).map((sp) => ({ closed: shut(sp), pts: norm(sp.pts) })) } : {}),
+        ...(cs.fillRule === "evenodd" ? { rule: "evenodd" } : {}),
+      });
+      if (fill?.gref) {
+        const gr = svgGradient(live, fill.gref, el, new DOMMatrix([m.a, m.b, m.c, m.d, m.e - R.left, m.f - R.top]), x0, y0, w, h, W, H);
+        if (gr) layers.at(-1).grad = gr;
+      }
+    }
+    return { W, H, layers, skipped };
+  } finally { host.remove(); }
+}
+// when the shapes cannot be read, say why (the SVG is then loaded as a picture)
+const svgFail = (e) => { ctx.notify(T("SVG を図形として読めなかったため、画像として読み込みます: {0}", e?.message || e), "info"); return null; };
+function svgNotice(vec) {
+  if (vec.skipped) ctx.notify(T("SVG の中の文字・画像など {0} 個は読み込めないため省きました", vec.skipped), "info");
+}
+// puts the shapes of an SVG over the picture (fitted to 60% of the canvas, in the middle)
+function placeVector(vec, name) {
+  endBg();
+  pushUndo(true);
+  const k = Math.min(1, (st.W * 0.6) / vec.W, (st.H * 0.6) / vec.H), ox = st.W / 2 - (vec.W * k) / 2, oy = st.H / 2 - (vec.H * k) / 2;
+  for (const l of vec.layers) {
+    Object.assign(l, { cx: ox + l.cx * k, cy: oy + l.cy * k, w: l.w * k, h: l.h * k, strokeW: l.strokeW * k });
+    st.layers.push(l);
+  }
+  if (st.tool !== "select") st.tool = "select";
+  st.dirty = true;
+  refresh();
+  ctx.notify(T("「{0}」をパスのレイヤー {1} 個として置きました(1 つずつ動かす・大きさや色を変えられます)", name, vec.layers.length), "info");
+  svgNotice(vec);
+}
+
 function loadImg(src) {
   return new Promise((resolve, reject) => {
     const im = new Image();
     im.crossOrigin = "anonymous";
-    im.onload = () => resolve(im);
+    // an SVG without width / height has no size of its own: draw it at 1024 px on its long side
+    im.onload = () => { if (!im.naturalWidth || !im.naturalHeight) { im.width = 1024; im.height = 1024; } resolve(im); };
     im.onerror = () => reject(new Error("画像を読み込めませんでした"));
     im.src = src;
   });
@@ -417,12 +677,10 @@ function displayName(value) {
 }
 function stem(value) { return (displayName(value).replace(/\.[^.]+$/, "") || "image").replace(/_edit(?:_\d+)?$/, ""); }
 
-// 画像のレイヤー(cx・cy: キャンバスでの真ん中、w・h: キャンバスでの大きさ。画素は cv のまま持つ)
 function imageLayer(cv, name, cx, cy, w, h) {
   return { id: tuid++, kind: "image", name: String(name || "image"), cv, orig: copyCanvas(cv), paint: canvasOf(cv.width, cv.height),
     cx, cy, w, h, rot: 0, opacity: 1, hidden: false };
 }
-// 新しいキャンバス: 画像の大きさで、その画像を 1 つ目のレイヤーにする
 function newDoc(cv, name) {
   st.W = cv.width; st.H = cv.height;
   st.crop = null; st.lcrop = null; st.out.name = "";
@@ -430,8 +688,6 @@ function newDoc(cv, name) {
   st.layers = [L];
   st.aimg = L.id; st.isel = null; st.tsel = null; st.msel = [];
 }
-// 何も開いていないときの始まり: 空(透明)のキャンバス。図形・パス・文字はこのまま置ける。
-// 画像を貼り付ける・開くと、空のレイヤーはその画像に替わり、キャンバスはその画像の大きさになる(置いた図形・文字はそのまま)
 const BLANK_SIZE = 1024;
 function startBlank() {
   newDoc(canvasOf(BLANK_SIZE, BLANK_SIZE), T("空のキャンバス"));
@@ -458,8 +714,18 @@ function replaceBlank(bl, cv, name, value = "") {
   refresh();
 }
 async function openValue(value) {
-  const im = await loadImg(ctx.imageUrl(value));
-  newDoc(toCanvas(im), displayName(value));
+  // an SVG opens as path layers (vector shapes) over a transparent canvas of its size
+  const vec = isSvgValue(value) ? await svgVector(ctx.imageUrl(value)).catch(svgFail) : null;
+  if (vec?.layers.length) {
+    newDoc(canvasOf(vec.W, vec.H), displayName(value));
+    st.layers.push(...vec.layers);
+    ctx.notify(T("SVG をパスのレイヤー {0} 個として開きました(1 つずつ動かす・大きさや色を変えられます)", vec.layers.length), "info");
+    svgNotice(vec);
+  } else {
+    if (vec?.tooMany) ctx.notify(T("SVG の図形が多すぎるため({0} 個)、画像として読み込みます", vec.tooMany), "info");
+    const im = await loadImg(ctx.imageUrl(value));
+    newDoc(toCanvas(im), displayName(value));
+  }
   st.source = value;
   st.name = displayName(value);
   st.undo = []; st.redo = []; st.bg = null; st.dirty = false; st.saved = null;
@@ -468,7 +734,6 @@ async function openValue(value) {
   fillPick();
   refresh();
 }
-// 画像を置く(キャンバスの真ん中に、キャンバスの 6 割に収まる大きさで。いちばん前に)
 function placeCanvas(cv, name, value = "") {
   if (!st.layers.length) { newDoc(cv, name); st.source = ""; st.name = name; histNew(); fillPick(); refresh(); return; }
   const bl = st.layers.find((l) => l.blank);
@@ -485,10 +750,14 @@ function placeCanvas(cv, name, value = "") {
   ctx.notify(T("「{0}」を置きました(枠で動かす・大きさを変えられます)", name), "info", null, { toast: true });
 }
 async function placeValue(value) {
+  if (isSvgValue(value)) {
+    const vec = await svgVector(ctx.imageUrl(value)).catch(svgFail);
+    if (vec?.layers.length && st.layers.length) { placeVector(vec, displayName(value)); return; }
+    if (vec?.tooMany) ctx.notify(T("SVG の図形が多すぎるため({0} 個)、画像として読み込みます", vec.tooMany), "info");
+  }
   const im = await loadImg(ctx.imageUrl(value));
   placeCanvas(toCanvas(im), displayName(value), value);
 }
-// PDF はページを画像にしてから(ページを選ぶ)。返り値 画像の File の並び
 async function pdfFiles(file) {
   busy("PDF を読み込み中…");
   try { return await pdfToImages(file, { busy: (t) => busy(t) }); }
@@ -506,7 +775,6 @@ async function placeFile(file) {
 }
 async function openFile(file) {
   if (isPdf(file)) {
-    // 1 ページ目を開いて、ほかのページはレイヤーとして重ねる
     const fs = await pdfFiles(file);
     if (!fs.length) return;
     await openFile(fs[0]);
@@ -520,15 +788,19 @@ async function openFile(file) {
   catch (e) { ctx.notify(`画像を開けませんでした: ${e.message}`, "error"); }
   finally { busy(""); }
 }
-// 閉じる・別の画像を開く前: 保存していなければ確かめてから、今の作業を自動保存する(保存できなかったら、もう一度確かめる)
+let asking = false;
 async function askDiscard(why = "close") {
+  if (asking) return false;
+  asking = true;
+  try { return await askDiscardRun(why); } finally { asking = false; }
+}
+async function askDiscardRun(why) {
   let keep = true;
   if (st.dirty) {
     const a = await askClose(T(why === "close" ? "保存していない変更があります。どうしますか?" : "保存していない変更があります。別の画像を開く前に、どうしますか?"), T);
     if (a === "back") return false;
     keep = a === "keep";
   }
-  // 一時保存: 🕘 履歴に残す(保存できなかったら確かめる)
   const saved = keep ? await histSave(true) : null;
   if (keep && saved === false && !confirm("一時保存できませんでした。それでも続けますか?")) return false;
   if (saved && why === "close") ctx.notify(T("編集の内容を一時保存しました(🕘 履歴から開き直せます)"), "info");
@@ -541,10 +813,6 @@ function fillPick() {
     + list.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
 }
 
-// ---------------------------------------------------------------- 元に戻す・やり直す
-// 元に戻す: キャンバスの大きさと、レイヤーすべて(画像の画素は入れ物ごと覚える)。
-// 画素を変えるときは、今の画素はそのまま残して写しを変える(位置・文字だけの変更は写さない)。
-// オブジェクト除去の塗りも、ひと塗りずつ戻せる(塗るときは塗りの写しを変える。塗りだけの変更は「保存していない変更」にしない)
 const cloneLayer = (l) => (l.kind === "image" ? { ...l } : JSON.parse(JSON.stringify(l)));
 const undoSnap = (paintOnly = false) => ({ W: st.W, H: st.H, aimg: st.aimg, isel: st.isel, tsel: st.tsel, msel: [...(st.msel || [])], layers: st.layers.map(cloneLayer), paintOnly });
 function pushUndo(textOnly = false, paintOnly = false) {
@@ -582,10 +850,8 @@ function redo() {
   st.undo.push(undoSnap(u.paintOnly));
   undoRestore(u);
 }
-// 背景の調整中に別の操作をしたら、調整は終わり(今の見た目のまま)
 function endBg() { if (st.bg) { st.bg = null; refreshBg(); } }
 
-// ---------------------------------------------------------------- 表示
 function refresh() {
   if (st.lcrop && (selObj()?.id !== st.lcrop.id || st.tool !== "select")) { endLayerCrop(true); return; }
   const has = st.layers.length > 0;
@@ -607,12 +873,9 @@ function refresh() {
   refreshTool();
   draw();
 }
-// ---------------------------------------------------------------- 色・明るさの補正(画像のレイヤー。元の画素は変えず、描くときに掛ける)
-// 対象: 選んでいる画像のレイヤー(無ければ作業中の画像)
 const adjTarget = () => { const L = selObj(); return L?.kind === "image" ? L : activeImg(); };
 const adjCache = new WeakMap();
-const adjKey = (l) => (l?.adjOff ? "" : adjSig(l?.adj) + selSig(l?.asel)); // 補正を使わない(adjOff)ときは、補正なしと同じ。範囲を選ぶも
-// 描く画素(補正があれば補正した写し)。st.adjFast の間(つまみを動かしている間)は、縮めた写しで素早く
+const adjKey = (l) => (l?.adjOff ? "" : adjSig(l?.adj) + selSig(l?.asel));
 function srcOf(l, full = false) {
   if (l.adjOff || !adjActive(l.adj, l.asel)) return l.cv;
   const key = `${adjKey(l)}|${st.pxv || 0}`, hit = adjCache.get(l);
@@ -625,7 +888,6 @@ function srcOf(l, full = false) {
   adjCache.set(l, { cv: l.cv, key, out, full: k === 1 });
   return out;
 }
-// 画素の範囲(元の画素の単位)を描く。補正の写しが縮めたものでも同じ所を描く
 function drawSrc(g, l, sx, sy, sw, sh, dx, dy, dw, dh) {
   const src = srcOf(l), f = src.width / l.cv.width;
   g.drawImage(src, sx * f, sy * f, sw * f, sh * f, dx, dy, dw, dh);
@@ -636,7 +898,6 @@ function renderAdj() {
   const L = adjTarget();
   const sig = L ? `${L.id}|${adjSig(L.adj)}|${JSON.stringify(L.asel || {})}|${!!L.adjOff}|${L.adjName || ""}|${L.adjK ?? ""}|${!!L.adjBase}` : "";
   if (box.dataset.sig === sig) return;
-  // 欄に入力中(つまみ・数の欄にフォーカスがある)なら作り直さず、値・ボタン・強さを今の状態に合わせる(元に戻したときも表示がずれないように)
   if (L && box.dataset.lid === String(L.id) && box.contains(document.activeElement) && document.activeElement.matches("input")) { syncAdjAll(box, L, !st.adjFast); box.dataset.sig = sig; return; }
   box.dataset.sig = sig; box.dataset.lid = L ? String(L.id) : "";
   const open = !!box.querySelector("details.adjd")?.open;
@@ -650,7 +911,6 @@ function refreshBg() {
   }
 }
 let brushPanel = null;
-// お絵描き: ブラシ / 消しゴム
 function setPaintMode(m) {
   st.pErase = m === "erase";
   for (const b of $$("[data-pm]")) b.classList.toggle("on", b.dataset.pm === m);
@@ -677,14 +937,13 @@ function refreshTool() {
   }[st.tool];
   const cv = $(".stage > canvas");
   cv.style.cursor = st.tool === "pan" ? "grab" : st.tool === "select" ? "default" : st.tool === "shape" || SEL_TOOLS.includes(st.tool) ? "crosshair" : st.tool === "wand" ? "crosshair" : st.tool === "text" ? "text" : "none";
-  // アルファ値は消しゴム・戻すブラシ・モザイクだけ
   const ba = st.tool === "erase" || st.tool === "restore" || st.tool === "mosaic" || st.tool === "paint";
   $('[data-rg="balpha"]').classList.toggle("off", !ba);
   $('[data-rg="bhard"]').classList.toggle("off", !ba);
   $('[data-c="paintopts"]').hidden = st.tool !== "paint";
   $('[data-c="penopts"]').hidden = !BRUSH_TOOLS.includes(st.tool);
   const pt = st.tool === "paint";
-  if (pt && st._bpTool !== "paint") brushPanel?.refresh(); // 見本の線を、今の配色の文字色で描き直す(隠れている間は色が取れない)
+  if (pt && st._bpTool !== "paint") brushPanel?.refresh();
   st._bpTool = st.tool;
   for (const k of ["brush", "balpha", "bhard"]) $(`[data-rg="${k}"]`).style.display = pt ? "none" : "";
   $('[data-c="penwhat"]').closest("label").style.display = pt ? "none" : "";
@@ -698,7 +957,6 @@ function layout() {
   const cv = $(".stage > canvas");
   const r = cv.getBoundingClientRect();
   const iw = st.W || 1, ih = st.H || 1;
-  // 枠を強調表示するときは、線が見えるように太さの分だけ余白を広げる
   const pad = 24 + frameHlPad(st.fhl) * 2;
   const base = Math.min((r.width - pad) / iw, (r.height - pad) / ih);
   const k = Math.max(0.01, base * st.view.z);
@@ -720,13 +978,14 @@ function draw() {
   updZoomv();
   if (!st.layers.length) { placeTextBox(); placeImageBox(); placeCropBox(); placeLayerCropBox(); return; }
   const { k, ox, oy } = st.view;
-  // キャンバス(書き出す範囲)の背景。透明なら「背景の表示」の色(透明柄なら市松模様のまま)。
-  // 表示だけの色は、レイヤーの合成(乗算など)に混ざらないように、後ろに敷く(書き出しと同じ見た目)
-  const bgc = outBg(), vbg = bgc ? null : viewBgColor();
+  const bgc = outBg(), vbg = bgc ? null : viewBgColor(), chk = !bgc && !vbg;
   if (bgc) { g.fillStyle = bgc; g.fillRect(ox, oy, st.W * k, st.H * k); }
   drawLayers(g, k, ox, oy, true);
+  if (chk) {
+    const pat = checkerPattern(g, dpr, ox, oy);
+    if (pat) { g.save(); g.globalCompositeOperation = "destination-over"; g.fillStyle = pat; g.fillRect(ox, oy, st.W * k, st.H * k); g.restore(); }
+  }
   if (vbg) { g.save(); g.globalCompositeOperation = "destination-over"; g.fillStyle = vbg; g.fillRect(ox, oy, st.W * k, st.H * k); g.restore(); }
-  // キャンバスの外にはみ出した所は暗く(書き出しには入らない)
   g.save();
   g.fillStyle = "rgba(10,12,16,0.55)";
   g.beginPath();
@@ -734,7 +993,6 @@ function draw() {
   g.rect(ox, oy, st.W * k, st.H * k);
   g.fill("evenodd");
   if (st.fhl?.on) {
-    // 強調表示: 書き出す範囲の外側に線を引く(中の絵には掛けない)
     const lw = st.fhl.w;
     g.strokeStyle = st.fhl.color;
     g.lineWidth = lw;
@@ -749,7 +1007,6 @@ function draw() {
   placeImageBox();
   placeCropBox();
   placeLayerCropBox();
-  // 画像の切り取りの範囲を決めている間: 形の線
   const LC = lcropLayer();
   if (LC && cropOf(LC).shape !== "rect") {
     const c = cropOf(LC), sc = (k * (LC.w / c.w + LC.h / c.h)) / 2;
@@ -762,7 +1019,6 @@ function draw() {
     g.stroke();
     g.restore();
   }
-  // オブジェクト除去: 作業する画像の塗り(塗りの色)と、作り直す四角
   const A = activeImg();
   if (A && A.paint && !A.hidden) {
     const sc = (k * A.w) / cropOf(A).w;
@@ -770,7 +1026,7 @@ function draw() {
     g.globalAlpha = 0.45;
     layerTransform(g, A);
     g.drawImage(tintedPaint(), 0, 0);
-    const b = st.drag ? null : paintBox(); // 塗っている間は計算しない(重いので)
+    const b = st.drag ? null : paintBox();
     if (b) {
       g.globalAlpha = 1;
       g.strokeStyle = ovc("remove", "#ff5d5d");
@@ -782,7 +1038,6 @@ function draw() {
   }
   drawEditCaret(g);
   drawPathGuide(g);
-  // ブラシの大きさ(作業する画像の画素で)
   if (st.mouse && BRUSH_TOOLS.includes(st.tool) && !panning()) {
     const rad = Math.max(1, ((st.tool === "paint" ? curBrush().size : st.brush) / 2) * k * (A ? A.w / cropOf(A).w : 1));
     g.save();
@@ -798,8 +1053,6 @@ function draw() {
     g.restore();
   }
 }
-// ---------------------------------------------------------------- 画像の上で文字を編集する(右の欄と同じ文字。どちらで打っても選んでも同じになる)
-// 並べた行が、元の文字列のどこからどこまでか([始め, 終わり])。折り返し・改行で消える空白は飛ばす
 function lineRanges(text, lines) {
   const out = [];
   let pos = 0;
@@ -812,7 +1065,6 @@ function lineRanges(text, lines) {
   }
   return out;
 }
-// 文字の中の位置(文字の真ん中が 0,0。回す前のキャンバスの px)
 function caretGeom(t) {
   const L = layoutOf(t), text = String(t.text ?? "");
   const ranges = lineRanges(text, L.lines);
@@ -822,7 +1074,6 @@ function caretGeom(t) {
   const rowOf = (i) => { let r = 0; for (let j = 0; j < ranges.length; j++) if (ranges[j][0] <= i) r = j; return r; };
   return { L, ranges, top, xAt, rowOf, lh: L.lineH, ch: L.lineH - Math.round(((t.size || 0.08) * st.H) * 0.2) };
 }
-// 画面の点 → 文字の中の位置(何文字目)
 function textIndexAt(t, sx, sy) {
   const d = toDoc(sx, sy), a = (-(t.rot || 0) * Math.PI) / 180;
   const dx = d.x - t.x * st.W, dy = d.y - t.y * st.H;
@@ -834,7 +1085,6 @@ function textIndexAt(t, sx, sy) {
   for (let i = s0; i <= e0; i++) { const x = G.xAt(r, i), dd = Math.abs(x - lx); if (dd < bd) { bd = dd; best = i; } }
   return best;
 }
-// いま入力位置を見せる欄(画像の上の編集か、右の欄の「文字」)と、その文字
 function editSource() {
   const t = selText();
   if (!t || t.hidden) return null;
@@ -853,7 +1103,6 @@ function drawEditCaret(g) {
   g.translate(ox + t.x * st.W * k, oy + t.y * st.H * k);
   g.scale(k, k);
   g.rotate(((t.rot || 0) * Math.PI) / 180);
-  // 編集中の枠
   g.strokeStyle = ovc("textedit", "#ffb020");
   g.lineWidth = 1.5 / k;
   g.setLineDash([5 / k, 3 / k]);
@@ -871,7 +1120,6 @@ function drawEditCaret(g) {
     const r = G.rowOf(a), x = G.xAt(r, a), y = G.top + r * G.lh;
     g.fillStyle = ovc("caret", "#ffb020");
     g.fillRect(x - 1 / k, y, 2 / k, G.ch);
-    // 日本語入力の候補の窓が入力位置の近くに出るように、見えない入力欄をそこへ
     if (el.dataset.c === "tedit") {
       const a2 = ((t.rot || 0) * Math.PI) / 180, px = x, py = y + G.ch;
       const cx = ox + (t.x * st.W + px * Math.cos(a2) - py * Math.sin(a2)) * k, cy = oy + (t.y * st.H + px * Math.sin(a2) + py * Math.cos(a2)) * k;
@@ -887,7 +1135,6 @@ function blinkOn(on) {
   st.blink = true;
   if (on) blinkTimer = setInterval(() => { if (!editSource()) { clearInterval(blinkTimer); return; } st.blink = !st.blink; draw(); }, 530);
 }
-// 画像の上で編集を始める(ダブルクリック)。at: 入力位置(省略で最後)
 function beginTextEdit(t, at) {
   if (!t || st.busy) return;
   endBg();
@@ -914,7 +1161,6 @@ function endTextEdit() {
   ui.focus({ preventScroll: true });
   refresh();
 }
-// 画像の上の編集で打った文字(日本語の変換中の文字も、その場に出す)
 function onEditInput() {
   const t = selText();
   if (!t || st.tedit !== t.id) return;
@@ -928,7 +1174,6 @@ function onEditInput() {
   renderTextList();
   renderLayers();
 }
-// 編集中の文字の上でのクリック・ドラッグ: 入力位置・選ぶ範囲
 function editPointer(e, sx, sy) {
   const t = selText();
   const ta = $('[data-c="tedit"]');
@@ -950,26 +1195,39 @@ function editPointer(e, sx, sy) {
   window.addEventListener("pointerup", up);
   return true;
 }
-// 背景の表示(透明な所の見え方。cca_text.js の viewBg)
+let chkTile = null, chkKey = "";
+function checkerPattern(g, dpr, ox, oy) {
+  const a = ovc("checker", "#eeeeee"), b = ovc("checker2", "#bbbbbb"), key = `${a}|${b}|${dpr}`;
+  if (!chkTile || chkKey !== key) {
+    const n = Math.max(2, Math.round(16 * dpr)), t = document.createElement("canvas"); t.width = t.height = n;
+    const x = t.getContext("2d"), h = n / 2;
+    x.fillStyle = a; x.fillRect(0, 0, n, n); x.fillStyle = b; x.fillRect(0, 0, h, h); x.fillRect(h, h, h, h);
+    chkTile = t; chkKey = key;
+  }
+  const pat = g.createPattern(chkTile, "repeat");
+  try { pat.setTransform(new DOMMatrix([1 / dpr, 0, 0, 1 / dpr, ox, oy])); } catch { }
+  return pat;
+}
+function thumbChecker(c) {
+  const g = c.getContext("2d");
+  g.fillStyle = ovc("checker", "#eeeeee"); g.fillRect(0, 0, c.width, c.height);
+  g.fillStyle = ovc("checker2", "#bbbbbb");
+  for (let y = 0; y < c.height; y += 4) for (let x = (y / 4) % 2 ? 4 : 0; x < c.width; x += 8) g.fillRect(x, y, 4, 4);
+}
 function viewBgColor() { const v = viewBg(); return v.mode === "white" ? "#ffffff" : v.mode === "black" ? "#000000" : v.mode === "color" ? v.color : null; }
-// 書き出すときの背景の色(透明なら null)
 function outBg() {
   const o = st.out || {};
-  if (o.bg === "transparent" || !o.bg) return o.fmt === "jpeg" ? "#ffffff" : null; // JPEG は透明にできない
+  if (o.bg === "transparent" || !o.bg) return o.fmt === "jpeg" ? "#ffffff" : null;
   return o.bg === "white" ? "#ffffff" : o.bg === "black" ? "#000000" : o.color || "#ffffff";
 }
-// キャンバスの点 → 画像のレイヤーの中の画素(回転・大きさを戻す)
 function docToLayer(L, x, y) {
   const a = (-(L.rot || 0) * Math.PI) / 180, dx = x - L.cx, dy = y - L.cy;
   let rx = dx * Math.cos(a) - dy * Math.sin(a), ry = dx * Math.sin(a) + dy * Math.cos(a);
-  if (L.warp) { const iv = hInv(homog(warpQuad(L)), rx, ry); rx = (iv.u - 0.5) * L.w; ry = (iv.v - 0.5) * L.h; } // ゆがみを戻す
-  const c = cropOf(L); // レイヤーの枠 = 切り取った範囲
+  if (L.warp) { const iv = hInv(homog(warpQuad(L)), rx, ry); rx = (iv.u - 0.5) * L.w; ry = (iv.v - 0.5) * L.h; }
+  const c = cropOf(L);
   return { x: (rx * c.w) / L.w + c.x + c.w / 2, y: (ry * c.h) / L.h + c.y + c.h / 2 };
 }
-// ---------------------------------------------------------------- ゆがみ(自由変形。Ctrl + 辺ドラッグ。画像レイヤー)
-// L.warp = 4 つの角のずれ [[dx, dy] × 4](左上・右上・右下・左下。回す前のレイヤーの座標・キャンバスの px)。無ければ四角のまま
 const warpQuad = (L) => { const w = L.w / 2, h = L.h / 2, o = L.warp; return [[-w + o[0][0], -h + o[0][1]], [w + o[1][0], -h + o[1][1]], [w + o[2][0], h + o[2][1]], [-w + o[3][0], h + o[3][1]]]; };
-// 単位正方形 (u, v) → 四角形 q(左上・右上・右下・左下)の射影変換
 function homog(q) {
   const [[x0, y0], [x1, y1], [x2, y2], [x3, y3]] = q;
   const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
@@ -978,13 +1236,11 @@ function homog(q) {
   return { a: x1 - x0 + g * x1, b: x3 - x0 + h * x3, c: x0, d: y1 - y0 + g * y1, e: y3 - y0 + h * y3, f: y0, g, h };
 }
 const hPt = (m, u, v) => { const w = m.g * u + m.h * v + 1; return [(m.a * u + m.b * v + m.c) / w, (m.d * u + m.e * v + m.f) / w]; };
-// 四角形の中の点 (x, y) → 単位正方形の (u, v)
 function hInv(m, x, y) {
   const { a, b, c, d, e, f, g, h } = m;
   const u = (e - f * h) * x + (c * h - b) * y + (b * f - c * e), v = (f * g - d) * x + (a - c * g) * y + (c * d - a * f), w = (d * h - e * g) * x + (b * g - a * h) * y + (a * e - b * d);
   return { u: u / (w || 1e-9), v: v / (w || 1e-9) };
 }
-// 画像 src を四角形 q にゆがめて描く(細かい三角形に分けて貼る)
 function drawWarped(g, src, q, grow = 0.6) {
   const m = homog(q), N = 10, sw = src.width, sh = src.height;
   const tri = (s0, s1, s2, d0, d1, d2) => {
@@ -995,7 +1251,7 @@ function drawWarped(g, src, q, grow = 0.6) {
     const b = ((d1[1] - d0[1]) * (s2[1] - s0[1]) - (d2[1] - d0[1]) * (s1[1] - s0[1])) / det;
     const d = ((d2[1] - d0[1]) * (s1[0] - s0[0]) - (d1[1] - d0[1]) * (s2[0] - s0[0])) / det;
     const cx = (d0[0] + d1[0] + d2[0]) / 3, cy = (d0[1] + d1[1] + d2[1]) / 3;
-    const ex = (p) => { const dx = p[0] - cx, dy = p[1] - cy, n = Math.hypot(dx, dy) || 1; return [p[0] + (dx / n) * grow, p[1] + (dy / n) * grow]; }; // すき間が出ないよう、ほんの少し広げる
+    const ex = (p) => { const dx = p[0] - cx, dy = p[1] - cy, n = Math.hypot(dx, dy) || 1; return [p[0] + (dx / n) * grow, p[1] + (dy / n) * grow]; };
     g.save();
     g.beginPath();
     for (const [i, p] of [ex(d0), ex(d1), ex(d2)].entries()) { if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }
@@ -1012,7 +1268,6 @@ function drawWarped(g, src, q, grow = 0.6) {
     tri(S(u1, v0), S(u1, v1), S(u0, v1), D(u1, v0), D(u1, v1), D(u0, v1));
   }
 }
-// 画像のレイヤーを描く向き(元の画素 → 画面)。描くときは画素の (0, 0) から(切り取った範囲の真ん中がレイヤーの真ん中)
 function layerTransform(g, L, k = st.view.k, ox = st.view.ox, oy = st.view.oy) {
   const c = cropOf(L);
   g.translate(ox + L.cx * k, oy + L.cy * k);
@@ -1030,15 +1285,10 @@ function drawTextItem(g, t, k, ox, oy) {
   drawTextAt(g, t, L, L.font);
   g.restore();
 }
-// レイヤーをすべて描く(下から順に)。k・ox・oy: キャンバスの 1px を何 px で、どこに描くか
-// 下のレイヤーで切り抜く: clip = "in"(下のレイヤーの見えている部分だけ表示)/ "out"(見えている所を抜く)、clipHide = 下のレイヤーはマスクにだけ使う
 const clipOf = (l) => (l?.clip === "in" || l?.clip === "out" ? l.clip : "");
-// すぐ下の、切り抜かないレイヤー(そのレイヤーも抜くなら、さらに下)。無ければ -1
 function clipBaseIndex(i) { for (let j = i - 1; j >= 0; j--) if (!clipOf(st.layers[j])) return j; return -1; }
-// i のレイヤーを下のレイヤーにして切り抜くレイヤー(すぐ上に続く「下のレイヤーで切り抜く」)
 function clipGroup(i) { const out = []; for (let j = i + 1; j < st.layers.length && clipOf(st.layers[j]); j++) out.push(st.layers[j]); return out; }
 const clipHidesBase = (i) => !clipOf(st.layers[i]) && clipGroup(i).some((c) => !c.hidden && c.clipHide);
-// 抜くときの作業用の canvas(描く先と同じ大きさ・同じ向き)
 const clipTmp = [document.createElement("canvas"), document.createElement("canvas")];
 function clipCtx(n, g) {
   const c = clipTmp[n];
@@ -1051,7 +1301,6 @@ function clipCtx(n, g) {
   x.setTransform(g.getTransform());
   return x;
 }
-// 合成(乗算など)のレイヤーは、別の板に描いてから、その合成で重ねる
 const blendTmp = document.createElement("canvas");
 function drawBlend(g, l, k, ox, oy, view) {
   const mode = blendOf(l);
@@ -1063,12 +1312,11 @@ function drawBlend(g, l, k, ox, oy, view) {
   drawOne(x, l, k, ox, oy, view);
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.globalCompositeOperation = mode; g.drawImage(blendTmp, 0, 0); g.restore();
 }
-// レイヤーをすべて描く(下から順に)。k・ox・oy: キャンバスの 1px を何 px で、どこに描くか
 function drawLayers(g, k, ox, oy, view = false) {
   const Ls = st.layers;
   for (let i = 0; i < Ls.length; i++) {
     const l = Ls[i];
-    if (clipOf(l) && clipBaseIndex(i) >= 0) continue; // 下のレイヤーと一緒に描く
+    if (clipOf(l) && clipBaseIndex(i) >= 0) continue;
     const grp = clipGroup(i);
     if (!grp.length) { if (!l.hidden) drawBlend(g, l, k, ox, oy, view); continue; }
     if (!l.hidden && !clipHidesBase(i)) drawBlend(g, l, k, ox, oy, view);
@@ -1090,16 +1338,14 @@ function drawLayers(g, k, ox, oy, view = false) {
     }
   }
 }
-// レイヤーを 1 つ描く
 function drawOne(g, l, k, ox, oy, view) {
   {
     if (l.kind === "image") {
       g.save();
       g.globalAlpha = clamp(l.opacity ?? 1, 0, 1);
-      // 画面で大きく拡大したときは画素が見えるように(書き出しはなめらかに)
       g.imageSmoothingEnabled = !view || (k * l.w) / cropOf(l).w < 2;
       g.imageSmoothingQuality = "high";
-      if (l.warp) { // ゆがみ(ふち取りは付きません)
+      if (l.warp) {
         g.translate(ox + l.cx * k, oy + l.cy * k);
         g.rotate(((l.rot || 0) * Math.PI) / 180);
         g.scale(k, k);
@@ -1108,19 +1354,17 @@ function drawOne(g, l, k, ox, oy, view) {
         return;
       }
       layerTransform(g, l, k, ox, oy);
-      // 切り取りの範囲を決めているレイヤーは、切り取る外も薄く見せる
       if (view && st.lcrop?.id === l.id) { g.save(); g.globalAlpha *= 0.3; g.drawImage(l.cv, 0, 0); g.restore(); }
-      const olr = layerOutline(l); // ふち取り(レイヤーの後ろ)
+      const olr = layerOutline(l);
       if (olr) g.drawImage(olr.cv, olr.x, olr.y, olr.w, olr.h);
       drawImageLocal(g, l);
-      const oli = layerInner(l); // ふち取り(内側。絵の上)
+      const oli = layerInner(l);
       if (oli) g.drawImage(oli.cv, oli.x, oli.y, oli.w, oli.h);
       g.restore();
     } else if (l.kind === "shape") drawShape(g, l, k, ox, oy);
     else drawTextItem(g, l, k, ox, oy);
   }
 }
-// できあがりの画像(キャンバスの大きさ・書き出しの背景)
 function renderComposite(scale = 1) {
   const c = canvasOf(Math.max(1, Math.round(st.W * scale)), Math.max(1, Math.round(st.H * scale)));
   const g = c.getContext("2d");
@@ -1129,8 +1373,6 @@ function renderComposite(scale = 1) {
   drawLayers(g, scale, 0, 0, false);
   return c;
 }
-// 画面の点 → キャンバスの点 / 作業する画像の画素
-// 右下の表示: キャンバスの大きさ・拡大率と、カーソルの位置(アートボードの左上からの x / y)
 function updZoomv() {
   const el = $('[data-c="zoomv"]');
   if (!el) return;
@@ -1143,8 +1385,6 @@ const toDoc = (sx, sy) => ({ x: (sx - st.view.ox) / st.view.k, y: (sy - st.view.
 const toImg = (sx, sy) => { const d = toDoc(sx, sy), A = activeImg(); return A ? docToLayer(A, d.x, d.y) : d; };
 const panning = () => st.tool === "pan" || st.space || st.drag?.mode === "pan";
 
-// ---------------------------------------------------------------- 画像のレイヤーを切り取る(範囲と形。元の画素は残すので、あとから変えられる)
-// L.crop = { x, y, w, h(元の画素の範囲), shape, radius(角丸), points(星の角の数), feather(ふちをぼかす幅: 短い辺に対しての割合) }。無ければ全体・四角
 const CROP_SHAPES = SHAPES;
 const cropShapePath = (g, c) => cutShapePath(g, c);
 function cropOf(L) {
@@ -1153,9 +1393,6 @@ function cropOf(L) {
   const x = clamp(Math.round(c.x) || 0, 0, W0 - 1), y = clamp(Math.round(c.y) || 0, 0, H0 - 1);
   return { ...c, x, y, w: clamp(Math.round(c.w) || W0, 1, W0 - x), h: clamp(Math.round(c.h) || H0, 1, H0 - y), shape: c.shape || "rect" };
 }
-// 画像のレイヤーを描く(元の画素の向きで。切り取った範囲を、形で切り抜いて)
-// ふちをぼかすときの形(白・透明度でぼかした形)。形をぼかす幅の半分だけ内へ削ってからぼかし、ふちで 0・内側へ幅 f で 1 になる。
-// 大きい画像は縮めて作り(ぼかしなので細かさは要らない)、範囲と形が同じ間は作り直さない
 const featherMasks = new WeakMap();
 const featherTmp = document.createElement("canvas");
 function cropMask(l, c) {
@@ -1180,7 +1417,7 @@ function cropMask(l, c) {
   for (let i = 0; i < a.length; i++) a[i] = d[i * 4 + 3] / 255;
   const r = Math.max(1, Math.round((f * sc) / 4));
   if (f >= 0.5) for (let i = 0; i < 3; i++) a = boxBlur(a, mw, mh, r);
-  if (c.invert) for (let i = 0; i < a.length; i++) a[i] = 1 - a[i]; // 反転: 形の外側を残す
+  if (c.invert) for (let i = 0; i < a.length; i++) a[i] = 1 - a[i];
   for (let i = 0; i < a.length; i++) { d[i * 4] = d[i * 4 + 1] = d[i * 4 + 2] = 255; d[i * 4 + 3] = Math.round(clamp(a[i], 0, 1) * 255); }
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.globalCompositeOperation = "copy";
@@ -1192,7 +1429,6 @@ function drawImageLocal(g, l) {
   if (!l.crop) { drawSrc(g, l, 0, 0, l.cv.width, l.cv.height, 0, 0, l.cv.width, l.cv.height); return; }
   const c = cropOf(l), mask = cropMask(l, c);
   if (mask) {
-    // 範囲を写してから、ぼかした形で透明にする
     if (featherTmp.width !== c.w || featherTmp.height !== c.h) { featherTmp.width = c.w; featherTmp.height = c.h; }
     const tg = featherTmp.getContext("2d");
     tg.globalCompositeOperation = "source-over";
@@ -1209,7 +1445,6 @@ function drawImageLocal(g, l) {
   drawSrc(g, l, c.x, c.y, c.w, c.h, c.x, c.y, c.w, c.h);
   g.restore();
 }
-// 切り取った見た目の画素(コピーなど)
 function layerPixels(l) {
   if (!l.crop) return srcOf(l, true);
   const c = cropOf(l), out = canvasOf(c.w, c.h), g = out.getContext("2d");
@@ -1217,7 +1452,6 @@ function layerPixels(l) {
   drawImageLocal(g, l);
   return out;
 }
-// 画素 q が、切り取った範囲・形の中か
 const hitG = canvasOf(1, 1).getContext("2d");
 function inCrop(l, q) {
   const c = cropOf(l);
@@ -1226,7 +1460,6 @@ function inCrop(l, q) {
   cropShapePath(hitG, c);
   return hitG.isPointInPath(q.x, q.y);
 }
-// 切り取る範囲・形を変える。絵は動かさない(レイヤーの大きさと真ん中を、範囲に合わせて動かす)
 function setLayerCrop(L, nc) {
   const c0 = cropOf(L), sx = L.w / c0.w, sy = L.h / c0.h, W0 = L.cv.width, H0 = L.cv.height;
   const w = clamp(Math.round(nc.w ?? c0.w), Math.min(4, W0), W0), h = clamp(Math.round(nc.h ?? c0.h), Math.min(4, H0), H0);
@@ -1240,13 +1473,11 @@ function setLayerCrop(L, nc) {
   if (radius != null) c.radius = radius;
   if (points != null) c.points = points;
   if (feather > 0) c.feather = feather;
-  if (nc.invert ?? L.crop?.invert) c.invert = true; // 反転(形の外側を残す)
-  for (const k of PAT_KEYS) { const v = nc[k] ?? L.crop?.[k]; if (v != null) c[k] = v; } // タイル・水玉の並べ方
-  if (L.crop?.alt && !("alt" in nc)) c.alt = L.crop.alt; // 第40版の並び(行の大きさを入れたら使わない)
-  // 全体・四角で、ぼかしもなければ、切り取りなし
+  if (nc.invert ?? L.crop?.invert) c.invert = true;
+  for (const k of PAT_KEYS) { const v = nc[k] ?? L.crop?.[k]; if (v != null) c[k] = v; }
+  if (L.crop?.alt && !("alt" in nc)) c.alt = L.crop.alt;
   L.crop = x === 0 && y === 0 && w === W0 && h === H0 && shape === "rect" && !c.feather ? null : c;
 }
-// 比率(元の画素の幅 / 高さ)。選んだ比率は見た目の比率なので、レイヤーの縦横の伸びを戻す
 function layerCropRatio(L) {
   const v = st.lcrop?.ratio || "free";
   if (v === "free") return 0;
@@ -1265,7 +1496,6 @@ function fitLayerCropRatio(L) {
   w *= f; h *= f;
   setLayerCrop(L, { x: c.x + (c.w - w) / 2, y: c.y + (c.h - h) / 2, w, h });
 }
-// 範囲を画面で決める: 始める・終える(切り取る / やめる)
 function startLayerCrop() {
   const L = selImage();
   if (!L || st.busy) return;
@@ -1309,7 +1539,6 @@ function placeLayerCropBox() {
   const c = cropOf(L);
   box.querySelector(".cdim").textContent = `${c.w} × ${c.h}`;
 }
-// 枠のドラッグ: 中で範囲を動かす・角と辺で大きさ(Shift か比率で縦横をそのまま)。絵は動かさない
 function startLayerCropDrag(e) {
   const L = lcropLayer();
   if (!L) return;
@@ -1320,7 +1549,6 @@ function startLayerCropDrag(e) {
   const x0 = e.clientX, y0 = e.clientY;
   const move = (ev) => {
     const mx = ev.clientX - x0, my = ev.clientY - y0;
-    // 回したレイヤーは、レイヤーの向きに直す
     const dx = (mx * Math.cos(a) - my * Math.sin(a)) / sx, dy = (mx * Math.sin(a) + my * Math.cos(a)) / sy;
     let { x, y, w, h } = c0;
     if (hd === "move") { x = clamp(x + dx, 0, W0 - w); y = clamp(y + dy, 0, H0 - h); }
@@ -1335,7 +1563,6 @@ function startLayerCropDrag(e) {
         else if (hd === "e" || hd === "w") { const nh = w / r; y += (h - nh) / 2; h = nh; }
         else if (w / h > r) { const nw = h * r; if (hd.includes("w")) x += w - nw; w = nw; }
         else { const nh = w / r; if (hd.includes("n")) y += h - nh; h = nh; }
-        // 画像からはみ出すときは、比率のまま縮める
         const f = Math.min(1, W0 / w, H0 / h);
         w *= f; h *= f;
       }
@@ -1348,7 +1575,6 @@ function startLayerCropDrag(e) {
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
 }
-// 右の欄(選んだ画像の設定の下)
 function cropInspHtml(L) {
   const c = cropOf(L), on = st.lcrop?.id === L.id;
   const ratio = (v, n) => `<option value="${v}" ${(st.lcrop?.ratio || "free") === v ? "selected" : ""}>${esc(T(n))}</option>`;
@@ -1370,10 +1596,8 @@ function cropInspHtml(L) {
     : "形を選ぶと、その形で切り取ります(範囲いっぱいの大きさ。星やハートを整った形にするときは、範囲を 1:1 に)。左・上・幅・高さは元の画像の画素です。元の画像は残るので、あとから範囲・形を変えたり外したりできます。"))}</div></div>`;
 }
 
-// タイル・水玉の並べ方の欄
 function patInspHtml(c) {
   const v = (k) => c[k] ?? PAT_DEF[k], [sz, sp, spy] = patSizeSpace(c), r2 = (x) => Math.round(x * 100) / 100;
-  // 値のバー付きの欄(バーは使う所だけの範囲。数の欄はもっと広く打てる)
   const prow = (k, label, val, min, max, step, smin = min, smax = max) => `<label class="adjrow"><span>${esc(T(label))}</span><input type="range" data-lk="${k}" min="${smin}" max="${smax}" step="${step}" value="${val}"><input type="number" data-lk="${k}" value="${val}" min="${min}" max="${max}" step="${step}"></label>`;
   return `${prow("csize", "大きさ(%)", r2(sz * 100), 0.1, 100, 0.01, 0.1, 30)}${prow("cspace", "横の間隔(%)", r2(sp * 100), -50, 500, 0.01, -50, 100)}${prow("cspacey", "縦の間隔(%)", r2(spy * 100), -50, 500, 0.01, -50, 100)}
     ${prow("coffx", "横にずらす(%)", r1(v("offX") * 100), -100, 100, 1)}${prow("coffy", "縦にずらす(%)", r1(v("offY") * 100), -100, 100, 1)}<div class="g2">
@@ -1384,17 +1608,13 @@ function patInspHtml(c) {
     <div class="note">${esc(T("大きさ・間隔は形の短い辺に対しての %。間隔をマイナスにすると、となりと重なります(斜めのすき間も埋まります)。「大きさを変える条件」は、上から w 番目の段から x 段おき、その段の左から y 番目から z つおきの物の大きさを変えます(0 おきは毎回。0% で無し)。条件はいくつでも足せて、後の条件が優先です。"))}</div>`;
 }
 
-// ---------------------------------------------------------------- ふち取り(画像のレイヤーの不透明な所のまわりに縁を付ける)
-// L.ol = { t / b / l / r(上・下・左・右の太さ: キャンバスの px。第40版の w は 4 つまとめて), blur(ぼかし: px), color, alpha(不透明度) }。太さが全部 0 で無し。
-// 縁はレイヤーの向きの画素で作って覚えておき(動かす・回すだけなら作り直さない)、レイヤーと同じ向きでレイヤーの後ろに描く
 const olOf = (l) => { if (l?.kind !== "image" || !l.ol) return null; const sd = outlineSides(l.ol); return Math.max(sd.t, sd.b, sd.l, sd.r) > 0 ? l.ol : null; };
-// ふち取り(内側)。l.ol.iw(太さ px)・ic(色)・ia(不透明度)・ib(ぼかし px)
 const olInOf = (l) => (l?.kind === "image" && Number(l.ol?.iw) > 0 ? l.ol : null);
 const olInCache = new WeakMap();
 function layerInner(l) {
   const ol = olInOf(l);
   if (!ol) return null;
-  const c = cropOf(l), s = Math.sqrt(Math.max(1e-6, (l.w / c.w) * (l.h / c.h))); // キャンバスの px / 元の画素
+  const c = cropOf(l), s = Math.sqrt(Math.max(1e-6, (l.w / c.w) * (l.h / c.h)));
   const sc = Math.min(1, 1536 / Math.max(c.w, c.h));
   const t = (clamp(Number(ol.iw) || 0, 0, 500) / s) * sc, b = (clamp(Number(ol.ib) || 0, 0, 200) / s) * sc;
   const key = JSON.stringify([l.crop || null, ol.iw, ol.ib, ol.ic, ol.ia, Math.round(s * 1000), sc, st.pxv || 0, adjKey(l)]);
@@ -1415,8 +1635,8 @@ const olCache = new WeakMap();
 function layerOutline(l) {
   const ol = olOf(l);
   if (!ol) return null;
-  const c = cropOf(l), s = Math.sqrt(Math.max(1e-6, (l.w / c.w) * (l.h / c.h))); // キャンバスの px / 元の画素
-  const sc = Math.min(1, 1536 / Math.max(c.w, c.h)); // 大きい画像は縮めて作る
+  const c = cropOf(l), s = Math.sqrt(Math.max(1e-6, (l.w / c.w) * (l.h / c.h)));
+  const sc = Math.min(1, 1536 / Math.max(c.w, c.h));
   const sd = outlineSides(ol, 1, 500), t = { t: (sd.t / s) * sc, b: (sd.b / s) * sc, l: (sd.l / s) * sc, r: (sd.r / s) * sc };
   const b = (clamp(Number(ol.blur) || 0, 0, 200) / s) * sc;
   const key = JSON.stringify([l.crop || null, ol, Math.round(s * 1000), Math.round(b * 20), sc, st.pxv || 0]);
@@ -1448,15 +1668,10 @@ function olInspHtml(L) {
     <div class="row" style="margin-top:6px"><button data-la="bake" ${L.crop || olOf(L) || olInOf(L) || (adjActive(L.adj, L.asel) && !L.adjOff) ? "" : "disabled"} title="${esc(T("切り抜き(範囲・形・ぼかし)とふち取りを、画像の画素に適用します(元に戻せます)"))}">✔ ${esc(T("処理を適用"))}</button></div></div>`;
 }
 
-// ---------------------------------------------------------------- パスツール
-// st.path = { pts: [{ x, y, hi?, ho? }](キャンバスの点。hi / ho = 入る / 出る側の曲線のハンドル [dx, dy]), closed(閉じたか) }
-// クリックで点を追加・点をドラッグで移動。最初の点のクリック・ダブルクリック・Enter で閉じる。
-// Alt + クリックで点を曲線にする(ハンドルを出す。もう一度で角に戻す)。ハンドルはドラッグで動かす(反対側も対称に。Alt を押しながらだと片側だけ)
-const PATH_HIT = 8; // 点・ハンドルをつかめる近さ(画面の px)
+const PATH_HIT = 8;
 const ptOf = (q) => (Array.isArray(q) ? { x: q[0], y: q[1] } : q);
-// 点をつなぐ線。ハンドルがある所は曲線、無い所は直線(第41版の「なめらかにつなぐ」で作ったレイヤーは smooth で曲線にする)
-function tracePts(g, P0, closed, smooth = false) {
-  g.beginPath();
+function tracePts(g, P0, closed, smooth = false, fresh = true) {
+  if (fresh) g.beginPath();
   const P = P0.map(ptOf), n = P.length;
   if (!n) return;
   g.moveTo(P[0].x, P[0].y);
@@ -1476,7 +1691,6 @@ function tracePts(g, P0, closed, smooth = false) {
   for (let i = 1; i < n; i++) seg(P[i - 1], P[i]);
   if (closed && n > 1) { seg(P[n - 1], P[0]); g.closePath(); }
 }
-// 点を fn((x, y) → [x', y'])で写す(ハンドルも先の点を写して、差に直す)
 function mapPath(P, fn) {
   return P.map(ptOf).map((q) => {
     const [x, y] = fn(q.x, q.y), o = { x, y };
@@ -1484,12 +1698,7 @@ function mapPath(P, fn) {
     return o;
   });
 }
-// 押した所: ハンドル → ハンドルを動かす / Alt + 点 → 曲線 ⇔ 角 / 最初の点 → 閉じる / 点 → 動かす / 何も無い所 → 点を足す(閉じていたら新しく始める)
-// パスを変える前の形を覚える(Ctrl+Z で 1 手ずつ戻す。パスで削除・塗りつぶしなどをしたら消す)
-// { t: "p", s: パスの写し } = パスの編集、{ t: "a" } = パスで行った処理(削除・塗りつぶしなど。戻すとふつうの「元に戻す」)。
-// 新しい順に戻すので、処理の後に Ctrl+Z を押すと処理の前のパスの編集に戻り、続けて押すとパスを 1 手ずつ戻す
-// 足した範囲(Shift を押しながら置いた、前の閉じたパス)も含めて、パスの形を覚える
-function regionPts() { // 範囲になるパスの点の一覧(足した範囲 + 今のパス)
+function regionPts() {
   const out = (st.extra || []).filter((q) => q.pts?.length >= 3).map((q) => q.pts);
   const P = st.path?.pts || [];
   if (P.length >= 3) out.push(P);
@@ -1508,7 +1717,7 @@ function pathUndoRedo(again) {
   st.pathUndo = st.pathUndo || []; st.pathRedo = st.pathRedo || [];
   const from = again ? st.pathRedo : st.pathUndo, to = again ? st.pathUndo : st.pathRedo;
   const cur = JSON.stringify([st.path, st.extra || []]);
-  while (from.length && from.at(-1).t === "p" && from.at(-1).s === cur) from.pop(); // 変わらなかった手は飛ばす
+  while (from.length && from.at(-1).t === "p" && from.at(-1).s === cur) from.pop();
   if (!from.length) return false;
   const e = from.pop();
   if (e.t === "a") { to.push(e); if (again) redo(); else undo(); return true; }
@@ -1531,7 +1740,6 @@ function pathDown(p, e) {
   }
   const i = P.findIndex((q) => near(q.x, q.y));
   if (i >= 0 && e?.altKey) { toggleCurve(i); return; }
-  // Ctrl / Alt + クリックで、Shift で足した前のパスの点・線をつかむと、そのパスを今のパスにして編集できる
   if (i < 0 && (e?.ctrlKey || e?.metaKey || e?.altKey) && !nearPathLine(P, st.path?.closed, d.x, d.y, PATH_HIT / k)) {
     const ex = st.extra || [];
     for (let j = ex.length - 1; j >= 0; j--) {
@@ -1540,7 +1748,7 @@ function pathDown(p, e) {
       if (qi < 0 && !nearPathLine(Q, true, d.x, d.y, PATH_HIT / k)) continue;
       const cur = st.path;
       ex.splice(j, 1);
-      if (cur?.pts.length >= 3) { cur.closed = true; ex.push(cur); } // 今のパスは足した範囲に回す
+      if (cur?.pts.length >= 3) { cur.closed = true; ex.push(cur); }
       st.extra = ex;
       st.path = { pts: Q, closed: true };
       st.pathSel = qi >= 0 ? [qi] : st.path.pts.map((_, n) => n);
@@ -1551,24 +1759,22 @@ function pathDown(p, e) {
   let sel = (st.pathSel || []).filter((j) => P[j]);
   if (i >= 0) {
     if (i === 0 && !st.path.closed && P.length >= 3 && !e?.shiftKey) st.path.closed = true;
-    if (e?.shiftKey) sel = sel.includes(i) ? sel.filter((j) => j !== i) : [...sel, i]; // Shift: 選ぶ点を足す / 外す
+    if (e?.shiftKey) sel = sel.includes(i) ? sel.filter((j) => j !== i) : [...sel, i];
     else if (!sel.includes(i)) sel = [i];
-  } else if (nearPathLine(P, st.path?.closed, d.x, d.y, PATH_HIT / k)) sel = P.map((_, j) => j); // 線をつかむと、パス全体
-  else if (st.path?.closed && (e?.ctrlKey || e?.metaKey)) { st.pathSel = []; return; } // 閉じたパスで Ctrl+クリック: 新しく作らず、未選択にする
+  } else if (nearPathLine(P, st.path?.closed, d.x, d.y, PATH_HIT / k)) sel = P.map((_, j) => j);
+  else if (st.path?.closed && (e?.ctrlKey || e?.metaKey)) { st.pathSel = []; return; }
   else {
     if (!st.path || st.path.closed) {
-      // Shift を押しながら置くと、今の範囲を残して、別の場所にも範囲を足す
       if (e?.shiftKey && st.path?.closed && st.path.pts.length >= 3) (st.extra = st.extra || []).push(st.path);
       else if (!e?.shiftKey) st.extra = [];
       st.path = { pts: [], closed: false };
     }
-    st.path.pts.push({ x: r1(d.x), y: r1(d.y) }); // 置いてそのままドラッグすれば動かせる
+    st.path.pts.push({ x: r1(d.x), y: r1(d.y) });
     sel = [st.path.pts.length - 1];
   }
   st.pathSel = sel;
   st.drag = { mode: "pathsel", x0: d.x, y0: d.y, org: sel.map((j) => [j, st.path.pts[j].x, st.path.pts[j].y]) };
 }
-// 点を曲線にする(前後の点を結ぶ向きのハンドル。長さは近い方の点までの 1/3)/ 角に戻す
 function toggleCurve(i) {
   const P = st.path.pts, q = P[i], n = P.length, closed = st.path.closed;
   if (q.hi || q.ho) { delete q.hi; delete q.ho; return; }
@@ -1588,11 +1794,10 @@ function pathBack() {
   if (!st.path.pts.length) st.path = null;
   draw();
 }
-// 画面にパス・点・ハンドルを描く(パスツールのときだけ)
 function drawPathGuide(g) {
   const P = st.path?.pts;
   if (!(SEL_TOOLS.includes(st.tool) || st.tool === "wand")) return;
-  for (const q of st.extra || []) { // 足した範囲(線だけ)
+  for (const q of st.extra || []) {
     const { k, ox, oy } = st.view;
     g.save(); g.lineJoin = "round";
     tracePts(g, mapPath(q.pts, (x, y) => [ox + x * k, oy + y * k]), true);
@@ -1601,7 +1806,7 @@ function drawPathGuide(g) {
     g.restore();
   }
   if (!P?.length) return;
-  const marq = st.tool !== "path"; // 四角・円で選択: 線だけ(点・ハンドルは、パスツールにすると動かせる)
+  const marq = st.tool !== "path";
   const { k, ox, oy } = st.view, S = mapPath(P, (x, y) => [ox + x * k, oy + y * k]);
   g.save();
   g.lineJoin = "round";
@@ -1616,7 +1821,6 @@ function drawPathGuide(g) {
     g.beginPath(); g.moveTo(L.x, L.y); g.lineTo(st.mouse.x, st.mouse.y);
     g.strokeStyle = "rgba(255,210,77,0.6)"; g.lineWidth = 1; g.setLineDash([3, 4]); g.stroke(); g.setLineDash([]);
   }
-  // ハンドル(点から線を出して、先に丸)
   for (const q of S) {
     for (const sd of ["hi", "ho"]) {
       if (!q[sd]) continue;
@@ -1637,7 +1841,6 @@ function drawPathGuide(g) {
   });
   g.restore();
 }
-// パスの内側 / 外側を、作業中の画像の「範囲を選ぶ」に入れる(画像の中の割合。色・明るさの補正をその範囲だけに掛ける)
 function pathSelect(mode) {
   const A = activeImg();
   if (A?.locked) { lockedNotify(); return; }
@@ -1648,7 +1851,7 @@ function pathSelect(mode) {
   pushUndo(true);
   const w = A.cv.width, h = A.cv.height;
   const fl = (R) => flattenPath(mapPath(R, (x, y) => { const q = docToLayer(A, x, y); return [q.x / w, q.y / h]; }));
-  const regs = regionPts(); // 足した範囲もまとめて選ぶ(最後が今のパス)
+  const regs = regionPts();
   const path = fl(regs.at(-1)), more = regs.slice(0, -1).map(fl);
   A.asel = { ...(A.asel || {}), on: true, path, more, pmode: mode };
   st.isel = A.id;
@@ -1656,12 +1859,11 @@ function pathSelect(mode) {
   refresh();
   ctx.notify(T(mode === "in" ? "パスの内側を選びました(「色・明るさの補正」の「範囲を選ぶ」で使います)" : "パスの外側を選びました(「色・明るさの補正」の「範囲を選ぶ」で使います)"), "info");
 }
-// ---------------------------------------------------------------- 四角・円で選択(閉じたパスを作る。パスと同じ操作が使える)
 const SEL_TOOLS = ["path", "msrect", "msell"];
 function marqDown(p, e) {
   const d = toDoc(p.x, p.y);
   pathSnap();
-  const add = !!e?.shiftKey; // Shift を押しながら押すと、今の範囲を残して足す
+  const add = !!e?.shiftKey;
   if (add && st.path?.closed && st.path.pts.length >= 3) (st.extra = st.extra || []).push(st.path);
   else if (!add) st.extra = [];
   st.path = null;
@@ -1671,14 +1873,13 @@ function marqDown(p, e) {
 function marqMove(p, e) {
   const d = toDoc(p.x, p.y), { x0, y0 } = st.drag;
   let dx = d.x - x0, dy = d.y - y0;
-  if (st.drag.add && !e?.shiftKey) st.drag.add = false; // 足すために押した Shift を離したら、押し直すと正方形・正円になる
+  if (st.drag.add && !e?.shiftKey) st.drag.add = false;
   if (e?.shiftKey && !st.drag.add) { const m = Math.max(Math.abs(dx), Math.abs(dy)); dx = Math.sign(dx || 1) * m; dy = Math.sign(dy || 1) * m; }
   const l = Math.min(x0, x0 + dx), t = Math.min(y0, y0 + dy), w = Math.abs(dx), h = Math.abs(dy);
   if (st.tool === "msrect") {
     st.path = { closed: true, pts: [[l, t], [l + w, t], [l + w, t + h], [l, t + h]].map(([x, y]) => ({ x: r1(x), y: r1(y) })) };
     return;
   }
-  // 丸: 上・右・下・左の 4 点と、円に近い曲線のハンドル
   const rx = w / 2, ry = h / 2, cx = l + rx, cy = t + ry, K = 0.5523;
   st.path = { closed: true, pts: [
     { x: r1(cx), y: r1(t), hi: [r1(-K * rx), 0], ho: [r1(K * rx), 0] },
@@ -1687,8 +1888,6 @@ function marqMove(p, e) {
     { x: r1(l), y: r1(cy), hi: [0, r1(K * ry)], ho: [0, r1(-K * ry)] },
   ] };
 }
-// 作業中の画像の、パスの内側の画素 → 新しい画像のレイヤー(元と同じ見え方で、同じ位置に)。cut: 元の画像からは消す
-// undo: 元に戻せるようにする(クリップボードにコピーするだけのときは要らない)
 function pathPiece(cut, undo = true) {
   const A = activeImg();
   if (A?.locked) { lockedNotify(); return null; }
@@ -1698,7 +1897,7 @@ function pathPiece(cut, undo = true) {
   const w = A.cv.width, h = A.cv.height, c = cropOf(A);
   const m = canvasOf(w, h), mg = m.getContext("2d", { willReadFrequently: true });
   mg.save();
-  mg.beginPath(); mg.rect(c.x, c.y, c.w, c.h); mg.clip(); // 見えている範囲(切り取った範囲)の中だけ
+  mg.beginPath(); mg.rect(c.x, c.y, c.w, c.h); mg.clip();
   mg.fillStyle = "#fff";
   for (const R of regionPts()) {
     tracePts(mg, mapPath(R, (x, y) => { const q = docToLayer(A, x, y); return [q.x, q.y]; }), true);
@@ -1711,7 +1910,6 @@ function pathPiece(cut, undo = true) {
   if (x1 < 0) { ctx.notify(T("選んだ範囲に、作業中の画像がありません"), "info"); return null; }
   if (undo) { endBg(); pushUndo(!cut); pathAct(); }
   const src = st.img;
-  // 切り取りの形・ゆがみの無い画像は、範囲の大きさの画像にする。ある画像は、元と同じ大きさ・同じ形のまま
   const plain = !A.warp && (!A.crop || Object.entries(A.crop).every(([k, v]) => ["x", "y", "w", "h"].includes(k) || (k === "shape" && v === "rect") || !v));
   const bx = plain ? x0 : 0, by = plain ? y0 : 0, bw = plain ? x1 - x0 + 1 : w, bh = plain ? y1 - y0 + 1 : h;
   const pc = canvasOf(bw, bh), pg = pc.getContext("2d");
@@ -1734,7 +1932,6 @@ function pathPiece(cut, undo = true) {
   }
   return L;
 }
-// 切り抜いて移動(cut)/ コピーして新しいレイヤー: 作業中の画像のすぐ上に置いて選ぶ(そのままドラッグで動かせる)
 function pathCut(cut) {
   const A = activeImg(), L = pathPiece(cut);
   if (!L) return;
@@ -1746,7 +1943,6 @@ function pathCut(cut) {
   refresh();
   ctx.notify(T(cut ? "切り抜いて新しいレイヤーにしました(ドラッグで動かせます)" : "コピーして新しいレイヤーにしました(ドラッグで動かせます)"), "info");
 }
-// Ctrl+C / Ctrl+X: 選んだ範囲(閉じたパス)があれば、その中の画素をコピー / 切り取り(Ctrl+V で同じ位置に貼り付け)
 function selCopy(cut) {
   if (!SEL_TOOLS.includes(st.tool) || !st.path?.closed || (st.path.pts?.length || 0) < 3 || !activeImg()) return false;
   const L = pathPiece(cut, cut);
@@ -1757,16 +1953,14 @@ function selCopy(cut) {
   ctx.notify(cut ? "切り取りました(Ctrl+V で貼り付け)" : "コピーしました(Ctrl+V で貼り付け)", "info");
   return true;
 }
-// パスの内側(inside)/ 外側を、作業中の画像から削除する(境目のぼかし: キャンバスの px)
-// パスの内側を白くした板(境目のぼかし付き)。作業中の画像と同じ大きさ
 function pathMaskCanvas(A, P, w, h) {
   const m = canvasOf(w, h), mg = m.getContext("2d", { willReadFrequently: true });
   mg.fillStyle = "#fff";
-  for (const R of regionPts()) { // 足した範囲もまとめて白くする
+  for (const R of regionPts()) {
     tracePts(mg, mapPath(R, (x, y) => { const q = docToLayer(A, x, y); return [q.x, q.y]; }), true);
     mg.fill();
   }
-  const f = clamp(Number(st.popt.feather) || 0, 0, 200) * (cropOf(A).w / A.w); // 画像の px
+  const f = clamp(Number(st.popt.feather) || 0, 0, 200) * (cropOf(A).w / A.w);
   if (f >= 1) {
     const img = mg.getImageData(0, 0, w, h), d = img.data;
     let a = new Float32Array(w * h);
@@ -1785,7 +1979,7 @@ function pathErase(inside) {
   const P = st.path?.pts || [];
   if (P.length < 3) { ctx.notify(T("点を 3 つ以上置いてください"), "info"); return; }
   endBg();
-  pushUndo(); // 作業中の画像の画素を写してから変える(元に戻せる)
+  pushUndo();
   pathAct();
   const cv = st.img, w = cv.width, h = cv.height;
   const m = pathMaskCanvas(A, P, w, h);
@@ -1799,8 +1993,6 @@ function pathErase(inside) {
   refresh();
   ctx.notify(T(inside ? "パスの内側を削除しました(元に戻せます)" : "パスの外側を削除しました(元に戻せます)"), "info");
 }
-// 直前に掛けたモザイク(st.lastMz = { img, w, h, base: 掛ける前の画素, cov: 掛けた濃さ(0〜1), pxv })。
-// 種類・大きさを変えたら、同じ場所に掛け直す(そのあと別の操作をしていたら何もしない)
 function mzRender() {
   const Z = st.lastMz;
   if (!Z || Z.img !== st.img || Z.pxv !== st.pxv) return;
@@ -1828,7 +2020,6 @@ function mzRefresh() {
   clearTimeout(mzTimer);
   mzTimer = setTimeout(mzRender, 40);
 }
-// パスの内側(または外側)をモザイク(またはぼかし)にする。種類・大きさは「モザイク」ツールと同じ設定
 function pathMosaic(inside) {
   const A = activeImg();
   if (A?.locked) { ctx.notify(T("この画像はロック中です(ロック解除すると使えます)"), "error"); return; }
@@ -1841,13 +2032,12 @@ function pathMosaic(inside) {
   const cv = st.img, w = cv.width, h = cv.height;
   const md = pathMaskCanvas(A, P, w, h).getContext("2d").getImageData(0, 0, w, h).data;
   const cov = new Float32Array(w * h);
-  for (let p = 0; p < cov.length; p++) { const v = md[p * 4 + 3] / 255; cov[p] = inside ? v : 1 - v; } // 外側は、内側の濃さを反転する
+  for (let p = 0; p < cov.length; p++) { const v = md[p * 4 + 3] / 255; cov[p] = inside ? v : 1 - v; }
   st.pxv = (st.pxv || 0) + 1;
   st.lastMz = { img: cv, w, h, base: cv.getContext("2d").getImageData(0, 0, w, h), cov, pxv: st.pxv };
   mzRender();
   ctx.notify(T(inside ? "パスの内側をモザイクにしました(元に戻せます)" : "パスの外側をモザイクにしました(元に戻せます)"), "info");
 }
-// 閉じたパス・四角・丸で囲った範囲(作業中の画像の画素ごとの 0〜1。囲っていなければ null)。境目のぼかしは「内側を削除」と同じ設定
 function rangeAlpha() {
   const A = activeImg(), P = st.path?.pts || [];
   const regs = [...(st.extra || []).map((q) => q.pts), ...(st.path?.closed ? [P] : [])].filter((R) => R?.length >= 3);
@@ -1866,10 +2056,8 @@ function rangeAlpha() {
   if (f >= 1) { const r = Math.max(1, Math.round(f / 2)); for (let i = 0; i < 3; i++) a = boxBlur(a, w, h, r); }
   return a;
 }
-// 塗りつぶし(fill)/ 線を描画。どちらも新しいレイヤー(パスの図形)として追加する(あとから移動・色の変更ができる)
 function pathShape(fill) {
   const need = fill ? 3 : 2;
-  // 足した範囲(閉じたパス)と今のパス。範囲ごとに 1 つのレイヤーにする
   const regs = [...(st.extra || []).map((q) => ({ pts: q.pts, closed: true })), { pts: st.path?.pts || [], closed: !!st.path?.closed }]
     .map((r) => ({ P: r.pts.map(ptOf), closed: r.closed })).filter((r) => r.P.length >= need);
   if (!regs.length) { ctx.notify(T(fill ? "点を 3 つ以上置いてください" : "点を 2 つ以上置いてください"), "info"); return; }
@@ -1877,7 +2065,6 @@ function pathShape(fill) {
   endBg();
   pushUndo(true);
   pathAct();
-  // 点はレイヤーの枠の中の割合 [x, y, 入るハンドル x, y, 出るハンドル x, y](ハンドルも割合。無ければ null)
   const nz = (v, s2) => (v == null ? null : r3(v / s2));
   for (const { P, closed } of regs) {
     const all = P.flatMap((q) => [[q.x, q.y], ...["hi", "ho"].filter((sd) => q[sd]).map((sd) => [q.x + q[sd][0], q.y + q[sd][1]])]);
@@ -1894,9 +2081,8 @@ function pathShape(fill) {
   refresh();
   ctx.notify(T(fill ? "塗りつぶしを新しいレイヤーとして追加しました" : "線を新しいレイヤーとして追加しました"), "info");
 }
-// パスの図形レイヤーの点(割合)→ レイヤーの中心からの点
-function shapePathPts(l) {
-  return (l.pts || []).map((q) => {
+function shapePathPts(l, pts = l.pts) {
+  return (pts || []).map((q) => {
     const o = { x: (q[0] - 0.5) * l.w, y: (q[1] - 0.5) * l.h };
     if (q[2] != null) o.hi = [q[2] * l.w, q[3] * l.h];
     if (q[4] != null) o.ho = [q[4] * l.w, q[5] * l.h];
@@ -1904,13 +2090,10 @@ function shapePathPts(l) {
   });
 }
 
-// ---------------------------------------------------------------- 図形
 const SHAPE_NAME = { rect: "四角", rrect: "角丸の四角", ellipse: "丸", tri: "三角", line: "線", arrow: "矢印", pen: "ペン", path: "パス" };
 const SHAPE_ICON = { rect: "▭", rrect: "▢", ellipse: "◯", tri: "△", line: "╱", arrow: "→", pen: "✎", path: "✒" };
 const isLineShape = (t) => t === "line" || t === "arrow" || t === "pen";
 const hexA = (hex, a) => { const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || "") || [0, "ff", "ff", "ff"]; return `rgba(${parseInt(m[1], 16)},${parseInt(m[2], 16)},${parseInt(m[3], 16)},${clamp(a, 0, 1)})`; };
-// 図形の色(塗りの濃さ・不透明度を含む)と太さだけをブラウザに覚え、次に開いたときも前回の値で置く(位置・回転などは覚えない)
-// st を作るとき(このファイルの先頭)に呼ぶので、キーは関数の中で決める(const だと宣言前で読めない)
 function shapeStyleKey(kind) { return "cca_generator.imgedit.shapestyle." + kind; }
 function loadShapeStyle(kind) {
   try {
@@ -1920,28 +2103,26 @@ function loadShapeStyle(kind) {
     for (const k of ["fill", "stroke"]) if (/^#[0-9a-f]{6}$/i.test(o[k] || "")) r[k] = o[k];
     const w = Number(o.strokeW);
     if (Number.isFinite(w) && w >= 0 && w <= 1000) r.strokeW = w;
-    for (const k of ["fillA", "opacity"]) { const a = Number(o[k]); if (o[k] != null && Number.isFinite(a) && a >= 0 && a <= 1) r[k] = a; } // 塗りの濃さ・不透明度(0〜1)
+    for (const k of ["fillA", "opacity"]) { const a = Number(o[k]); if (o[k] != null && Number.isFinite(a) && a >= 0 && a <= 1) r[k] = a; }
     return Object.keys(r).length ? r : null;
   } catch { return null; }
 }
 function saveShapeStyle(kind, o) {
-  try { localStorage.setItem(shapeStyleKey(kind), JSON.stringify(Object.fromEntries(["fill", "fillA", "stroke", "strokeW", "opacity"].filter((k) => o[k] != null).map((k) => [k, o[k]])))); } catch { /* 覚えられなくても使える */ }
+  try { localStorage.setItem(shapeStyleKey(kind), JSON.stringify(Object.fromEntries(["fill", "fillA", "stroke", "strokeW", "opacity"].filter((k) => o[k] != null).map((k) => [k, o[k]])))); } catch { }
 }
-// 次に置く図形の見た目(最後に使ったもの。塗る図形と線で別)
 function shapeStyleFor(type) {
   const base = Math.max(2, Math.round(Math.min(st.W, st.H) * 0.008));
   if (isLineShape(type)) return { fill: "#ffffff", fillA: 0, stroke: "#ff3b30", strokeW: base * 2, arrow: "end", ...(st.lineStyle || {}) };
   return { fill: "#4f8bff", fillA: 1, stroke: "#ffffff", strokeW: 0, radius: 0.25, ...(st.shapeStyle || {}) };
 }
 function rememberShapeStyle(l) {
-  if (l.shape === "path") return; // パスの図形は、パスツールの色を使う
+  if (l.shape === "path") return;
   const keys = ["fill", "fillA", "stroke", "strokeW", "radius", "arrow", "opacity"];
   const o = Object.fromEntries(keys.filter((k) => l[k] != null).map((k) => [k, l[k]]));
   const kind = isLineShape(l.shape) ? "line" : "shape";
   if (kind === "line") st.lineStyle = o; else st.shapeStyle = o;
   saveShapeStyle(kind, o);
 }
-// 中心 (0, 0)・回す前の大きさ w × h で、形の線を作る
 function shapePath(g, l) {
   const w = l.w, h = l.h;
   g.beginPath();
@@ -1952,7 +2133,6 @@ function shapePath(g, l) {
   } else if (l.shape === "ellipse") g.ellipse(0, 0, Math.max(0.5, w / 2), Math.max(0.5, h / 2), 0, 0, Math.PI * 2);
   else if (l.shape === "tri") { g.moveTo(0, -h / 2); g.lineTo(w / 2, h / 2); g.lineTo(-w / 2, h / 2); g.closePath(); }
 }
-// 図形を描く。k・ox・oy: キャンバスの 1px を何 px で、どこに描くか
 function drawShape(g, l, k, ox, oy) {
   g.save();
   g.globalAlpha = clamp(l.opacity ?? 1, 0, 1);
@@ -1979,11 +2159,12 @@ function drawShape(g, l, k, ox, oy) {
   g.rotate(((l.rot || 0) * Math.PI) / 180);
   g.scale(k, k);
   if (l.shape === "path") {
-    // パスの図形(点はレイヤーの枠の中の割合)。閉じたものは塗り、線の太さがあれば線
     tracePts(g, shapePathPts(l), !!l.closed, !!l.smooth);
-    if (l.closed && (l.fillA ?? 1) > 0) { g.fillStyle = hexA(l.fill || "#4f8bff", l.fillA ?? 1); g.fill(); }
+    // more sub paths of the same shape (holes of letters and so on, from SVG)
+    for (const sp of l.subs || []) tracePts(g, shapePathPts(l, sp.pts), !!sp.closed, false, false);
+    if (l.closed) fillShape(g, l, l.rule === "evenodd" ? "evenodd" : "nonzero");
     if (sw > 0 && l.closed && Number(l.strokeGap) > 0) shapeGapRing(g, l, (c) => tracePts(c, shapePathPts(l), true, !!l.smooth), sw);
-    else if (sw > 0) { g.strokeStyle = l.stroke || "#ffffff"; g.lineWidth = sw; g.stroke(); }
+    else if (sw > 0) { g.strokeStyle = hexA(l.stroke || "#ffffff", l.strokeA ?? 1); g.lineWidth = sw; g.stroke(); }
     g.restore();
     return;
   }
@@ -2005,13 +2186,11 @@ function drawShape(g, l, k, ox, oy) {
     return;
   }
   shapePath(g, l);
-  if ((l.fillA ?? 1) > 0) { g.fillStyle = hexA(l.fill || "#4f8bff", l.fillA ?? 1); g.fill(); }
+  fillShape(g, l);
   if (sw > 0 && Number(l.strokeGap) > 0) shapeGapRing(g, l, (c) => shapePath(c, l), sw);
-  else if (sw > 0) { g.strokeStyle = l.stroke || "#ffffff"; g.lineWidth = sw; g.stroke(); }
+  else if (sw > 0) { g.strokeStyle = hexA(l.stroke || "#ffffff", l.strokeA ?? 1); g.lineWidth = sw; g.stroke(); }
   g.restore();
 }
-// 縁を離す: 形のまわり gap(px)の所に、太さ sw の縁を描く(枠のようになる)。縁の真ん中が、形のふちから gap 外側に来る。
-// 形を太らせた形(塗り + 線)どうしを抜いて輪を作る。trace(c) は c に形の線を作る(中心 0, 0・回す前の大きさ)
 function shapeGapRing(g, l, trace, sw) {
   const gap = Math.max(0, Number(l.strokeGap) || 0), out = gap + sw / 2, inn = gap - sw / 2;
   const m = g.getTransform(), k0 = Math.hypot(m.a, m.b) || 1;
@@ -2021,12 +2200,11 @@ function shapeGapRing(g, l, trace, sw) {
   cv.width = Math.max(1, Math.ceil(bw * k)); cv.height = Math.max(1, Math.ceil(bh * k));
   const c = cv.getContext("2d");
   const fat = (x, r) => { x.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2); x.lineJoin = "round"; x.lineCap = "round"; x.beginPath(); trace(x); x.fill(); if (r > 0) { x.lineWidth = 2 * r; x.stroke(); } };
-  c.fillStyle = c.strokeStyle = l.stroke || "#ffffff";
+  c.fillStyle = c.strokeStyle = hexA(l.stroke || "#ffffff", l.strokeA ?? 1);
   fat(c, out);
   c.globalCompositeOperation = "destination-out";
   if (inn >= 0) fat(c, inn);
   else {
-    // 縁が形の内側にも入るとき: 形を |inn| だけ細らせた形を抜く
     const t = document.createElement("canvas");
     t.width = cv.width; t.height = cv.height;
     const x = t.getContext("2d");
@@ -2039,7 +2217,6 @@ function shapeGapRing(g, l, trace, sw) {
   }
   g.drawImage(cv, -cv.width / 2 / k, -cv.height / 2 / k, cv.width / k, cv.height / k);
 }
-// 図形を描き始める(ドラッグ・ペン)
 function startShapeDraw(p) {
   const type = st.shapeType || "rect";
   const d0 = toDoc(p.x, p.y);
@@ -2084,17 +2261,15 @@ function endShapeDraw() {
     L.pts = L.pts.map(([x, y]) => [r3((x - x0) / L.w), r3((y - y0) / L.h)]);
     delete L._abs;
   } else if (!moved) {
-    // クリックだけ: 決まった大きさで(押した所が真ん中)
     const s0 = Math.max(8, Math.round(Math.min(st.W, st.H) * 0.25));
     L.w = s0; L.h = L.shape === "line" || L.shape === "arrow" ? Math.max(12, (L.strokeW || 4) * 4) : s0;
     L.rot = 0;
   }
   st.dirty = true;
-  if (L.shape !== "pen") st.tool = "select"; // ペンは続けて描ける
+  if (L.shape !== "pen") st.tool = "select";
   refresh();
 }
 
-// ---------------------------------------------------------------- レイヤー(一覧・設定・並べ替え・選ぶ・動かす)
 const lname = (l) => (l.kind === "text" ? `T ${String(l.text ?? "").split("\n")[0].slice(0, 24) || "…"}`
   : l.kind === "shape" ? (l.name || `${SHAPE_ICON[l.shape] || ""} ${T(SHAPE_NAME[l.shape] || "図形")}`) : l.name);
 function selectLayer(l) {
@@ -2104,15 +2279,12 @@ function selectLayer(l) {
   else { st.isel = l.id; if (l.kind === "image") st.aimg = l.id; st.tsel = null; }
   if (l.gid) st.msel = st.layers.filter((x) => x.gid === l.gid).map((x) => x.id);
 }
-// ---------------------------------------------------------------- 複数選択・グループ
-// 選んでいるレイヤー(複数選択とグループの仲間も含めて、重なりの順)
 function selList() {
   const ids = new Set(st.msel.length ? st.msel : [st.isel ?? st.tsel].filter((x) => x != null));
   const gids = new Set(st.layers.filter((l) => ids.has(l.id) && l.gid).map((l) => l.gid));
   return st.layers.filter((l) => ids.has(l.id) || (l.gid && gids.has(l.gid)));
 }
 const isMulti = () => selList().length > 1;
-// Shift / Ctrl を押しながら押したレイヤーを、選ぶレイヤーに足す / 外す(グループは丸ごと)
 function toggleSelect(l) {
   if (!l) return;
   const cur = selList().map((x) => x.id);
@@ -2124,7 +2296,6 @@ function toggleSelect(l) {
   st.isel = null; st.tsel = null;
   if (prim) { if (prim.kind === "text") st.tsel = prim.id; else { st.isel = prim.id; if (prim.kind === "image") st.aimg = prim.id; } }
 }
-// 選んでいるレイヤーすべての、画面に沿った外側の枠(キャンバスの px)
 function unionBox(list) {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   for (const l of list) {
@@ -2135,7 +2306,6 @@ function unionBox(list) {
   }
   return x0 === Infinity ? null : { x0, y0, x1, y1 };
 }
-// まとめて動かす・大きさを変える(角: 縦横そろえて、辺: その向きだけ。真ん中を中心に)
 function startMultiDrag(e) {
   const list = selList();
   const u = unionBox(list);
@@ -2153,7 +2323,7 @@ function startMultiDrag(e) {
   bboxDrag(e, {
     cx: (box0.x0 + box0.x1) / 2, cy: (box0.y0 + box0.y1) / 2, w: box0.x1 - box0.x0, h: box0.y1 - box0.y0, rot: 0, handle: e.target.dataset?.h || "move",
     onMove: (res, ev) => {
-      if (res.rot != null) return; // まとめて回すことはしない
+      if (res.rot != null) return;
       if (!pushed) { pushUndo(true); pushed = true; }
       res = snapRes(res, ev, box0, lines, 0);
       let sx = 1, sy = 1, dx = 0, dy = 0;
@@ -2161,7 +2331,7 @@ function startMultiDrag(e) {
       else if (res.k != null) { sx = sy = res.k; }
       else if (res.w != null) sx = res.w / (box0.x1 - box0.x0);
       else if (res.h != null) sy = res.h / (box0.y1 - box0.y0);
-      const mcx = ucx + (res.dcx || 0) / k, mcy = ucy + (res.dcy || 0) / k; // 止める所を動かさないための中心の移動
+      const mcx = ucx + (res.dcx || 0) / k, mcy = ucy + (res.dcy || 0) / k;
       for (const o of L0) {
         const l = o.l;
         if (l.kind === "text") {
@@ -2181,7 +2351,6 @@ function startMultiDrag(e) {
     onEnd: () => { showSnapGuides($(".stage"), null); refresh(); },
   });
 }
-// 方向キーで動かす(Shift で 5 倍)。続けて押した分は、元に戻すを 1 回にまとめる
 function nudge(dx, dy) {
   const list = selList();
   if (!list.length || st.busy) return false;
@@ -2190,7 +2359,6 @@ function nudge(dx, dy) {
   if (!st.nudgeAt || now - st.nudgeAt > 800) pushUndo(true);
   st.nudgeAt = now;
   for (const l of list) {
-    // 文字の位置は幅・高さに対する割合。1px は 0.001 より小さいことがある(幅 2000px より大きいとき)ので、細かい桁で丸める
     if (l.kind === "text") { l.x = r6(l.x + dx / st.W); l.y = r6(l.y + dy / st.H); } else { l.cx = r1(l.cx + dx); l.cy = r1(l.cy + dy); }
   }
   st.dirty = true;
@@ -2199,7 +2367,6 @@ function nudge(dx, dy) {
   syncTextInsp?.();
   return true;
 }
-// グループにする / 解く
 function groupSel(on) {
   const list = selList();
   if (on && list.length < 2) { ctx.notify(T("グループにするレイヤーを 2 つ以上選んでください(Shift / Ctrl を押しながら押す)"), "info"); return; }
@@ -2208,7 +2375,6 @@ function groupSel(on) {
   pushUndo(true);
   if (on) {
     const gid = `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    // 重なりの順で、いちばん上のレイヤーの所にまとめる
     const top = Math.max(...list.map((l) => st.layers.indexOf(l)));
     const rest = st.layers.filter((l) => !list.includes(l));
     const at = rest.indexOf(st.layers.slice(0, top + 1).filter((l) => !list.includes(l)).at(-1)) + 1;
@@ -2223,12 +2389,11 @@ function groupSel(on) {
   refresh();
   ctx.notify(T(on ? "グループにしました(押すとまとめて選びます)" : "グループを解きました"), "info");
 }
-// コピー / 貼り付け(画像・図形・文字。画像は画素ごと写す)
 let objClip = null;
 function copyObjects(cut = false) {
   const list = selList();
   if (!list.length) return false;
-  if (list.length === 1 && list[0].kind === "text") return copyText(cut); // 文字 1 つは、動画編集とも行き来できる形で
+  if (list.length === 1 && list[0].kind === "text") return copyText(cut);
   objClip = list.map((l) => (l.kind === "image" ? { ...l, cv: copyCanvas(l.cv), orig: copyCanvas(l.orig), paint: null } : JSON.parse(JSON.stringify(l))));
   clipboard.set({ type: "imgobjs", from: "img", n: objClip.length });
   if (cut) {
@@ -2254,7 +2419,7 @@ function pasteObjects() {
   const made = objClip.map((o) => {
     const n = o.kind === "image"
       ? { ...o, id: tuid++, cv: copyCanvas(o.cv), orig: copyCanvas(o.orig), paint: canvasOf(o.cv.width, o.cv.height), name: T("{0} のコピー", o.name) }
-      : { ...JSON.parse(JSON.stringify(o)), id: tuid++ }; // 元と全く同じ位置に貼る
+      : { ...JSON.parse(JSON.stringify(o)), id: tuid++ };
     if (o.gid) { if (!gmap.has(o.gid)) gmap.set(o.gid, `g${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`); n.gid = gmap.get(o.gid); }
     return n;
   });
@@ -2267,10 +2432,7 @@ function pasteObjects() {
   ctx.notify("貼り付けました", "info");
   return true;
 }
-// コピーの印(クリップボードに入れる文字)。copy イベントで入れる
 function clipMark() { st.clipMark = `cca-imgedit:${Date.now().toString(36)}`; }
-// 選んでいるレイヤーを消す(複数・グループも)
-// ロック: 画面の上で選ぶ・動かす・変える・消すをできなくする(一覧からは選べる。並べ替え・複製・表示の切り替えはできる)
 function toggleLock() {
   const list = selList();
   if (!list.length || st.busy) return;
@@ -2310,6 +2472,7 @@ function renderLayers() {
     || `<div class="note">${esc(T("まだ何もありません"))}</div>`;
   for (const c of box.querySelectorAll("canvas.th")) {
     const l = st.layers.find((x) => x.id === Number(c.closest("[data-lid]").dataset.lid));
+    thumbChecker(c);
     if (l?.kind === "shape") {
       const kk = Math.min((c.width - 4) / Math.max(1, l.w), (c.height - 4) / Math.max(1, l.h));
       drawShape(c.getContext("2d"), { ...l, cx: 0, cy: 0, rot: 0, opacity: 1, strokeW: Math.max((l.strokeW || 0), 1.5 / kk) }, kk, c.width / 2, c.height / 2);
@@ -2323,7 +2486,7 @@ function renderLayers() {
     drawImageLocal(g, l);
   }
   for (const b of $$("[data-lo]")) b.disabled = sel == null || st.busy;
-  { // ロック: 選んでいるものが全部ロック中なら「ロック解除」
+  {
     const ls = selList(), on = ls.length > 0 && ls.every((l) => l.locked), lk = $('[data-lo="lock"]');
     if (lk) lk.textContent = T(on ? "ロック解除" : "ロック");
     const any = ls.some((l) => l.locked);
@@ -2336,7 +2499,6 @@ function renderLayers() {
   renderLayerInsp();
   renderClipBox();
 }
-// 下のレイヤーで切り抜く(選んだレイヤー 1 つ。画像・図形・文字)
 function renderClipBox() {
   const box = $('[data-c="lyclip"]');
   if (!box) return;
@@ -2381,13 +2543,158 @@ function renderLayerInsp() {
     <div class="note">${esc(T("Ctrl を押しながら枠の辺をドラッグすると、その辺を自由に動かして画像をゆがめられます(Photoshop の「ゆがみ」と同じ)。"))}</div>
     <div class="note">${esc(T("元の画素の大きさ: {0} × {1}", L.cv.width, L.cv.height))}</div>${cropInspHtml(L)}${olInspHtml(L)}`}`;
 }
-// 図形の見た目(塗り・線・角の丸み・矢印)
+// ---------------------------------------------------------------- gradient fill of shapes + swatches (saved colors and gradients)
+const SWATCH_KEY = "cca_generator.imgedit.swatches";
+const SWATCH_DEF = [
+  ...["#000000", "#ffffff", "#8e8e93", "#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#007aff", "#5856d6", "#af52de", "#ff2d55"].map((c) => ({ c, a: 1 })),
+  ...[["#ff7e5f", "#feb47b"], ["#2193b0", "#6dd5ed"], ["#8e2de2", "#4a00e0"], ["#56ab2f", "#a8e063"], ["#f12711", "#f5af19"], ["#000000", "#ffffff"]]
+    .map(([a, b]) => ({ g: { type: "linear", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: [{ p: 0, c: a, a: 1 }, { p: 1, c: b, a: 1 }] } })),
+  { g: { type: "linear", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"].map((c, i) => ({ p: i / 5, c, a: 1 })) } },
+  { g: { type: "radial", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: [{ p: 0, c: "#ffffff", a: 1 }, { p: 1, c: "#ffffff", a: 0 }] } },
+];
+function swatches() {
+  try { const v = JSON.parse(localStorage.getItem(SWATCH_KEY) || "null"); if (Array.isArray(v)) return v.filter((s) => s && (s.g?.stops?.length || /^#[0-9a-f]{6}$/i.test(s.c || ""))); } catch { }
+  return SWATCH_DEF.map((s) => JSON.parse(JSON.stringify(s)));
+}
+function saveSwatches(list) { try { localStorage.setItem(SWATCH_KEY, JSON.stringify(list.slice(-80))); } catch { } }
+const cloneGrad = (g) => JSON.parse(JSON.stringify(g));
+const defGrad = (L) => ({ on: true, type: "linear", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: [{ p: 0, c: L.fill || "#4f8bff", a: 1 }, { p: 1, c: "#ffffff", a: 1 }] });
+const mixHex = (a, b) => "#" + [1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) + parseInt(b.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, "0")).join("");
+function gradCss(g) {
+  const s = [...(g.stops || [])].map((q) => ({ ...q, p: g.reverse ? 1 - q.p : q.p })).sort((a, b) => a.p - b.p).map((q) => `${hexA(q.c, q.a ?? 1)} ${r1(q.p * 100)}%`);
+  if (s.length === 1) s.push(s[0]);
+  return g.type === "radial" ? `radial-gradient(circle, ${s.join(",")})` : `linear-gradient(${90 + (+g.angle || 0)}deg, ${s.join(",")})`;
+}
+// fills the current path of a shape (drawn around 0,0 in the shape's own units) with its color or gradient
+function fillShape(g, l, rule = "nonzero") {
+  const a = clamp(l.fillA ?? 1, 0, 1), gr = l.grad;
+  if (a <= 0) return;
+  if (!gr?.on || !(gr.stops || []).length) { g.fillStyle = hexA(l.fill || "#4f8bff", a); g.fill(rule); return; }
+  const w = l.w, h = l.h, s = clamp(+gr.scale || 100, 1, 1000) / 100, t = ((+gr.angle || 0) * Math.PI) / 180;
+  if (gr.svg) {
+    g.save();
+    g.translate(-w / 2, -h / 2);
+    g.scale(w, h);
+    g.transform(...gr.svg.m);
+    const c = gr.svg.c;
+    const G2 = gr.type === "radial" ? g.createRadialGradient(c[0], c[1], 0, c[2], c[3], Math.max(1e-6, c[4])) : g.createLinearGradient(c[0], c[1], c[2], c[3]);
+    for (const q of gr.stops) G2.addColorStop(clamp(gr.reverse ? 1 - q.p : q.p, 0, 1), hexA(q.c, clamp(q.a ?? 1, 0, 1) * a));
+    g.fillStyle = G2;
+    g.fill(rule);
+    g.restore();
+    return;
+  }
+  g.save();
+  // the gradient follows the transform at the time of fill (the path stays as it was drawn)
+  g.translate(((+gr.x || 0) / 100) * w, ((+gr.y || 0) / 100) * h);
+  g.rotate(t);
+  let G;
+  if (gr.type === "radial") {
+    g.scale(1, clamp(+gr.aspect || 100, 1, 1000) / 100);
+    G = g.createRadialGradient(0, 0, 0, 0, 0, Math.max(1e-3, (Math.hypot(w, h) / 2) * s));
+  } else {
+    const half = Math.max(1e-3, ((Math.abs(w * Math.cos(t)) + Math.abs(h * Math.sin(t))) / 2) * s);
+    G = g.createLinearGradient(-half, 0, half, 0);
+  }
+  for (const q of gr.stops) G.addColorStop(clamp(gr.reverse ? 1 - q.p : q.p, 0, 1), hexA(q.c, clamp(q.a ?? 1, 0, 1) * a));
+  g.fillStyle = G;
+  g.fill(rule);
+  g.restore();
+}
+function gradHtml(L) {
+  const g = L.grad, on = !!g?.on;
+  let h = `<label class="row" style="font-size:13px;margin-top:4px"><input type="checkbox" data-lk="gon" ${on ? "checked" : ""}> <span>${esc(T("塗りをグラデーションにする"))}</span></label>`;
+  if (on) {
+    h += `<div class="g2"><label class="fl">${esc(T("グラデーションの種類"))}<select data-lk="gtype"><option value="linear" ${g.type !== "radial" ? "selected" : ""}>${esc(T("線形"))}</option><option value="radial" ${g.type === "radial" ? "selected" : ""}>${esc(T("円形"))}</option></select></label>
+      ${lyNum("gangle", "角度(度)", r1(+g.angle || 0), -360, 360, 1)}${lyNum("gscale", "大きさ(%)", r1(+g.scale || 100), 1, 1000, 1)}
+      ${g.type === "radial" ? lyNum("gaspect", "縦横比(%)", r1(+g.aspect || 100), 1, 1000, 1) : ""}
+      ${lyNum("gx", "中心の横の位置(%)", r1(+g.x || 0), -100, 100, 1)}${lyNum("gy", "中心の縦の位置(%)", r1(+g.y || 0), -100, 100, 1)}</div>
+      <div data-c="gprev" style="height:18px;border:1px solid #8888;border-radius:4px;margin:6px 0;background:${gradCss(g)}"></div>
+      ${g.stops.map((q, i) => `<div class="row" style="gap:6px;align-items:flex-end;margin-bottom:4px"><label class="fl">${esc(T("色"))}<input type="color" data-lk="gs_c_${i}" value="${esc(q.c)}"></label>
+        <label class="fl" style="flex:1">${esc(T("位置(%)"))}<input type="number" data-lk="gs_p_${i}" value="${r1(q.p * 100)}" min="0" max="100" step="1"></label>
+        <label class="fl" style="flex:1">${esc(T("不透明度(%)"))}<input type="number" data-lk="gs_a_${i}" value="${r1((q.a ?? 1) * 100)}" min="0" max="100" step="1"></label>
+        <button data-ga="gdel" data-i="${i}" title="${esc(T("この色を消す"))}" ${g.stops.length <= 2 ? "disabled" : ""}>✕</button></div>`).join("")}
+      <div class="row" style="gap:6px"><button data-ga="gadd">${esc(T("＋ 色を追加"))}</button><button data-ga="grev">${esc(T("向きを反転"))}</button></div>`;
+  }
+  const sw = swatches();
+  h += `<div class="fl" style="margin-top:8px">${esc(T("スウォッチ"))}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px">${sw.map((s, i) => `<button data-ga="swuse" data-i="${i}" title="${esc(T("押すと塗りに使います。Shift を押しながら押すと消します"))}" style="padding:2px"><span style="display:block;width:20px;height:20px;border-radius:3px;background:${s.g ? gradCss(s.g) : hexA(s.c, s.a ?? 1)}"></span></button>`).join("")}</div>
+    <div class="row" style="margin-top:4px;gap:6px"><button data-ga="swsave">${esc(T("＋ 今の塗りをスウォッチに保存"))}</button><button data-ga="swreset" title="${esc(T("スウォッチを最初の色とグラデーションに戻します"))}">${esc(T("初期のスウォッチに戻す"))}</button></div>`;
+  return h;
+}
+const reInsp = () => { $('[data-c="lyinsp"]').dataset.for = ""; renderLayerInsp(); };
+function gradInput(L, el, k) {
+  const g = L.grad = cloneGrad(L.grad || defGrad(L));  // a new object each time, so undo keeps the old one
+  if (k === "gon") g.on = el.checked;
+  else if (k === "gtype") { g.type = el.value === "radial" ? "radial" : "linear"; delete g.svg; }
+  else if (k.startsWith("gs_")) {
+    // one key per field and color stop (gs_c_0, gs_p_0, gs_a_0 ...), so the inputs of other stops are not touched
+    const [, f, n0] = k.split("_"), q = g.stops[+n0];
+    if (!q) return;
+    if (f === "c") q.c = el.value;
+    else { const n = Number(el.value); if (el.value === "" || Number.isNaN(n)) return; q[f] = clamp(n, 0, 100) / 100; }
+  } else {
+    const n = Number(el.value);
+    if (el.value === "" || Number.isNaN(n)) return;
+    const lim = { angle: [-360, 360], x: [-100, 100], y: [-100, 100], scale: [1, 1000], aspect: [1, 1000] }[k.slice(1)];
+    if (!lim) return;
+    g[k.slice(1)] = clamp(n, lim[0], lim[1]);
+    delete g.svg;  // a gradient from an SVG becomes a normal one when its shape settings are changed
+  }
+  st.dirty = true;
+  draw();
+  renderLayers();
+  if (k === "gon" || k === "gtype") reInsp();
+  else { const p = $('[data-c="gprev"]'); if (p) p.style.background = gradCss(g); }
+}
+function gradAction(a, i, e) {
+  const L = selObj();
+  if (!L || L.kind !== "shape") return;
+  if (a === "swreset") { try { localStorage.removeItem(SWATCH_KEY); } catch { } reInsp(); return; }
+  if (a === "swuse" && e.shiftKey) { const sw = swatches(); sw.splice(i, 1); saveSwatches(sw); reInsp(); return; }
+  if (a === "swsave") {
+    const sw = swatches();
+    sw.push(L.grad?.on ? { g: { ...cloneGrad(L.grad), on: undefined, svg: undefined } } : { c: L.fill || "#4f8bff", a: L.fillA ?? 1 });
+    saveSwatches(sw);
+    reInsp();
+    ctx.notify(T("スウォッチに保存しました"), "info", null, { toast: true });
+    return;
+  }
+  if (L.locked) { lockedNotify(); return; }
+  pushUndo(true);
+  if (a === "swapfs") {
+    const c = L.fill || "#4f8bff", ca = L.fillA ?? 1;
+    L.fill = L.stroke || "#ffffff"; L.fillA = L.strokeA ?? 1;
+    L.stroke = c; L.strokeA = ca;
+  } else if (a === "swuse") {
+    const s = swatches()[i];
+    if (!s) return;
+    if (s.g) { L.grad = { ...cloneGrad(s.g), on: true }; if (!((L.fillA ?? 1) > 0)) L.fillA = 1; }
+    else { L.fill = s.c; L.fillA = s.a ?? 1; if (L.grad) L.grad = { ...cloneGrad(L.grad), on: false }; }
+  } else {
+    const g = L.grad = cloneGrad(L.grad || defGrad(L));
+    if (a === "gadd") {
+      const s = [...g.stops].sort((p, q) => p.p - q.p);
+      let bi = 0, gap = -1;
+      for (let j = 0; j + 1 < s.length; j++) if (s[j + 1].p - s[j].p > gap) { gap = s[j + 1].p - s[j].p; bi = j; }
+      const A = s[bi], B = s[bi + 1] || A;
+      g.stops.push({ p: r3((A.p + B.p) / 2), c: mixHex(A.c, B.c), a: ((A.a ?? 1) + (B.a ?? 1)) / 2 });
+    } else if (a === "gdel") { if (g.stops.length > 2) g.stops.splice(i, 1); }
+    else if (a === "grev") g.stops = g.stops.map((q) => ({ ...q, p: r3(1 - q.p) }));
+  }
+  st.dirty = true;
+  draw();
+  renderLayers();
+  reInsp();
+}
 function shapeInspHtml(L) {
   const line = isLineShape(L.shape) || (L.shape === "path" && !L.closed);
   return `<div class="g2">${line ? "" : `<label class="fl">${esc(T("塗りの色"))}<input type="color" data-lk="fill" value="${esc(L.fill || "#4f8bff")}"></label>
       ${lyNum("fillA", "塗りの濃さ(%)", r1((L.fillA ?? 1) * 100), 0, 100, 1)}`}
+    ${line ? "" : gradHtml(L)}
     <label class="fl">${esc(T(line ? "線の色" : "縁の色"))}<input type="color" data-lk="stroke" value="${esc(L.stroke || "#ffffff")}"></label>
     ${lyNum("strokeW", line ? "線の太さ(px)" : "縁の太さ(px)", r1(L.strokeW || 0), 0, 1000, 0.5)}
+    ${line ? "" : `${lyNum("strokeA", "縁の濃さ(%)", r1((L.strokeA ?? 1) * 100), 0, 100, 1)}<button data-ga="swapfs" title="${esc(T("色と不透明度(濃さ)を、塗りと縁で入れ替えます"))}">${esc(T("塗りと縁の色を入れ替える"))}</button>`}
     ${line ? "" : lyNum("strokeGap", "縁を離す(px)", r1(L.strokeGap || 0), 0, 1000, 0.5)}
     ${L.shape === "rrect" ? lyNum("radius", "角の丸み(%)", r1((L.radius ?? 0.25) * 100), 0, 100, 1) : ""}
     ${L.shape === "arrow" ? `<label class="fl">${esc(T("矢印"))}<select data-lk="arrow"><option value="end" ${L.arrow !== "both" ? "selected" : ""}>${esc(T("片方"))}</option><option value="both" ${L.arrow === "both" ? "selected" : ""}>${esc(T("両方"))}</option></select></label>` : ""}</div>
@@ -2409,21 +2716,18 @@ function syncLayerInsp() {
 function onLayerInput(e) {
   const el = e.target, L = selObj(), k = el.dataset.lk;
   if (!L || !k) return;
-  // 値のバーと数の欄を合わせる
   if (el.type === "range" || el.type === "number") for (const o of $('[data-c="lyinsp"]').querySelectorAll(`[data-lk="${k}"]`)) if (o !== el && (o.type === "range" || o.type === "number")) o.value = el.value;
   if (L.locked && k !== "keep") { lockedNotify(); $('[data-c="lyinsp"]').dataset.for = ""; renderLayerInsp(); return; }
   if (k === "keep") { st.keepRatio = el.checked; return; }
   if (k === "cratio") { if (st.lcrop) st.lcrop.ratio = el.value; fitLayerCropRatio(L); draw(); syncLayerInsp(); return; }
   const cropKey = /^(cshape|cradius|cpoints|cfeather|crx|cry|crw|crh|csize|cspace|cspacey|coffx|coffy|codd|ceven|crodd|creven|cround|calt|cstagger|crule|cinvert)$/.test(k);
-  // 1 つの欄を打っている間は 1 回で元に戻せるように、最初の変更のときだけ覚える(範囲を画面で決めている間は、決めたときに 1 回)
   if (st.lyEditEl !== el && !(cropKey && st.lcrop)) { pushUndo(true); st.lyEditEl = el; }
-  // 切り取る(範囲・形)
   if (cropKey) {
     if (L.kind !== "image") return;
     const c = cropOf(L);
     if (k === "cshape") {
       setLayerCrop(L, { shape: CROP_SHAPES.some(([s]) => s === el.value) ? el.value : "rect" });
-      delete $('[data-c="lyinsp"]').dataset.for; // 形で増える欄(角の丸み・星の角の数)があるので作り直す
+      delete $('[data-c="lyinsp"]').dataset.for;
     } else if (k === "calt") { setLayerCrop(L, { alt: el.value === "check" ? "check" : "col" }); delete $('[data-c="lyinsp"]').dataset.for; renderLayerInsp(); }
     else if (k === "cstagger") setLayerCrop(L, { stagger: el.checked });
     else if (k === "cinvert") setLayerCrop(L, { invert: el.checked });
@@ -2449,14 +2753,13 @@ function onLayerInput(e) {
     syncLayerInsp();
     return;
   }
-  // ふち取り
   if (/^ol(w|t|b|l|r|blur|color|alpha|iw|ib|ic|ia)$/.test(k)) {
     if (L.kind !== "image") return;
     const ol = { blur: 0, color: "#ffffff", alpha: 1, ...(L.ol || {}), ...outlineSides(L.ol || {}) };
     delete ol.w;
     if (k === "olcolor") ol.color = el.value;
     else if (k === "olic") ol.ic = el.value;
-    else if (k === "oliw" || k === "olib" || k === "olia") { // 内側
+    else if (k === "oliw" || k === "olib" || k === "olia") {
       const n = Number(el.value);
       if (el.value === "" || Number.isNaN(n)) return;
       if (k === "oliw") ol.iw = clamp(n, 0, 500); else if (k === "olib") ol.ib = clamp(n, 0, 200); else ol.ia = clamp(n, 0, 100) / 100;
@@ -2477,16 +2780,16 @@ function onLayerInput(e) {
     return;
   }
   if (k === "name") { L.name = el.value.slice(0, 80); renderLayers(); st.dirty = true; return; }
-  if (k === "blend") { L.blend = el.value || undefined; st.dirty = true; draw(); renderLayers(); return; } // 合成
-  // 図形の見た目
+  if (k === "blend") { L.blend = el.value || undefined; st.dirty = true; draw(); renderLayers(); return; }
+  if (/^g(on|type|angle|x|y|scale|aspect)$|^gs_[cpa]_\d+$/.test(k)) { if (L.kind === "shape") gradInput(L, el, k); return; }
   if (k === "fill" || k === "stroke" || k === "arrow") { L[k] = el.value; rememberShapeStyle(L); st.dirty = true; draw(); renderLayers(); return; }
-  if (k === "strokeGap") { // 縁を離す(px。形のふちから縁の真ん中まで)
+  if (k === "strokeGap") {
     const n2 = Number(el.value);
     if (el.value === "" || Number.isNaN(n2)) return;
     L.strokeGap = Math.max(0, n2) || undefined;
     st.dirty = true; draw(); renderLayers(); return;
   }
-  if (k === "fillA" || k === "strokeW" || k === "radius") {
+  if (k === "fillA" || k === "strokeA" || k === "strokeW" || k === "radius") {
     const n2 = Number(el.value);
     if (el.value === "" || Number.isNaN(n2)) return;
     L[k] = k === "strokeW" ? Math.max(isLineShape(L.shape) || (L.shape === "path" && !L.closed) ? 0.5 : 0, n2) : clamp(n2, 0, 100) / 100;
@@ -2514,12 +2817,12 @@ function layerAction(a) {
   if (a === "bake") { bakeLayer(L); return; }
   if (a === "bakewarp") { bakeWarp(selObj()); return; }
   if (a === "unwarp") { pushUndo(true); delete L.warp; st.dirty = true; delete $('[data-c="lyinsp"]').dataset.for; refresh(); return; }
-  if (a === "ruleadd" || a === "ruledel") { // 大きさを変える条件を足す / 消す
+  if (a === "ruleadd" || a === "ruledel") {
     const btn = document.activeElement?.closest?.("[data-la]") || null;
     pushUndo(true);
     const c = cropOf(L), i = Number(btn?.dataset.i ?? -1);
     setLayerCrop(L, { rules: a === "ruleadd" ? addRule(c.rules) : (c.rules || []).filter((_, j) => j !== i) });
-    delete $('[data-c="lyinsp"]').dataset.for; // 欄の数が変わるので作り直す
+    delete $('[data-c="lyinsp"]').dataset.for;
     renderLayerInsp();
     draw();
     return;
@@ -2534,7 +2837,7 @@ function layerAction(a) {
     return;
   }
   pushUndo(true);
-  const { w: cw, h: ch } = cropOf(L); // 切り取ったときは、切り取った範囲の大きさで
+  const { w: cw, h: ch } = cropOf(L);
   if (a === "fit" || a === "cover") {
     const k = (a === "fit" ? Math.min : Math.max)(st.W / cw, st.H / ch);
     L.w = r3(cw * k); L.h = r3(ch * k); L.cx = st.W / 2; L.cy = st.H / 2; L.rot = 0;
@@ -2542,7 +2845,6 @@ function layerAction(a) {
   st.dirty = true;
   refresh();
 }
-// 処理を適用: 切り抜き(範囲・形・ぼかし)とふち取りを、画像の画素にする(レイヤーの見た目はそのまま。元に戻せる)
 function bakeLayer(L) {
   if (!L || L.kind !== "image" || (!L.crop && !olOf(L) && !olInOf(L) && !(adjActive(L.adj, L.asel) && !L.adjOff))) { ctx.notify(T("適用する処理がありません"), "info"); return; }
   endBg();
@@ -2557,7 +2859,7 @@ function bakeLayer(L) {
   drawImageLocal(g, L);
   const oli = layerInner(L);
   if (oli) g.drawImage(oli.cv, oli.x, oli.y, oli.w, oli.h);
-  pushUndo(true); // 元に戻すと、前の画素・切り抜き・ふち取りに戻る
+  pushUndo(true);
   const sx = L.w / c.w, sy = L.h / c.h, a = ((L.rot || 0) * Math.PI) / 180;
   const dx = (x0 + W2 / 2 - (c.x + c.w / 2)) * sx, dy = (y0 + H2 / 2 - (c.y + c.h / 2)) * sy;
   L.cx += dx * Math.cos(a) - dy * Math.sin(a);
@@ -2565,21 +2867,20 @@ function bakeLayer(L) {
   L.w = W2 * sx; L.h = H2 * sy;
   L.cv = out; L.orig = copyCanvas(out); L.paint = canvasOf(W2, H2);
   delete L.crop; delete L.ol;
-  if (!L.adjOff) { delete L.adj; delete L.adjBase; delete L.adjName; delete L.adjK; delete L.asel; } // 補正・範囲を選ぶも画素に入った(使わない設定の補正は、値をそのまま残す)
+  if (!L.adjOff) { delete L.adj; delete L.adjBase; delete L.adjName; delete L.adjK; delete L.asel; }
   st.pxv = (st.pxv || 0) + 1;
   st.dirty = true;
   delete $('[data-c="lyinsp"]').dataset.for;
   refresh();
   ctx.notify(T("切り抜き・ふち取りを画像に適用しました(元に戻せます)"), "info");
 }
-// 変形を適用: ゆがんだ形を画像の画素にして、ふつうの四角いレイヤーに戻す(元に戻せる)
 function bakeWarp(L) {
   if (!L || L.kind !== "image" || !L.warp) { ctx.notify(T("適用する変形がありません"), "info"); return; }
   endBg();
   const src = layerPixels(L), q = warpQuad(L);
   const xs = q.map((p) => p[0]), ys = q.map((p) => p[1]);
   const x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
-  let s = Math.max(src.width / L.w, src.height / L.h); // 元の画素の細かさを保つ
+  let s = Math.max(src.width / L.w, src.height / L.h);
   const lim = 8192 / Math.max(1e-6, x1 - x0, y1 - y0);
   s = Math.min(s, lim);
   const W2 = Math.max(1, Math.ceil((x1 - x0) * s)), H2 = Math.max(1, Math.ceil((y1 - y0) * s));
@@ -2589,7 +2890,7 @@ function bakeWarp(L) {
   g.translate(-x0, -y0);
   drawWarped(g, src, q, 0.6 / s);
   pushUndo(true);
-  const a = ((L.rot || 0) * Math.PI) / 180, dx = (x0 + x1) / 2, dy = (y0 + y1) / 2; // 新しい中心(回す前の座標)
+  const a = ((L.rot || 0) * Math.PI) / 180, dx = (x0 + x1) / 2, dy = (y0 + y1) / 2;
   L.cx += dx * Math.cos(a) - dy * Math.sin(a);
   L.cy += dx * Math.sin(a) + dy * Math.cos(a);
   L.w = x1 - x0; L.h = y1 - y0;
@@ -2601,7 +2902,6 @@ function bakeWarp(L) {
   refresh();
   ctx.notify(T("変形を画像に適用しました(元に戻せます)"), "info");
 }
-// 並べ替え・複製・消す(選んだレイヤー)
 function layerOp(op) {
   if (op === "lock") { toggleLock(); return; }
   if (op === "group" || op === "ungroup") { groupSel(op === "group"); return; }
@@ -2621,7 +2921,7 @@ function layerOp(op) {
     arr.splice(i, 0, l);
     const c = l.kind === "image"
       ? { ...l, id: tuid++, cv: copyCanvas(l.cv), orig: copyCanvas(l.orig), paint: canvasOf(l.cv.width, l.cv.height), name: T("{0} のコピー", l.name) }
-      : { ...JSON.parse(JSON.stringify(l)), id: tuid++ }; // 複製は同じ所に(ずらさない)
+      : { ...JSON.parse(JSON.stringify(l)), id: tuid++ };
     c.locked = undefined;
     arr.splice(i + 1, 0, c);
     selectLayer(c);
@@ -2632,7 +2932,6 @@ function layerOp(op) {
   st.dirty = true;
   refresh();
 }
-// 複数(グループ)の並べ替え・複製・消す: ひとかたまりで動かす
 function multiOp(op) {
   const list = selList();
   if (!list.length || st.busy) return;
@@ -2652,7 +2951,6 @@ function multiOp(op) {
   st.dirty = true;
   refresh();
 }
-// 一覧のドラッグで並べ替え(上の行ほど前)
 function moveLayer(id, targetId, after) {
   const from = st.layers.findIndex((l) => l.id === id);
   if (from < 0 || id === targetId) return;
@@ -2660,12 +2958,10 @@ function moveLayer(id, targetId, after) {
   const [l] = st.layers.splice(from, 1);
   let to = st.layers.findIndex((x) => x.id === targetId);
   if (to < 0) { st.layers.splice(from, 0, l); return; }
-  // 一覧は上が前(配列の後ろ)。行の上半分に落とすとその行より前、下半分なら後ろ
   st.layers.splice(after ? to : to + 1, 0, l);
   st.dirty = true;
   refresh();
 }
-// 画面の点にあるレイヤー(上から。透明な所は通す)
 function layerAt(sx, sy) {
   const d = toDoc(sx, sy);
   for (let i = st.layers.length - 1; i >= 0; i--) {
@@ -2678,7 +2974,6 @@ function layerAt(sx, sy) {
   }
   return null;
 }
-// d(キャンバスの点)がそのレイヤーの見えている所か
 function hitOne(l, d) {
   const { k } = st.view;
   {
@@ -2689,7 +2984,6 @@ function hitOne(l, d) {
       return Math.abs(lx) <= L.w / 2 && Math.abs(ly) <= L.h / 2;
     }
     if (l.kind === "shape") {
-      // 回した枠の中(線は細いので、つかみやすく少し広げる)
       const dx = d.x - l.cx, dy = d.y - l.cy, a = (-(l.rot || 0) * Math.PI) / 180;
       const lx = dx * Math.cos(a) - dy * Math.sin(a), ly = dx * Math.sin(a) + dy * Math.cos(a), pad = 6 / k;
       return Math.abs(lx) <= l.w / 2 + pad && Math.abs(ly) <= Math.max(l.h / 2, (l.strokeW || 0) / 2) + pad;
@@ -2701,7 +2995,6 @@ function hitOne(l, d) {
     } catch { return true; }
   }
 }
-// 選んだ画像のバウンディングボックス(「↖ 選択」のとき)
 function placeImageBox() {
   const box = $('[data-c="ibox"]');
   if (!box.firstChild) box.innerHTML = bboxHtml("all");
@@ -2723,7 +3016,6 @@ function placeImageBox() {
   });
   placeWarpHandles(box, L, k);
 }
-// ゆがんだレイヤー: 枠の角・辺の点(と回転の丸)を、ゆがんだ四角の角・辺の真ん中に置く。ゆがみが無ければ元の位置に戻す
 function placeWarpHandles(box, L, k) {
   const bb = box.querySelector(".bb");
   if (!bb) return;
@@ -2745,15 +3037,13 @@ function placeWarpHandles(box, L, k) {
   const col = getComputedStyle(bb.querySelector(".bb-nw") || bb).borderTopColor || "#4f8bff";
   sv.innerHTML = `<polygon points="${q.map((p) => p.join(",")).join(" ")}" fill="none" stroke="${col}" stroke-width="1.5"/>`;
 }
-// ---------------------------------------------------------------- 吸い付き(スナップ): キャンバスの端・真ん中と、ほかのレイヤーの端・真ん中にそろえる
 const SNAP_LS = "cca_generator.imgedit.snap";
 function loadSnap() { try { return localStorage.getItem(SNAP_LS) !== "0"; } catch { return true; } }
 function setSnap(on) {
   st.snap = !!on;
-  try { localStorage.setItem(SNAP_LS, st.snap ? "1" : "0"); } catch { /* 覚えなくてもよい */ }
+  try { localStorage.setItem(SNAP_LS, st.snap ? "1" : "0"); } catch { }
   $('[data-c="snap"]')?.classList.toggle("on", st.snap);
 }
-// レイヤーの、画面に沿った外側の枠(画面の px。回したレイヤーは回した後の外側)
 function objScreenBounds(l) {
   const cr = $(".stage > canvas").getBoundingClientRect(), { k, ox, oy } = st.view;
   let cx, cy, w, h;
@@ -2768,18 +3058,16 @@ function snapTargets(skip) {
   for (const l of st.layers) if (l !== skip && !l.hidden) rects.push(objScreenBounds(l));
   return snapLines(rects);
 }
-// ドラッグの結果を寄せる(動かす: いつも。大きさ: 回していないとき。回転・折り返す幅は寄せない)
 function snapRes(res, ev, box0, lines, rot, resize = true) {
   let g = null;
   if (st.snap && !ev?.altKey && res.rot == null) {
     if (res.dx != null) { const m = snapMove(box0, res.dx, res.dy, lines); res = { dx: m.dx, dy: m.dy }; g = m; }
     else if (resize && res.c && Math.abs(rot || 0) < 0.01) { const m = snapResize(res, box0, lines); res = m.res; g = m; }
-    else if (resize && !res.c && res.handle && Math.abs(rot || 0) < 0.01) { const m = snapAnchorResize(res, box0, lines); res = m.res; g = m; } // 反対側を止めた大きさ変更
+    else if (resize && !res.c && res.handle && Math.abs(rot || 0) < 0.01) { const m = snapAnchorResize(res, box0, lines); res = m.res; g = m; }
   }
   showSnapGuides($(".stage"), g && (g.gx.length || g.gy.length) ? g : null);
   return res;
 }
-// 反対側(対角)の辺・角を止めて広げるとき、動かしている辺・角を線にそろえる
 function snapAnchorResize(res, b, L) {
   const h = res.handle, T = WARP_SNAP, W = b.x1 - b.x0, H = b.y1 - b.y0;
   const pick = (v, ts) => { let r = null; for (const t of ts) { const d = t - v; if (Math.abs(d) <= T && (!r || Math.abs(d) < Math.abs(r.d))) r = { d, at: t }; } return r; };
@@ -2797,7 +3085,6 @@ function snapAnchorResize(res, b, L) {
   }
   return { res, gx: [], gy: [] };
 }
-// Ctrl + 辺・角ドラッグ: その辺(両端の角)・その角を自由に動かして、四角をゆがめる(画像レイヤー。Alt でスナップなし)
 function startWarpDrag(e, L, h) {
   e.preventDefault();
   e.stopPropagation();
@@ -2806,7 +3093,7 @@ function startWarpDrag(e, L, h) {
   const idx = { n: [0, 1], e: [1, 2], s: [3, 2], w: [0, 3], nw: [0], ne: [1], se: [2], sw: [3] }[h];
   const q0 = warpQuad({ ...L, warp: w0 }), lines = snapTargets(L);
   const cr = $(".stage > canvas").getBoundingClientRect(), { ox, oy } = st.view;
-  const scr = (p) => [cr.left + ox + (L.cx + p[0] * ca - p[1] * sa) * k, cr.top + oy + (L.cy + p[0] * sa + p[1] * ca) * k]; // レイヤーの点 → 画面の px
+  const scr = (p) => [cr.left + ox + (L.cx + p[0] * ca - p[1] * sa) * k, cr.top + oy + (L.cy + p[0] * sa + p[1] * ca) * k];
   const near = (vals, targets, d0) => { let b = null; for (const v of vals) for (const t of targets) { const d = t - v; if (Math.abs(d) <= WARP_SNAP && (!b || Math.abs(d) < Math.abs(b.d))) b = { d, at: t }; } return b ? { d: b.d, at: b.at } : { d: 0, at: null }; };
   const x0 = e.clientX, y0 = e.clientY;
   let pushed = false;
@@ -2857,7 +3144,6 @@ function startImageDrag(e) {
       else if (res.h != null) {
         L.cx = r1(L0.cx + (res.dcx || 0) / k); L.cy = r1(L0.cy + (res.dcy || 0) / k);
         L.h = Math.max(1, res.h / k); if (ev?.shiftKey) L.w = (L0.w * L.h) / L0.h;
-        // 線・矢印は、上下の辺で太さを変える
         if (L.kind === "shape" && (L.shape === "line" || L.shape === "arrow")) L.strokeW = r1(Math.max(0.5, (L0.strokeW || 1) * (L.h / Math.max(1, L0.h))));
       }
       st.dirty = true;
@@ -2869,20 +3155,18 @@ function startImageDrag(e) {
 }
 const r1 = (v) => Math.round(v * 10) / 10;
 
-// ---------------------------------------------------------------- 書き出しの設定(形式・画質・背景・ファイル名)
 const OUT_LS = "cca_generator.imgedit.out";
 function loadOut() {
-  try { const o = JSON.parse(localStorage.getItem(OUT_LS) || "{}"); if (o && typeof o === "object") Object.assign(st.out, { fmt: o.fmt, q: o.q, bg: o.bg, color: o.color }); } catch { /* 既定のまま */ }
+  try { const o = JSON.parse(localStorage.getItem(OUT_LS) || "{}"); if (o && typeof o === "object") Object.assign(st.out, { fmt: o.fmt, q: o.q, bg: o.bg, color: o.color }); } catch { }
   if (!["png", "jpeg", "webp", "pdf"].includes(st.out.fmt)) st.out.fmt = "png";
   if (!["transparent", "white", "black", "color"].includes(st.out.bg)) st.out.bg = "transparent";
   st.out.q = clamp(Number(st.out.q) || 92, 1, 100);
   if (!/^#[0-9a-f]{6}$/i.test(st.out.color || "")) st.out.color = "#ffffff";
 }
 function saveOut() {
-  try { localStorage.setItem(OUT_LS, JSON.stringify({ fmt: st.out.fmt, q: st.out.q, bg: st.out.bg, color: st.out.color })); } catch { /* 覚えなくてもよい */ }
+  try { localStorage.setItem(OUT_LS, JSON.stringify({ fmt: st.out.fmt, q: st.out.q, bg: st.out.bg, color: st.out.color })); } catch { }
 }
 const defaultOutName = () => `${stem(st.source || st.name || "image")}_edit`;
-// ファイル名(拡張子なし)。空なら「元の名前_edit」
 function outName() {
   const n = String(st.out.name || "").trim().replace(/\.(png|jpe?g|webp|pdf)$/i, "").replace(/[\\/:*?"<>|\x00-\x1f]/g, "_").trim();
   return n || defaultOutName();
@@ -2911,7 +3195,6 @@ function onOutInput(e) {
   refreshOut();
   draw();
 }
-// 書き出す画像(Blob)と拡張子。fmt を渡すとその形式で(入力画像1に使うときは PNG)
 async function exportBlob(fmt = st.out.fmt) {
   const c = renderComposite();
   if (fmt === "pdf") return { blob: await canvasToPdf(c, clamp(st.out.q, 1, 100)), ext: "pdf", name: outName() };
@@ -2920,8 +3203,6 @@ async function exportBlob(fmt = st.out.fmt) {
   return { blob, ext: fmt === "jpeg" ? "jpg" : fmt, name: outName() };
 }
 
-// ---------------------------------------------------------------- キャンバスの大きさ(リサイズ・トリミング)
-// キャンバスを (x0, y0) から W2 × H2 にする(置いたレイヤーは動かさない。文字はキャンバスに対しての値なので計算し直す)
 function setCanvasRect(x0, y0, W2, H2) {
   W2 = Math.max(1, Math.round(W2)); H2 = Math.max(1, Math.round(H2));
   const W = st.W, H = st.H;
@@ -2950,7 +3231,6 @@ function resizeCanvas(W2, H2) {
   refresh();
   ctx.notify(T("キャンバスを {0} × {1} にしました(元に戻せます)", W2, H2), "info");
 }
-// 置いたレイヤー(見えているレイヤー)がすべて入る範囲
 function contentBox() {
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   const add = (x, y) => { x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y); };
@@ -2969,7 +3249,6 @@ function refreshCanvasUi() {
   if (!sec) return;
   $('[data-c="cvinfo"]').textContent = st.layers.length ? T("今の大きさ: {0} × {1} px", st.W, st.H) : "";
   for (const k of ["w", "h"]) { const el = $(`[data-cv="${k}"]`); if (el !== document.activeElement) el.value = k === "w" ? st.W || "" : st.H || ""; }
-  // 枠の強調表示の欄(data-fh)は画像が無くても使え、押せるかどうかは cca_framehl.js が決める
   for (const el of sec.querySelectorAll("button, input:not([data-fh]), select")) el.disabled = !st.layers.length || st.busy;
   $('[data-c="cropbar"]').hidden = !st.crop;
   $('[data-ca="crop"]').classList.toggle("on", !!st.crop);
@@ -2982,7 +3261,6 @@ function cropRatio() {
   const [a, b] = v.split(":").map(Number);
   return a / b;
 }
-// 比率に合わせる(真ん中はそのまま)
 function fitCropRatio(c) {
   const r = cropRatio();
   if (!r) return c;
@@ -3004,7 +3282,6 @@ function endCrop(apply) {
   if (apply && c) {
     const x = Math.round(c.x), y = Math.round(c.y), w = Math.max(1, Math.round(c.w)), h = Math.max(1, Math.round(c.h));
     if (x !== 0 || y !== 0 || w !== st.W || h !== st.H) {
-      // 範囲を切り抜いて、新しい 1 枚の画像にする(今のレイヤーを重ねた見た目の、範囲の中だけ。透明はそのまま)。元に戻せる
       pushUndo(true);
       const cut = canvasOf(w, h);
       drawLayers(cut.getContext("2d"), 1, -x, -y, false);
@@ -3028,7 +3305,6 @@ function placeCropBox() {
   Object.assign(box.style, { display: "block", left: `${ox + c.x * k}px`, top: `${oy + c.y * k}px`, width: `${c.w * k}px`, height: `${c.h * k}px` });
   box.querySelector(".cdim").textContent = `${Math.round(c.w)} × ${Math.round(c.h)}`;
 }
-// トリミングの枠のドラッグ(角・辺は、その辺だけが動く。比率があれば合わせる)
 function startCropDrag(e) {
   const c0 = { ...st.crop }, h = e.target.dataset?.h || "move", k = st.view.k;
   e.preventDefault();
@@ -3047,7 +3323,6 @@ function startCropDrag(e) {
       if (hh < 1) { if (h.includes("n")) y += hh - 1; hh = 1; }
       const r = cropRatio() || (ev.shiftKey ? c0.w / c0.h : 0);
       if (r) {
-        // 比率: 動かした向きに合わせ、反対側の角(辺)は動かさない
         if (h === "n" || h === "s") { const nw = hh * r; x += (w - nw) / 2; w = nw; }
         else if (h === "e" || h === "w") { const nh = w / r; y += (hh - nh) / 2; hh = nh; }
         else {
@@ -3108,14 +3383,12 @@ function canvasAction(a) {
   }
 }
 
-// ---------------------------------------------------------------- 文字(動画編集と同じ項目・同じテンプレート)
 const measureG = document.createElement("canvas").getContext("2d");
 let tuid = 1;
 function textFont(t, px) {
   const c = fontApi.css(t.font || fontApi.defaultKey?.() || "");
   return `${c.fontStyle || "normal"} ${c.fontWeight || 700} ${px}px ${c.fontFamily || '"Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif'}`;
 }
-// キャンバスの大きさでの並び(文字の大きさはキャンバスの高さに対して、折り返す幅はキャンバスの幅に対して)
 function layoutOf(t) {
   const W = st.W, H = st.H, px = Math.max(4, (t.size || 0.08) * H);
   const font = textFont(t, px);
@@ -3129,7 +3402,6 @@ function newText(x = 0.5, y = 0.5) {
   const style = last ? Object.fromEntries(STYLE_KEYS.filter((k) => last[k] != null).map((k) => [k, last[k]])) : {};
   return { id: tuid++, kind: "text", text: T("テキスト"), size: 0.08, color: "#ffffff", stroke: "#000000", strokeWidth: 0.08, bg: "#000000", bgAlpha: 0, rot: 0, opacity: 1, wrap: 0, ...style, x, y };
 }
-// 文字の量に合わせて、画面(90%)に収まるまで文字を小さくする(横は折り返す)
 function fitTextToCanvas(t) {
   const lim = 0.9, minSize = 0.012;
   t.wrap = 0;
@@ -3146,7 +3418,7 @@ function pasteTextLayer(text) {
   pushUndo(true);
   const t = newText(0.5, 0.5);
   t.text = text.slice(0, 2000);
-  fitTextToCanvas(t); // 量が多いときは、画面に収まる大きさにする
+  fitTextToCanvas(t);
   st.layers.push(t);
   st.tsel = t.id; st.isel = null; st.msel = [];
   st.tool = "select";
@@ -3161,18 +3433,16 @@ function addText(x, y) {
   const t = newText(x, y);
   st.layers.push(t);
   st.tsel = t.id; st.isel = null; st.msel = [];
-  st.tool = "select"; // 置いたら「↖ 選択」に戻る(続けて文字を打てるように、右の欄を選んだ状態に)
+  st.tool = "select";
   st.dirty = true;
   refresh();
   setTimeout(() => { const ta = $('[data-c="txinsp"] [data-k="text"]'); ta?.focus(); ta?.select(); }, 0);
 }
-// 文字を、作業する画像に描き込む(元に戻せる)。画像の向き・大きさに合わせて描く
 function flattenTexts(quiet = false) {
   if (!st.texts.length) return false;
   endBg();
   let A = activeImg();
   if (!A) {
-    // 画像が無ければ、キャンバスの大きさの透明な画像を作って描き込む
     pushUndo(true);
     A = imageLayer(canvasOf(st.W, st.H), T("文字"), st.W / 2, st.H / 2, st.W, st.H);
     st.layers.unshift(A);
@@ -3183,7 +3453,6 @@ function flattenTexts(quiet = false) {
   for (const t of st.texts) {
     const L = layoutOf(t);
     g.save();
-    // キャンバス → 画像の画素
     const cc = cropOf(A);
     g.translate(cc.x + cc.w / 2, cc.y + cc.h / 2);
     g.scale(cc.w / A.w, cc.h / A.h);
@@ -3202,11 +3471,10 @@ function flattenTexts(quiet = false) {
   if (!quiet) ctx.notify("文字を画像に描き込みました(元に戻すで取り消せます)", "info");
   return true;
 }
-// コピー・切り取り(Ctrl+C / X)・貼り付け(Ctrl+V)。動画編集の文字とも行き来できる
 function copyText(cut = false) {
   const t = selText();
   if (!t) return false;
-  clipboard.set({ type: "text", from: "img", text: pickText(t), full: JSON.parse(JSON.stringify(t)) }); // full: この画面に貼るときは、合成・ふち取りなども同じに
+  clipboard.set({ type: "text", from: "img", text: pickText(t), full: JSON.parse(JSON.stringify(t)) });
   if (cut) textAction("del");
   ctx.notify(cut ? "切り取りました(Ctrl+V で貼り付け)" : "コピーしました(Ctrl+V で貼り付け)", "info");
   return true;
@@ -3217,18 +3485,16 @@ function pasteText() {
   if (!src || !st.layers.length || st.busy) return false;
   endBg();
   pushUndo(true);
-  // 同じ画面からなら、元と全く同じ位置・設定で
   const t = c.from === "img" && c.full ? { ...JSON.parse(JSON.stringify(c.full)), id: tuid++, kind: "text" } : { ...newText(), ...src, id: tuid++, kind: "text" };
-  delete t.gid; // 1 つだけ貼るときは、元のグループには入れない
+  delete t.gid;
   st.layers.push(t);
   st.tsel = t.id; st.isel = null; st.msel = [];
-  st.tool = "select"; // 貼り付けたあとは「選択」(文字を置く状態にしない)
+  st.tool = "select";
   st.dirty = true;
   refresh();
   ctx.notify("貼り付けました", "info");
   return true;
 }
-// 画面の点(キャンバスの中の px)にある文字(上のものから)
 function textAt(sx, sy) {
   if (!st.layers.length) return null;
   const { k, ox, oy } = st.view;
@@ -3243,7 +3509,6 @@ function textAt(sx, sy) {
   }
   return null;
 }
-// 選んだ文字のバウンディングボックス(「T 文字」ツールのとき)
 function placeTextBox() {
   const box = $('[data-c="tbox"]');
   const t = selText();
@@ -3268,7 +3533,7 @@ function startTextDrag(e) {
     cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: box.offsetWidth, h: box.offsetHeight, rot: t.rot || 0, handle: e.target.dataset?.h || "move",
     onMove: (res, ev) => {
       if (!pushed) { pushUndo(true); pushed = true; st.dirty = true; }
-      if (res.w == null) res = snapRes(res, ev, box0, lines, t0.rot); // 折り返す幅は寄せない
+      if (res.w == null) res = snapRes(res, ev, box0, lines, t0.rot);
       if (res.dx != null) { t.x = r3(clamp(t0.x + res.dx / (W * k), -0.5, 1.5)); t.y = r3(clamp(t0.y + res.dy / (H * k), -0.5, 1.5)); }
       else if (res.rot != null) t.rot = res.rot;
       else if (res.k != null) { t.size = r3(clamp(t0.size * res.k, 0.005, 1)); t.x = r3(t0.x + (res.dcx || 0) / (W * k)); t.y = r3(t0.y + (res.dcy || 0) / (H * k)); }
@@ -3280,12 +3545,11 @@ function startTextDrag(e) {
   });
 }
 const r3 = (v) => Math.round(v * 1000) / 1000;
-const r6 = (v) => Math.round(v * 1e6) / 1e6; // 方向キーで 1px ずつ動かすとき(割合の位置)
+const r6 = (v) => Math.round(v * 1e6) / 1e6;
 function renderTextList() {
   const el = $('[data-c="tlist"]');
   el.innerHTML = st.texts.map((t) => `<button data-tid="${t.id}" class="${t.id === st.tsel ? "on" : ""}" title="${esc(t.text)}">T ${esc(String(t.text).split("\n")[0].slice(0, 14) || "…")}</button>`).join("");
 }
-// 右の欄(文字): 動画編集と同じまとまり(メイン・縁・背景)+ 位置
 function renderTextInsp() {
   const box = $('[data-c="txinsp"]');
   const t = selText();
@@ -3294,7 +3558,7 @@ function renderTextInsp() {
   box.dataset.for = String(t.id);
   const open = (c) => st.secOpen[c] ?? true;
   box.innerHTML = textSectionsHtml(t, {
-    fontOptions: (cur) => fontApi.options(cur), tplHtml: tplHtml(), size: t.size, open, sizeLabel: "文字の大きさ(%)",
+    fontOptions: (cur) => fontApi.options(cur), tplHtml: tplHtml(), size: t.size, open, sizeLabel: "文字の大きさ(%)", swap: true,
     fontButtons: `<div class="row" style="margin-top:4px"><button data-ta="gfont">${esc(T("＋ Google Fonts から追加"))}</button><button data-ta="fontre" title="${esc(T("フォントの一覧を読み直す"))}">🔄</button></div>`,
   }) + tsec("pos", T("位置・回転・不透明度"), `${tnum("x", "位置 横(%)", r3(t.x * 100), -100, 200, 0.5)}${tnum("y", "位置 縦(%)", r3(t.y * 100), -100, 200, 0.5)}
       ${tnum("rot", "回転(度)", r3(t.rot || 0), -3600, 3600, 1)}${tnum("opacity", "不透明度(%)", r3((t.opacity ?? 1) * 100), 0, 100, 1)}
@@ -3308,9 +3572,8 @@ function syncTextInsp() {
   if (!t) return;
   for (const el of $('[data-c="txinsp"]').querySelectorAll("[data-k]")) if (el !== document.activeElement) setTextField(el, t);
 }
-// テンプレート(動画編集と同じ: おすすめ ★ と保存したもの)
 async function loadStyles() {
-  try { const r = await api.fetchApi("/cca_generator/videoedit/styles", { cache: "no-store" }); if (r.ok) st.styles = await r.json(); } catch { /* 無くても文字は入れられる */ }
+  try { const r = await api.fetchApi("/cca_generator/videoedit/styles", { cache: "no-store" }); if (r.ok) st.styles = await r.json(); } catch { }
   if (!st.styles) st.styles = { builtin: [], user: [], hidden: [] };
   delete $('[data-c="txinsp"]').dataset.for;
   renderTextInsp();
@@ -3344,8 +3607,18 @@ async function textAction(a, btn) {
     if (a === "gfont") { fontApi.google(); return; }
     if (a === "fontre") { btn.disabled = true; await fontApi.load(true); btn.disabled = false; delete $('[data-c="txinsp"]').dataset.for; renderTextInsp(); return; }
     if (!t) return;
-    if (a === "dup") { pushUndo(true); const c = { ...JSON.parse(JSON.stringify(t)), id: tuid++ }; st.layers.splice(st.layers.indexOf(t) + 1, 0, c); st.tsel = c.id; } // 複製は同じ所に
+    if (a === "dup") { pushUndo(true); const c = { ...JSON.parse(JSON.stringify(t)), id: tuid++ }; st.layers.splice(st.layers.indexOf(t) + 1, 0, c); st.tsel = c.id; }
     else if (a === "del") { if (t.locked) { lockedNotify(); return; } pushUndo(true); st.layers = st.layers.filter((x) => x !== t); st.tsel = null; }
+    else if (a === "swapcol") {
+      // the text color and the outline color trade places, with their opacity (RGBA)
+      if (t.locked) { lockedNotify(); return; }
+      pushUndo(true);
+      const c = t.color || "#ffffff", ca = t.colorA ?? 1;
+      t.color = t.stroke || "#000000"; t.colorA = t.strokeAlpha ?? 1;
+      t.stroke = c; t.strokeAlpha = ca;
+      st.dirty = true;
+      delete $('[data-c="txinsp"]').dataset.for;
+    }
     else if (a === "tplsave") {
       const name = (prompt("テンプレートの名前", "") || "").trim();
       if (!name) return;
@@ -3381,7 +3654,6 @@ function onTextInput(e) {
   }
   const k = el.dataset.k;
   if (!k) return;
-  // 1 つの欄を打っている間は 1 回で元に戻せるように、最初の変更のときだけ覚える
   if (st.tEditEl !== el) { pushUndo(true); st.tEditEl = el; }
   if (k === "rot") { const n = Number(el.value); if (el.value === "" || Number.isNaN(n)) return; t.rot = clamp(n, -3600, 3600); }
   else if (!applyTextField(t, k, el)) return;
@@ -3391,22 +3663,17 @@ function onTextInput(e) {
   $('[data-c="txflat"]').disabled = !st.texts.length;
 }
 
-// ---------------------------------------------------------------- ツール
-// 点と点の間も途切れないように、半径の半分ごとに丸を置く
 function strokePoints(a, b, r, fn, pa = 1, pb = 1) {
   const d = Math.hypot(b.x - a.x, b.y - a.y);
   const n = Math.max(1, Math.ceil(d / Math.max(1, (r * Math.min(pa, pb)) / 4)));
   for (let i = 1; i <= n; i++) fn(a.x + ((b.x - a.x) * i) / n, a.y + ((b.y - a.y) * i) / n, pa + ((pb - pa) * i) / n);
 }
 const BRUSH_TOOLS = ["erase", "restore", "remove", "rmerase", "mosaic", "paint"];
-// ペンタブモード: ペンの筆圧(0〜1)。マウス・ペンタブモードでないときは 1
 const penP = (e) => (st.pen && e?.pointerType === "pen" ? clamp(Number(e.pressure) || 0, 0.05, 1) : 1);
-// モザイクの元: 画像全体をモザイク(またはぼかし)にした写し。マス目は画像の左上から並べる(何回なぞってもマスがずれない)
 function mosaicData(img, mode, size) {
   const w = img.width, h = img.height;
   const n = Math.max(2, Math.round(size));
   if (mode === "blur") {
-    // 端が透けないように、まわりを端の色でのばしてからぼかす
     const p = Math.ceil(n * 3);
     const big = canvasOf(w + p * 2, h + p * 2), g = big.getContext("2d");
     g.drawImage(img, p, p);
@@ -3418,7 +3685,6 @@ function mosaicData(img, mode, size) {
     o.filter = `blur(${n}px)`;
     if (o.filter && o.filter !== "none") o.drawImage(big, -p, -p);
     else {
-      // filter が使えないブラウザ: 縮めて広げる(ぼかしの代わり)
       const sw = Math.max(1, Math.round((w + p * 2) / n)), sh = Math.max(1, Math.round((h + p * 2) / n));
       const sm = canvasOf(sw, sh), sg = sm.getContext("2d");
       sg.imageSmoothingQuality = "high";
@@ -3435,7 +3701,6 @@ function mosaicData(img, mode, size) {
     const ye = Math.min(h, by + n);
     for (let bx = 0; bx < w; bx += n) {
       const xe = Math.min(w, bx + n);
-      // 透明度で重みを付けて平均する(透明な所の色が混ざって黒ずまないように)
       let r = 0, gg = 0, b = 0, a = 0, cnt = 0;
       for (let y = by; y < ye; y++) {
         for (let x = bx, i = (y * w + bx) * 4; x < xe; x++, i += 4) {
@@ -3451,14 +3716,11 @@ function mosaicData(img, mode, size) {
   }
   return out;
 }
-// 消しゴム・戻すブラシ・モザイク: なぞった形(1 回なぞる間の分)を別の板に描き、なぞり始めの画像に「形 × アルファ値」で掛ける。
-// 1 回なぞる間は重ねても濃くならない。もう一度なぞると、そこからさらに掛かる
 function strokeBegin() {
   const w = st.img.width, h = st.img.height;
-  // ブラシ: お絵描きは選んだブラシ。消しゴム・戻すブラシ・モザイクは丸いブラシ(太さ・アルファ値・硬さ・筆圧で変えるもの)
   const B = st.tool === "paint" ? curBrush() : { shape: "round", size: st.brush, opacity: clamp(st.balpha, 1, 100), flow: 100, hardness: clamp(st.bhard, 0, 100), spacing: 10, roundness: 100,
     angle: 0, follow: false, sizeJit: 0, angleJit: 0, scatter: 0, texture: "none", texAmt: 0, pSize: st.penWhat !== "alpha", pOpacity: st.penWhat !== "size", minSize: 5, smooth: 0 };
-  st.stroke = { base: st.img.getContext("2d").getImageData(0, 0, w, h), eng: newStroke(w, h, B), erase: st.tool === "paint" && (st.pErase || st._penTip) }; // お絵描きの消しゴム(ボタン・ペンの消しゴム側)
+  st.stroke = { base: st.img.getContext("2d").getImageData(0, 0, w, h), eng: newStroke(w, h, B), erase: st.tool === "paint" && (st.pErase || st._penTip) };
   if (st.tool === "paint") st.stroke.color = (String(st.bcolor).replace("#", "").match(/[0-9a-f]{2}/gi) || ["22", "22", "22"]).slice(0, 3).map((x) => parseInt(x, 16));
   if (st.tool === "restore" && st._origOf !== st.orig) {
     st._origOf = st.orig;
@@ -3477,7 +3739,7 @@ function strokeApply() {
   if (x1 <= x0 || y1 <= y0) return;
   const bw = x1 - x0, bh = y1 - y0;
   const g = st.img.getContext("2d");
-  st.pxv = (st.pxv || 0) + 1; // 画素が変わった(ふち取りを作り直す)
+  st.pxv = (st.pxv || 0) + 1;
   const out = g.getImageData(x0, y0, bw, bh);
   const d = out.data, B = S.base.data, O = (S.src || st._origData)?.data;
   const tex = E.B.texture !== "none" && E.B.texAmt > 0;
@@ -3485,10 +3747,10 @@ function strokeApply() {
   for (let yy = 0; yy < bh; yy++) {
     for (let xx = 0; xx < bw; xx++) {
       const i = (yy * bw + xx) * 4;
-      const mv = E.buf[(y0 + yy) * w + x0 + xx] * (tex ? texMul(E.B, x0 + xx, y0 + yy) : 1); // なぞった濃さ(不透明度まで)× 質感
+      const mv = E.buf[(y0 + yy) * w + x0 + xx] * (tex ? texMul(E.B, x0 + xx, y0 + yy) : 1);
       if (mv <= 0) continue;
       const j = ((y0 + yy) * w + x0 + xx) * 4;
-      if (C) { // お絵描き: なぞり始めの画像の上に、色を重ねる
+      if (C) {
         const ba = B[j + 3] / 255, na = mv + ba * (1 - mv);
         for (let c = 0; c < 3; c++) d[i + c] = Math.round((C[c] * mv + B[j + c] * ba * (1 - mv)) / na);
         d[i + 3] = Math.round(na * 255);
@@ -3496,7 +3758,6 @@ function strokeApply() {
         d[i] = B[j]; d[i + 1] = B[j + 1]; d[i + 2] = B[j + 2];
         d[i + 3] = Math.round(B[j + 3] * (1 - mv));
       } else {
-        // 透明度で重みを付けて混ぜる(透明な所の色が混ざって縁が黒くならないように)
         const ba = B[j + 3] * (1 - mv), oa = O[j + 3] * mv, na = ba + oa;
         if (na <= 0) { d[i + 3] = 0; continue; }
         for (let c = 0; c < 3; c++) d[i + c] = Math.round((B[j + c] * ba + O[j + c] * oa) / na);
@@ -3511,20 +3772,18 @@ function dab(x, y, pr = 1) {
   if (st.stroke?.eng) strokeDab(st.stroke.eng, x, y, pr);
   else if (st.tool === "remove" || st.tool === "rmerase") {
     const g = st.paint.getContext("2d");
-    g.fillStyle = "#ff3b30"; // 塗りの形だけを使う(見える色は表示のときに付ける)
-    if (st.tool === "rmerase") g.globalCompositeOperation = "destination-out"; // 塗りを消す
+    g.fillStyle = "#ff3b30";
+    if (st.tool === "rmerase") g.globalCompositeOperation = "destination-out";
     g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill();
     g.globalCompositeOperation = "source-over";
     st.paint._v = (st.paint._v || 0) + 1;
   }
 }
-// 塗りの色(パネルの「マスクを描く」と共通。このブラウザに覚える)
 export const MASK_COLOR_LS = "cca_generator.maskcolor";
 function maskColor() {
-  try { const c = localStorage.getItem(MASK_COLOR_LS); if (/^#[0-9a-f]{6}$/i.test(c || "")) return c; } catch { /* 既定の色 */ }
+  try { const c = localStorage.getItem(MASK_COLOR_LS); if (/^#[0-9a-f]{6}$/i.test(c || "")) return c; } catch { }
   return "#ff3b30";
 }
-// 塗りを今の色で描いたもの(塗り・色が変わったときだけ作り直す)
 const tint = { cv: document.createElement("canvas"), src: null, v: -1, color: "" };
 function tintedPaint() {
   const p = st.paint, color = maskColor();
@@ -3543,12 +3802,11 @@ function tintedPaint() {
   }
   return tint.cv;
 }
-// クリックした所と似た色を透明にする(つながっている所だけ / 画像全体)
 function wandAt(px, py) {
   const w = st.img.width, h = st.img.height;
   const x0 = Math.floor(px), y0 = Math.floor(py);
   if (x0 < 0 || y0 < 0 || x0 >= w || y0 >= h) return false;
-  const rg = rangeAlpha(); // 範囲を囲んでいるときは、その内側だけ
+  const rg = rangeAlpha();
   if (rg && rg[y0 * w + x0] <= 0) { ctx.notify(T("囲った範囲の中をクリックしてください"), "info"); return false; }
   const g = st.img.getContext("2d");
   const img = g.getImageData(0, 0, w, h);
@@ -3579,14 +3837,12 @@ function wandAt(px, py) {
       if (y < h - 1) stack.push(q + w);
     }
   }
-  st.img.getContext("2d").putImageData(img, 0, 0); // pushUndo で写した方に
+  st.img.getContext("2d").putImageData(img, 0, 0);
   return true;
 }
 
-// ---------------------------------------------------------------- 背景を自動で消す(ComfyUI 本体の BiRefNet)と数値での調整
 async function uploadTemp(c, name) {
   const body = new FormData();
-  // 同じ名前で上書きし合わないように、毎回ちがう名前にする(終わったら tempCleanup で消す)
   name = name.replace(/\.png$/, `_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}.png`);
   body.append("image", await toBlob(c), name);
   body.append("type", "temp");
@@ -3601,12 +3857,9 @@ async function uploadTemp(c, name) {
 function resultUrl(out, id) {
   const it = out?.outputs?.[id]?.images?.[0];
   if (!it) throw new Error("結果の画像が返ってきませんでした");
-  // 片付けで temp が空になると、次の結果が同じ名前になる → ブラウザが前の画像を出さないよう、毎回ちがう URL にする
   const q = new URLSearchParams({ filename: it.filename, subfolder: it.subfolder || "", type: it.type || "temp", t: `${Date.now()}${Math.random().toString(36).slice(2, 6)}` });
   return api.apiURL(`/view?${q}`);
 }
-// 足りない・壊れているファイルの案内。生成パネルの「見つかりません」と同じ箱を、ファイルごとにたたんで並べる
-// items: [{label, name, kind, status?: "broken", why?}]
 function showFileGuide(box, items, lead) {
   box.hidden = false;
   box.innerHTML = `<div class="lead">${esc(lead)}</div>` + items.map((x, i) => `<div data-f="${i}"></div>`).join("")
@@ -3623,7 +3876,6 @@ function showFileGuide(box, items, lead) {
     hint: "入れたら、下の「🔄 一覧を読み直す」を押してください。",
   }));
 }
-// 選んだファイルが壊れていないか調べる。壊れていれば案内に並べるもの、無ければ []
 async function brokenItems(picks) {
   const out = [];
   for (const p of picks) {
@@ -3640,8 +3892,6 @@ async function brokenItems(picks) {
   return out;
 }
 function mb(n) { return `${(Number(n) / 1048576).toFixed(1)} MB`; }
-// ---------------------------------------------------------------- 時間のかかる処理の進み具合(背景を消す・オブジェクト除去)
-// 何をしているか・進み具合のバー・経過時間・あとどのくらい(ステップの進み方か、前回かかった時間から)・中止
 const JOB_LS = "cca_generator.imgedit.jobtime.";
 const mmss = (ms) => { const t = Math.max(0, Math.round(ms / 1000)); return `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; };
 const JOB_NODE = {
@@ -3654,7 +3904,7 @@ const JOB_NODE = {
 };
 function jobStart(kind, title) {
   let prev = 0;
-  try { prev = Number(localStorage.getItem(JOB_LS + kind)) || 0; } catch { /* 覚えていなくてもよい */ }
+  try { prev = Number(localStorage.getItem(JOB_LS + kind)) || 0; } catch { }
   const j = { kind, prev, t0: performance.now(), tRun: performance.now(), waiting: false, stage: T("ファイルを確かめています…"), value: 0, max: 0, p1: null, cancel: false, timer: 0 };
   st.job = j;
   const b = $(".busy");
@@ -3669,7 +3919,6 @@ function jobStart(kind, title) {
   return j;
 }
 function jobStage(text) { if (st.job && !st.job.cancel) { st.job.stage = text; jobRender(); } }
-// runMini から来る知らせ(順番待ち・動いているノード・ステップ)
 function jobStatus(x) {
   const j = st.job;
   if (!j || j.cancel) return;
@@ -3722,19 +3971,17 @@ function jobEnd(ok) {
   const j = st.job;
   if (!j) return;
   clearInterval(j.timer);
-  if (ok) { try { localStorage.setItem(JOB_LS + j.kind, String(Math.round(performance.now() - j.tRun))); } catch { /* 覚えなくてもよい */ } }
+  if (ok) { try { localStorage.setItem(JOB_LS + j.kind, String(Math.round(performance.now() - j.tRun))); } catch { } }
   st.job = null;
   $(".busy").classList.remove("job");
 }
 const jobCancelled = () => { const e = new Error(T("中止しました")); e.cancelled = true; return e; };
-// 作業用の画像(temp/cca_edit)と、結果の画像(temp の PreviewImage)を、処理が終わるたびに消す
 function tempCleanup(out) {
   const files = st.tmpFiles.splice(0);
   for (const o of Object.values(out?.outputs || {})) for (const im of o.images || []) if ((im.type || "temp") === "temp") files.push(im);
   if (!files.length) return;
   api.fetchApi("/cca_generator/temp_cleanup", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ files }) }).catch(() => {});
 }
-// 失敗・中止の知らせ
 function jobFail(e, msg, btn) {
   if (e?.cancelled) ctx.notify(T("中止しました"), "info", btn, { toast: false });
   else ctx.notify(`${T(msg)}: ${e.message}`, "error", btn);
@@ -3750,8 +3997,7 @@ async function autoBg(btn) {
     return;
   }
   const model = models.find((m) => /birefnet/i.test(m)) || models[0];
-  const rg = rangeAlpha(); // 範囲を囲んでいるときは、その内側だけ消す
-  // ファイルを確かめている間も「処理中」にする(その間にほかの操作をさせない)
+  const rg = rangeAlpha();
   const job = jobStart("bg", T("背景を消しています(AI)"));
   const bad = await brokenItems([{ label: "背景を消すモデル", name: model, kind: "background_removal" }]);
   if (bad.length) {
@@ -3790,7 +4036,6 @@ async function autoBg(btn) {
     jobFail(e, "背景を消せませんでした", btn);
   } finally { tempCleanup(out); jobEnd(ok); busy(""); refresh(); }
 }
-// 1 列の窓の最大・最小(半径 r)。O(n)
 function slideExt(src, dst, n, stride, off, r, isMax) {
   const dq = new Int32Array(n);
   let head = 0, tail = 0;
@@ -3831,8 +4076,6 @@ function boxBlur(a, w, h, r) {
   pass(t, o, h, w, w, 1);
   return o;
 }
-// しきい値(0〜100)→ 実際に使う値。AI の値は 0 か 1 に寄っていて、そのまま使うと終わりのほうでしか変わらない。
-// そこで、「どちらとも言えない画素(0.01〜0.99)」の中の、下から thr % の位置の値にする(0 で変えない。100 でその画素をすべて消す)
 function bgThr(bg, thr) {
   const N = 1024;
   if (!bg.hist) {
@@ -3842,7 +4085,7 @@ function bgThr(bg, thr) {
     bg.hist = hist; bg.nsoft = n;
   }
   const x = clamp(thr / 100, 0, 1);
-  if (bg.nsoft < 64) return Math.min(0.99, x); // ほぼ 0 と 1 だけのときは、そのまま
+  if (bg.nsoft < 64) return Math.min(0.99, x);
   const need = bg.nsoft * x;
   let acc = 0;
   for (let b = 0; b < N; b++) { acc += bg.hist[b]; if (acc >= need) return 0.01 + ((b + 1) / N) * 0.98; }
@@ -3859,7 +4102,7 @@ function applyBg() {
   if (grow > 0) a = morph(a, w, h, grow, true);
   else if (grow < 0) a = morph(a, w, h, -grow, false);
   if (feather > 0) { a = boxBlur(a, w, h, Math.ceil(feather / 2)); a = boxBlur(a, w, h, Math.ceil(feather / 2)); }
-  if (rg && rg.length === a.length) for (let i = 0; i < a.length; i++) a[i] = 1 - rg[i] * (1 - a[i]); // 囲った範囲の外は、そのまま残す
+  if (rg && rg.length === a.length) for (let i = 0; i < a.length; i++) a[i] = 1 - rg[i] * (1 - a[i]);
   const src = base.getContext("2d").getImageData(0, 0, w, h);
   const d = src.data;
   for (let i = 0; i < w * h; i++) d[i * 4 + 3] = Math.round(d[i * 4 + 3] * Math.max(0, Math.min(1, a[i])));
@@ -3873,7 +4116,6 @@ function scheduleBg() {
   bgTimer = requestAnimationFrame(() => { applyBg(); st.dirty = true; refresh(); });
 }
 
-// ---------------------------------------------------------------- オブジェクト除去(FLUX.2 Klein 4B + オブジェクト除去 LoRA)
 function paintBox() {
   if (!st.paint) return null;
   const w = st.paint.width, h = st.paint.height;
@@ -3906,7 +4148,6 @@ function fillRm() {
     const cur = sel.value;
     sel.innerHTML = lists[k].length ? lists[k].map((f) => `<option value="${esc(f)}">${esc(f)}</option>`).join("")
       : `<option value="">${esc(T("(見つかりません)"))}</option>`;
-    // 自分で選んだものはそのまま。そうでなければ一覧の先頭(おすすめの順)。壊れたファイルの代わりを入れたときに、代わりの方へ移る
     if (lists[k].includes(cur) && sel.dataset.user === "1") sel.value = cur;
     else sel.dataset.user = "";
   }
@@ -3914,7 +4155,6 @@ function fillRm() {
   fillLama();
   autoRmMethod();
 }
-// 方法を自分で選んでいなければ、入っているものを使う(LaMa があれば LaMa、FLUX のファイルがそろっていれば FLUX、どちらも無ければ軽い LaMa)
 function autoRmMethod() {
   let saved = null;
   try { saved = localStorage.getItem("cca_generator.imgedit.rmmethod"); } catch { saved = null; }
@@ -3925,7 +4165,6 @@ function autoRmMethod() {
   }
   refreshRmMethod();
 }
-// 蒸留版(base の付かない 4B)は 4 ステップ・CFG 1、Base は 20 ステップ・CFG 5(パネルの FLUX.2 Klein と同じ)
 function rmDefaults() {
   const u = $('[data-rm="unet"]').value || "";
   const base = /base/i.test(u);
@@ -3933,13 +4172,12 @@ function rmDefaults() {
   setVal("rmcfg", base ? 5 : 1);
 }
 function setVal(k, v) { $(`[data-c="${k}"]`).value = v; const n = $(`[data-n="${k}"]`); if (n) n.value = v; }
-// オブジェクト除去の設定(ステップ数・CFG はモデルで決まるので覚えない)。このブラウザに覚える
 const RM_LS = "cca_generator.imgedit.rmopts";
 const RM_KEEP = ["rmstr", "rmmp", "rmgrow", "rmfeather", "rmcolor", "rmseed", "rmarea", "lamagrow", "lamafeather", "lamacolor", "lamaside"];
 function rmSave() {
   const o = {};
   for (const k of RM_KEEP) o[k] = $(`[data-c="${k}"]`).value;
-  try { localStorage.setItem(RM_LS, JSON.stringify(o)); } catch { /* 覚えられなくても使える */ }
+  try { localStorage.setItem(RM_LS, JSON.stringify(o)); } catch { }
 }
 function rmLoad() {
   let o = {};
@@ -3951,7 +4189,6 @@ function rmSeed() {
   return Number.isFinite(v) && v >= 0 ? v % 4294967296 : Math.floor(Math.random() * 2 ** 31);
 }
 function num(k) { return Number($(`[data-n="${k}"]`).value); }
-// オブジェクト除去: 軽い(LaMa・塗った所だけを埋める)/ きれい(FLUX.2 Klein + オブジェクト除去 LoRA・塗った所を囲む四角の中を作り直す)
 const LAMA = { re: /\.(pt|pth|safetensors|ckpt)$/i, prefer: /big[-_]?lama/i, rec: "big-lama.pt", kind: "inpaint" };
 function lamaList() {
   const l = (ctx.choices().inpaint_models || []).filter((f) => LAMA.re.test(f));
@@ -3972,10 +4209,9 @@ function refreshRmMethod() {
   $('[data-c="rmoncebox"]').hidden = !lama;
   $('[data-c="rmset"]').hidden = lama;
   $('[data-c="rmnote"]').textContent = lama
-    ? "「オブジェクト除去(塗る)」で消したい部分を塗り、「塗った所を消す」を押します。LaMa で、塗った所をまわりに合わせて埋めます(軽くて速い。CPU でも数秒)。塗った所の外は元のままです。"
-    : "「オブジェクト除去(塗る)」で消したい部分を塗り、「塗った所を消す」を押します。FLUX.2 Klein 4B とオブジェクト除去 LoRA で、まわりに合わせて埋めます(塗った所のまわりを作り直し、塗った所だけを入れ替えます。色は周りに合わせます。重い代わりに、複雑な所もきれいに埋まります)。";
+    ? "「オブジェクト除去(AI)」の「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。LaMa で、塗った所をまわりに合わせて埋めます(軽くて速い。CPU でも数秒)。塗った所の外は元のままです。"
+    : "「オブジェクト除去(AI)」の「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。FLUX.2 Klein 4B とオブジェクト除去 LoRA で、まわりに合わせて埋めます(塗った所のまわりを作り直し、塗った所だけを入れ替えます。色は周りに合わせます。重い代わりに、複雑な所もきれいに埋まります)。";
 }
-// 塗った所 = 白、それ以外 = 黒 の画像(LoadImageMask の赤で読む)
 function paintMaskCanvas() {
   const w = st.paint.width, h = st.paint.height;
   const src = st.paint.getContext("2d").getImageData(0, 0, w, h).data;
@@ -3985,7 +4221,6 @@ function paintMaskCanvas() {
   g.putImageData(out, 0, 0);
   return c;
 }
-// 結果の色を使い、透明度は今の画像のまま
 async function applyRemoved(url, btn) {
   const res = toCanvas(await loadImg(url));
   const w = st.img.width, h = st.img.height;
@@ -3993,7 +4228,7 @@ async function applyRemoved(url, btn) {
   const rd = res.getContext("2d").getImageData(0, 0, w, h).data;
   const d = cur.data;
   for (let i = 0; i < d.length; i += 4) { d[i] = rd[i]; d[i + 1] = rd[i + 1]; d[i + 2] = rd[i + 2]; }
-  pushUndo(); // 元に戻すと、消す前の画像と塗りに戻る(同じ所をやり直せる)
+  pushUndo();
   endBg();
   st.img = canvasOf(w, h);
   st.img.getContext("2d").putImageData(cur, 0, 0);
@@ -4005,7 +4240,7 @@ async function runRemove(btn) {
   if (!st.img || st.busy) return;
   if (activeImg()?.locked) { ctx.notify(T("この画像はロック中です(ロック解除すると使えます)"), "error"); return; }
   const box = paintBox();
-  if (!box) { ctx.notify("先に、消したい部分を「オブジェクト除去(塗る)」で塗ってください。", "error", btn); return; }
+  if (!box) { ctx.notify("先に、消したい部分を「オブジェクト除去(AI)」の「🖌 塗る」で塗ってください。", "error", btn); return; }
   if (st.rmMethod === "lama") return runLama(btn);
   const lists = rmLists();
   const guide = $('[data-c="rmguide"]');
@@ -4015,7 +4250,6 @@ async function runRemove(btn) {
     return;
   }
   const pick = (k) => $(`[data-rm="${k}"]`).value || lists[k][0];
-  // ファイルを確かめている間も「処理中」にする(その間にほかの操作をさせない)
   const job = jobStart("rm", T("オブジェクトを除去しています(AI)"));
   const bad = await brokenItems(Object.keys(RM).map((k) => ({ key: k, label: RM_LABEL[k], name: pick(k), kind: RM[k].kind })));
   if (bad.length) {
@@ -4087,12 +4321,11 @@ async function runLama(btn) {
     jobFail(e, "オブジェクトを除去できませんでした", btn);
   } finally { tempCleanup(out); jobEnd(ok); busy(""); refresh(); }
 }
-// 1筆ごとに反映: 筆を離したら、そのまま消す。消せたときは、1 回の Ctrl+Z でその筆を塗る前に戻る
 async function removeOnce() {
   if (!paintBox()) return;
   await runRemove($('[data-c="rm"]'));
   const u = st.undo, top = u.at(-1), below = u.at(-2);
-  if (paintBox() || !top || top.paintOnly || !below?.paintOnly) return; // 消せなかった(塗りが残っている)ときは、そのまま
+  if (paintBox() || !top || top.paintOnly || !below?.paintOnly) return;
   const lp = top.layers.find((l) => l.id === top.aimg);
   if (lp?.paint) { lp.paint = canvasOf(lp.paint.width, lp.paint.height); lp.paint._dirty = true; }
   u.splice(u.length - 2, 1);
@@ -4103,7 +4336,6 @@ function clearPaint() {
   st.paint._dirty = true;
 }
 
-// ---------------------------------------------------------------- 保存・ダウンロード・入力画像1に使う
 async function save(btn, fmt) {
   if (!st.layers.length) return null;
   const { blob, ext, name } = await exportBlob(fmt);
@@ -4111,16 +4343,16 @@ async function save(btn, fmt) {
   body.append("image", blob, `edit.${ext}`);
   body.append("source", st.source || "image.png");
   body.append("ext", ext);
-  if (String(st.out.name || "").trim()) body.append("name", name); // 名前を決めたとき(空なら「元の名前_edit」)
+  if (String(st.out.name || "").trim()) body.append("name", name);
   const pre = ctx.outPrefix?.();
-  if (pre != null) body.append("prefix", pre); // 生成パネルの「画像の保存先」のフォルダに保存する
+  if (pre != null) body.append("prefix", pre);
   const r = await api.fetchApi("/cca_generator/imgedit/save", { method: "POST", body });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
-  st.saved = ext === "pdf" ? null : j; // PDF は画像として使えないので、入力画像1に使うときは PNG で保存し直す
+  st.saved = ext === "pdf" ? null : j;
   st.dirty = false;
   refresh();
-  if (ext !== "pdf") ctx.onSaved?.(j); // 結果の一覧(画像)には PDF は入れない
+  if (ext !== "pdf") ctx.onSaved?.(j);
   ctx.notify(`保存しました: ${j.path}`, "info", btn, { sticky: true, file: { filename: j.filename, subfolder: j.subfolder || "", type: j.type || "output" } });
   return j;
 }
@@ -4141,7 +4373,6 @@ async function download() {
   setTimeout(() => URL.revokeObjectURL(a.href), 5000);
 }
 
-// ---------------------------------------------------------------- 操作
 function bind() {
   const cv = $(".stage > canvas");
   const stage = $(".stage");
@@ -4173,7 +4404,6 @@ function bind() {
       close(true);
     } catch (err) { ctx.notify(`入力画像1にできませんでした: ${err.message}`, "error", b); } finally { busy(""); }
   };
-  // スポイト: 色の欄の横に。EyeDropper が使えないブラウザでは、キャンバスを押してその所の色を取る
   attachDroppers(ui, (put) => {
     ctx.notify(T("キャンバスの色を取りたい所を押してください(Esc でやめる)"), "info");
     const cv = $(".stage > canvas"), g = cv.getContext("2d", { willReadFrequently: true });
@@ -4183,7 +4413,6 @@ function bind() {
       try { return g.getImageData(x - (n >> 1), y - (n >> 1), n, n).data; } catch { return null; }
     }, put);
   });
-  // 色・明るさの補正
   {
     const box = $('[data-c="adjbox"]');
     let raf = 0;
@@ -4197,14 +4426,13 @@ function bind() {
         st.adjFast = !ph.end;
         fn(L);
         st.dirty = true;
-        if (ph.end) { cancelAnimationFrame(raf); raf = 0; refresh(); } // 元に戻すのボタンなども
+        if (ph.end) { cancelAnimationFrame(raf); raf = 0; refresh(); }
         else if (!raf) raf = requestAnimationFrame(() => { raf = 0; draw(); });
       },
       stats: () => { const L = adjTarget(); return L ? adjStats(L.cv) : null; },
       after: () => { delete box.dataset.sig; renderAdj(); },
     });
   }
-  // 背景の表示(透明な所の見え方)
   {
     const sel = $('[data-c="vbg"]'), col = $('[data-c="vbgc"]');
     const sync = () => { const v = viewBg(); sel.value = v.mode; col.value = v.color; col.hidden = v.mode !== "color"; };
@@ -4219,8 +4447,7 @@ function bind() {
     input.onchange = () => openFile(input.files?.[0]);
     input.click();
   };
-  // 画像を置く(選ぶ / パソコンから)
-  $('[data-c="placerf"]').onclick = async (e) => { // 最新の一覧に
+  $('[data-c="placerf"]').onclick = async (e) => {
     const b = e.currentTarget;
     b.disabled = true;
     try { await ctx.refreshChoices?.(); fillPick(); } finally { b.disabled = false; }
@@ -4229,7 +4456,6 @@ function bind() {
     const v = e.target.value;
     e.target.value = "";
     if (!v) return;
-    // 何も開いていなければ、その画像を開く(元の画像として。保存の名前は「元の名前_edit」)。開いていればレイヤーとして挿入
     try { busy("読み込み中…"); if (st.layers.length) await placeValue(v); else await openValue(v); } catch (err) { ctx.notify(err.message, "error", e.target); } finally { busy(""); }
   };
   $('[data-c="placeup"]').onclick = () => {
@@ -4274,7 +4500,6 @@ function bind() {
     e.preventDefault();
     e.stopPropagation();
     const r = row.getBoundingClientRect(), before = e.clientY < r.top + r.height / 2;
-    // 行の上半分 = その行より前(配列ではその後ろ)
     moveLayer(dragId, Number(row.dataset.lid), !before);
     dragId = null;
   });
@@ -4296,8 +4521,8 @@ function bind() {
   li.addEventListener("focusin", () => { st.lyEditEl = null; });
   $('[data-c="lyclip"]').addEventListener("change", onClipInput);
   li.addEventListener("click", (e) => { const b = e.target.closest("[data-la]"); if (b) { b.focus(); layerAction(b.dataset.la); } });
+  li.addEventListener("click", (e) => { const b = e.target.closest("[data-ga]"); if (b && !b.disabled) gradAction(b.dataset.ga, Number(b.dataset.i), e); });
   $('[data-c="ibox"]').addEventListener("pointerdown", (e) => {
-    // 前にある別のレイヤーを押したときは、そちらを選ぶ
     if (!e.target.dataset?.h) {
       const r = $(".stage > canvas").getBoundingClientRect();
       const hit = layerAt(e.clientX - r.left, e.clientY - r.top);
@@ -4307,21 +4532,18 @@ function bind() {
     startImageDrag(e);
   });
   $('[data-c="empty"]').onclick = pickFile;
-  // ツール・図形: 使っているレイヤーをもう一度押すと「↖ 選択」に戻る
   for (const b of $$("[data-tool]")) b.onclick = () => { st.tool = st.tool === b.dataset.tool ? "select" : b.dataset.tool; refreshTool(); draw(); };
   for (const b of $$("[data-shape]")) b.onclick = () => {
     if (st.tool === "shape" && st.shapeType === b.dataset.shape) st.tool = "select";
     else { st.tool = "shape"; st.shapeType = b.dataset.shape; }
     refreshTool(); draw();
   };
-  // 数値: スライダーと数値の欄を同じ値にする
   const pair = (k, fn) => {
     const r = $(`[data-c="${k}"]`), n = $(`[data-n="${k}"]`);
     r.oninput = () => { n.value = r.value; fn(Number(r.value)); };
     n.oninput = () => { if (n.value === "" || Number.isNaN(Number(n.value))) return; r.value = n.value; fn(Number(n.value)); };
   };
   pair("brush", (v) => { st.brush = Math.max(1, v); const rb = $('[data-c="rmbrush"]'); if (rb && rb !== document.activeElement) rb.value = st.brush; draw(); });
-  // オブジェクト除去の欄のブラシの太さ(ツールの欄の「ブラシの太さ」と同じ値)
   $('[data-c="rmbrush"]').oninput = (e) => {
     const v = Number(e.target.value);
     if (!v) return;
@@ -4331,19 +4553,17 @@ function bind() {
   };
   pair("balpha", (v) => { st.balpha = clamp(v, 1, 100); });
   pair("bhard", (v) => { st.bhard = clamp(v, 0, 100); });
-  brushPanel = setupBrushPanel($('[data-c="bpanel"]'), { onChange: () => draw() }); // ブラシの一覧と、選んだブラシの設定
+  brushPanel = setupBrushPanel($('[data-c="bpanel"]'), { onChange: () => draw() });
   for (const b of $$("[data-pm]")) b.onclick = () => setPaintMode(b.dataset.pm);
   $('[data-c="bcolor"]').oninput = (e) => { st.bcolor = e.target.value; };
-  // ペンタブモード(このブラウザに覚える)
-  try { const o = JSON.parse(localStorage.getItem("cca_generator.imgedit.pen") || "null"); if (o) { st.pen = !!o.pen; st.penWhat = ["both", "size", "alpha"].includes(o.what) ? o.what : "both"; } } catch { /* 既定 */ }
-  const penSave = () => { try { localStorage.setItem("cca_generator.imgedit.pen", JSON.stringify({ pen: st.pen, what: st.penWhat })); } catch { /* 覚えなくても使える */ } };
+  try { const o = JSON.parse(localStorage.getItem("cca_generator.imgedit.pen") || "null"); if (o) { st.pen = !!o.pen; st.penWhat = ["both", "size", "alpha"].includes(o.what) ? o.what : "both"; } } catch { }
+  const penSave = () => { try { localStorage.setItem("cca_generator.imgedit.pen", JSON.stringify({ pen: st.pen, what: st.penWhat })); } catch { } };
   $('[data-c="pen"]').checked = st.pen;
   $('[data-c="penwhat"]').value = st.penWhat;
   $('[data-c="pen"]').onchange = (e) => { st.pen = e.target.checked; penSave(); };
   $('[data-c="penwhat"]').onchange = (e) => { st.penWhat = e.target.value; penSave(); };
-  // 透明なレイヤーを追加して、そこに描く
   $('[data-c="newlayer"]').onclick = () => {
-    if (!(st.W > 0 && st.H > 0)) { st.W = BLANK_SIZE; st.H = BLANK_SIZE; } // レイヤーが 1 つも無いときも、今のキャンバスの大きさで足す
+    if (!(st.W > 0 && st.H > 0)) { st.W = BLANK_SIZE; st.H = BLANK_SIZE; }
     endBg();
     pushUndo(true);
     const L = imageLayer(canvasOf(st.W, st.H), T("お絵描き"), st.W / 2, st.H / 2, st.W, st.H);
@@ -4354,7 +4574,6 @@ function bind() {
     ctx.notify(T("透明なレイヤーを追加しました(ここに描きます)"), "info");
   };
   pair("mzsize", (v) => { st.mzsize = clamp(v, 2, 200); mzRefresh(); });
-  // パスツール
   pair("palpha", (v) => { st.popt.alpha = clamp(v, 1, 100) / 100; });
   pair("pwidth", (v) => { st.popt.width = clamp(v, 1, 200); });
   pair("pfeather", (v) => { st.popt.feather = clamp(v, 0, 100); });
@@ -4372,7 +4591,6 @@ function bind() {
   $('[data-c="pathback"]').onclick = () => pathBack();
   $('[data-c="pathclear"]').onclick = () => { pathSnap(); st.path = null; st.extra = []; draw(); };
   $('[data-c="mzmode"]').onchange = (e) => { st.mzmode = e.target.value === "blur" ? "blur" : "pixel"; refreshTool(); mzRefresh(); };
-  // 「色で抜く」の設定は 2 か所にあるので、どちらを変えても同じ値にする
   const wandBoxes = $$("[data-wand]");
   const setTol = (v) => {
     st.tol = v;
@@ -4394,8 +4612,7 @@ function bind() {
   $('[data-c="bg"]').onclick = (e) => autoBg(e.currentTarget);
   $('[data-c="wm"]').onclick = (e) => addWatermark(e.currentTarget);
   $('[data-c="snap"]').onclick = () => setSnap(!st.snap);
-  // 右の項目: 折りたたみ(いつでも)・並べ替え(「⇅ 並べ替え」のときだけ)
-  sideSplitter($(".main"), "imgedit", $(".side")); // 右の欄の幅をドラッグで変える
+  sideSplitter($(".main"), "imgedit", $(".side"));
   sectionEditBar($('[data-c="secbar"]'), [setupSections($(".side"), { name: "imgedit" })]);
   setSnap(loadSnap());
   bindFrameHl($('[data-c="cvsec"]'), "cca_generator.imgedit.frame", (v) => { st.fhl = v; draw(); });
@@ -4416,7 +4633,6 @@ function bind() {
     }
     startTextDrag(e);
   });
-  // 文字をダブルクリックで、画像の上で編集
   $('[data-c="tbox"]').addEventListener("dblclick", (e) => {
     const t = selText();
     if (!t) return;
@@ -4428,11 +4644,8 @@ function bind() {
   te.addEventListener("input", onEditInput);
   te.addEventListener("compositionupdate", () => setTimeout(onEditInput, 0));
   te.addEventListener("blur", () => { setTimeout(() => { if (st.tedit != null && document.activeElement !== te) endTextEdit(); }, 0); });
-  // 欄の入力位置・選んだ範囲が変わったら描き直す(右の欄・画像の上の編集)
   document.addEventListener("selectionchange", () => { if (ui?.classList.contains("open") && editSource()) { st.blink = true; draw(); } });
-  // 文字を打つ欄に入ったときの中身(打っていなければ Ctrl+Z を画面の「元に戻す」に回す)
   ui.addEventListener("focusin", (e) => {
-    // 画像の上の編集の欄は、編集を始めたときの中身(beginTextEdit)のまま(途中で押し直しても、打った分を欄の中で戻せるように)
     if (isTextField(e.target) && e.target.dataset.c !== "tedit") e.target._ccaStart = e.target.value;
     if (e.target?.dataset?.k === "text") { blinkOn(true); draw(); }
   });
@@ -4449,7 +4662,7 @@ function bind() {
   $('[data-c="rmmethod"]').onchange = (e) => {
     st.rmMethod = e.target.value === "flux" ? "flux" : "lama";
     st.rmChosen = true;
-    try { localStorage.setItem("cca_generator.imgedit.rmmethod", st.rmMethod); } catch { /* 覚えられなくても使える */ }
+    try { localStorage.setItem("cca_generator.imgedit.rmmethod", st.rmMethod); } catch { }
     $('[data-c="rmguide"]').hidden = true;
     refreshRmMethod();
   };
@@ -4458,27 +4671,23 @@ function bind() {
   $('[data-c="rmonce"]').checked = !!st.rmOnce;
   $('[data-c="rmonce"]').onchange = (e) => {
     st.rmOnce = e.target.checked;
-    try { localStorage.setItem("cca_generator.imgedit.rmonce", st.rmOnce ? "1" : "0"); } catch { /* 覚えられなくても使える */ }
+    try { localStorage.setItem("cca_generator.imgedit.rmonce", st.rmOnce ? "1" : "0"); } catch { }
   };
   for (const k of ["lamagrow", "lamafeather", "lamacolor", "lamaside"]) pair(k, () => rmSave());
   refreshRmMethod();
-  // 塗りを消す(元に戻せる)
   $('[data-c="maskcolor"]').value = maskColor();
-  $('[data-c="maskcolor"]').oninput = (e) => { try { localStorage.setItem(MASK_COLOR_LS, e.target.value); } catch { /* 覚えられなくても今は使える */ } draw(); };
+  $('[data-c="maskcolor"]').oninput = (e) => { try { localStorage.setItem(MASK_COLOR_LS, e.target.value); } catch { } draw(); };
   $('[data-c="rmclear"]').onclick = () => { if (!st.img || !paintBox()) return; pushUndo(false, true); clearPaint(); refresh(); };
   for (const k of Object.keys(RM)) $(`[data-rm="${k}"]`).addEventListener("change", (e) => { e.target.dataset.user = "1"; });
   $('[data-rm="unet"]').onchange = () => rmDefaults();
 
-  // キャンバス
   const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
   cv.addEventListener("pointerdown", (e) => {
-    // 数値の欄に入ったままだと Ctrl+Z などが効かないので、画面に戻す
     if (document.activeElement && ui.contains(document.activeElement) && document.activeElement !== ui) document.activeElement.blur();
     ui.focus({ preventScroll: true });
     if (!st.layers.length || st.busy) return;
     const p = pos(e);
-    // 画像の上で文字を編集中: その文字の上なら入力位置・範囲、外なら編集を終える
     if (st.tedit != null) { if (e.button === 0 && editPointer(e, p.x, p.y)) return; endTextEdit(); }
     cv.setPointerCapture(e.pointerId);
     if (e.button === 2 || e.button === 1 || panning()) {
@@ -4486,7 +4695,6 @@ function bind() {
       cv.style.cursor = "grabbing";
       return;
     }
-    // ペンタブ: ペンの消しゴム側で押したら、お絵描きの消しゴム(横のボタンは右ボタンと同じく画面を動かす)
     const penTip = e.pointerType === "pen" && (e.button === 5 || (e.buttons & 32) !== 0);
     st._penTip = penTip && st.tool === "paint";
     if (e.button !== 0 && !st._penTip) return;
@@ -4495,9 +4703,7 @@ function bind() {
     if (st.tool === "msrect" || st.tool === "msell") { marqDown(p, e); draw(); return; }
     if (st.tool === "shape") { startShapeDraw(p); draw(); return; }
     if (st.tool === "select") {
-      // 押したレイヤーを選んで、そのまま動かす(何も無い所なら選ぶのをやめる)
       const hit = layerAt(p.x, p.y);
-      // アートボードの外の何も無い所: 選ぶのをやめて、ドラッグで画面を動かす(ハンドモード)
       if (!hit && !(e.shiftKey || e.ctrlKey || e.metaKey)) {
         const d0 = toDoc(p.x, p.y);
         if (d0.x < 0 || d0.y < 0 || d0.x >= st.W || d0.y >= st.H) {
@@ -4516,14 +4722,12 @@ function bind() {
       return;
     }
     if (st.tool === "text") {
-      // 文字を押すと選ぶ。何も無い所なら、そこに文字を入れる
       const hit = textAt(p.x, p.y), d = toDoc(p.x, p.y);
       if (hit) { st.tsel = hit.id; st.isel = null; refresh(); startTextDrag(e); }
       else if (d.x >= 0 && d.y >= 0 && d.x <= st.W && d.y <= st.H) addText(r3(d.x / st.W), r3(d.y / st.H));
       else { st.tsel = null; refresh(); }
       return;
     }
-    // ここからは作業する画像に掛かるツール
     const A = activeImg();
     if (A?.locked) { ctx.notify(T("この画像はロック中です(ロック解除すると使えます)"), "error"); return; }
     if (!A || A.hidden) { ctx.notify(T(A ? "作業中の画像が隠れています(一覧の 👁 で見せてください)" : "作業する画像を選んでください(「↖ 選択」で画像を押すか、「レイヤー」の一覧で選びます)"), "info"); return; }
@@ -4533,8 +4737,8 @@ function bind() {
       if (wandAt(q.x, q.y)) refresh();
       return;
     }
-    if (st.tool === "erase" || st.tool === "restore" || st.tool === "mosaic" || st.tool === "paint") { endBg(); pushUndo(); strokeBegin(); if (st.tool === "paint" && A.blank) delete A.blank; } // 描いた空のキャンバスは、画像を開いても置き換えない
-    if (st.tool === "remove" || st.tool === "rmerase") { pushUndo(false, true); st.paint._dirty = true; } // ひと塗りずつ元に戻せる
+    if (st.tool === "erase" || st.tool === "restore" || st.tool === "mosaic" || st.tool === "paint") { endBg(); pushUndo(); strokeBegin(); if (st.tool === "paint" && A.blank) delete A.blank; }
+    if (st.tool === "remove" || st.tool === "rmerase") { pushUndo(false, true); st.paint._dirty = true; }
     st.drag = { mode: "brush", last: q, lp: penP(e) };
     dab(q.x, q.y, st.drag.lp);
     strokeApply();
@@ -4559,7 +4763,6 @@ function bind() {
       const d = toDoc(p.x, p.y), q = st.path?.pts[st.drag.i];
       if (q) { q.x = r1(d.x); q.y = r1(d.y); }
     } else if (st.drag.mode === "pathh") {
-      // ハンドル: 反対側も対称に動かす(Alt を押しながらだと、このハンドルだけ)
       const d = toDoc(p.x, p.y), q = st.path?.pts[st.drag.i];
       if (q) {
         const hv = [r1(d.x - q.x), r1(d.y - q.y)];
@@ -4567,18 +4770,17 @@ function bind() {
         if (!e.altKey) q[st.drag.sd === "hi" ? "ho" : "hi"] = [-hv[0], -hv[1]];
       }
     } else {
-      for (const ce of (e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e])) { // 細かい動きも拾う
+      for (const ce of (e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e])) {
         const cp = ce === e ? p : pos(ce), pr = penP(ce);
         let q = toImg(cp.x, cp.y);
         const E = st.stroke?.eng;
-        if (!E) { strokePoints(st.drag.last, q, st.brush / 2, dab, st.drag.lp ?? 1, pr); st.drag.last = q; st.drag.lp = pr; continue; } // 除去の範囲を塗る
+        if (!E) { strokePoints(st.drag.last, q, st.brush / 2, dab, st.drag.lp ?? 1, pr); st.drag.last = q; st.drag.lp = pr; continue; }
         if (st.tool !== "paint") { strokeTo(E, st.drag.last, { x: (st.drag.last.x + q.x) / 2, y: (st.drag.last.y + q.y) / 2 }, q, st.drag.lp ?? 1, pr); st.drag.last = q; st.drag.lp = pr; continue; }
         st.drag.raw = q; st.drag.rawP = pr;
-        if (E.B.smooth > 0) { // 手振れ補正: 線がカーソルを少し遅れて追う(大きいほどなめらか)
+        if (E.B.smooth > 0) {
           const L = st.drag.sm || st.drag.last, k = 1 - (clamp(E.B.smooth, 0, 100) / 100) * 0.92;
           q = st.drag.sm = { x: L.x + (q.x - L.x) * k, y: L.y + (q.y - L.y) * k };
         }
-        // なめらかな線: 前の点を通る曲線で、前の中点から今の中点までつなぐ
         const c = st.drag.ctrl || st.drag.last, m = { x: (c.x + q.x) / 2, y: (c.y + q.y) / 2 };
         strokeTo(E, st.drag.last, c, m, st.drag.lp ?? 1, pr);
         st.drag.last = m; st.drag.ctrl = q; st.drag.lp = pr;
@@ -4589,24 +4791,23 @@ function bind() {
     draw();
   });
   const end = () => {
-    const once = st.drag?.mode === "brush" && st.tool === "remove" && st.rmMethod === "lama" && st.rmOnce; // 1筆ごとに反映
+    const once = st.drag?.mode === "brush" && st.tool === "remove" && st.rmMethod === "lama" && st.rmOnce;
     if (st.drag?.mode === "brush") {
-      if (st.drag.raw && st.stroke?.eng) strokeTo(st.stroke.eng, st.drag.last, st.drag.ctrl || st.drag.last, st.drag.raw, st.drag.lp ?? 1, st.drag.rawP ?? 1); // 離した所まで描く
-      if (st.tool === "paint" && st.stroke?.eng && !st.stroke.erase) finishStroke(st.stroke.eng); // 水彩など: 離したあとににじむ
+      if (st.drag.raw && st.stroke?.eng) strokeTo(st.stroke.eng, st.drag.last, st.drag.ctrl || st.drag.last, st.drag.raw, st.drag.lp ?? 1, st.drag.rawP ?? 1);
+      if (st.tool === "paint" && st.stroke?.eng && !st.stroke.erase) finishStroke(st.stroke.eng);
       strokeApply();
       const S = st.stroke;
-      if (st.tool === "mosaic" && S?.eng?.buf && st.pxv !== S.pxv0) st.lastMz = { img: st.img, w: st.img.width, h: st.img.height, base: S.base, cov: S.eng.buf, pxv: st.pxv }; // 設定を変えたら、この場所に掛け直す
+      if (st.tool === "mosaic" && S?.eng?.buf && st.pxv !== S.pxv0) st.lastMz = { img: st.img, w: st.img.width, h: st.img.height, base: S.base, cov: S.eng.buf, pxv: st.pxv };
       st.stroke = null; refresh();
     }
     if (st.drag?.mode === "shape") endShapeDraw();
-    if (st.drag?.mode === "marq" && st.path && st.path.pts.every((q) => Math.abs(q.x - st.path.pts[0].x) < 2 && Math.abs(q.y - st.path.pts[0].y) < 2)) st.path = null; // クリックだけ: 選ぶのをやめる
+    if (st.drag?.mode === "marq" && st.path && st.path.pts.every((q) => Math.abs(q.x - st.path.pts[0].x) < 2 && Math.abs(q.y - st.path.pts[0].y) < 2)) st.path = null;
     st.drag = null;
     refreshTool();
     draw();
     if (once) removeOnce();
   };
   cv.addEventListener("pointerup", end);
-  // パスツール: 閉じていないパスは、ダブルクリックで最初の点までつないで閉じる
   cv.addEventListener("dblclick", () => {
     if (st.tool === "path" && st.path && !st.path.closed && st.path.pts.length >= 3) { pathSnap(); st.path.closed = true; draw(); }
   });
@@ -4619,47 +4820,39 @@ function bind() {
     const before = toDoc(p.x, p.y);
     st.view.z = Math.max(0.1, Math.min(40, st.view.z * Math.pow(1.15, -e.deltaY / 100)));
     layout();
-    // カーソルの下の点が動かないように
     st.view.px += p.x - (before.x * st.view.k + st.view.ox);
     st.view.py += p.y - (before.y * st.view.k + st.view.oy);
     draw();
   }, { passive: false });
   cv.addEventListener("dblclick", (e) => {
-    // 文字の上なら、画像の上で編集。ほかは表示を全体に戻す
     const p = pos(e), t = ["text", "select"].includes(st.tool) ? textAt(p.x, p.y) : null;
     if (t) { beginTextEdit(t, textIndexAt(t, p.x, p.y)); return; }
     st.view.z = 1; st.view.px = 0; st.view.py = 0; draw();
   });
-  // ドラッグ&ドロップ・貼り付け
   stage.addEventListener("dragover", (e) => { e.preventDefault(); stage.classList.add("drop"); });
   stage.addEventListener("dragleave", () => stage.classList.remove("drop"));
   stage.addEventListener("drop", (e) => {
     e.preventDefault();
     stage.classList.remove("drop");
-    // 何も開いていなければ開く。開いていれば重ねて置く
     const fs = [...(e.dataTransfer?.files || [])].filter((x) => /^image\//.test(x.type) || isPdf(x));
     (async () => { for (const f of fs) await placeFile(f); })();
   });
-  // コピーしたとき: パソコンのクリップボードに印(と、画像 1 つならその画像)を入れる。貼り付けで印があれば、この画面のレイヤーを貼る
   window.addEventListener("copy", (e) => {
     if (!ui?.classList.contains("open") || !st.clipMark || isField(e.target)) return;
     e.clipboardData.setData("text/plain", st.clipMark);
     const one = objClip?.length === 1 && objClip[0].kind === "image" ? objClip[0] : null;
-    if (one) { try { e.clipboardData.setData("text/html", `<img src="${layerPixels(one).toDataURL("image/png")}" alt="">`); } catch { /* 大きすぎるときは印だけ */ } }
+    if (one) { try { e.clipboardData.setData("text/html", `<img src="${layerPixels(one).toDataURL("image/png")}" alt="">`); } catch { } }
     e.preventDefault();
     st.clipMark = st.clipMark.replace(/:pending$/, "");
   }, true);
   window.addEventListener("cut", (e) => { if (ui?.classList.contains("open") && st.clipMark && !isField(e.target)) { e.clipboardData.setData("text/plain", st.clipMark); e.preventDefault(); } }, true);
   window.addEventListener("paste", (e) => {
     if (!ui?.classList.contains("open")) return;
-    // この画面でコピーしたレイヤーなら、それを貼る(パソコンのクリップボードの画像より優先)
     const txt = e.clipboardData?.getData("text/plain") || "";
     if (/^cca-(imgedit|vedit):/.test(txt) && !isField(e.target)) { if (pasteObjects()) { e.preventDefault(); e.stopPropagation(); } return; }
     const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type));
     if (!f) {
-      // 画像でなければ、コピーした文字を貼り付ける(文字を打つ欄の中ではその欄に)
       if (isField(e.target)) return;
-      // クリップボードに文字があれば、その内容を入れた「文字」を置く。無ければ、この画面でコピーしたレイヤーを貼る
       if (txt.trim() && pasteTextLayer(txt.replace(/\r\n?/g, "\n"))) { e.preventDefault(); e.stopPropagation(); return; }
       if (pasteObjects()) { e.preventDefault(); e.stopPropagation(); }
       return;
@@ -4668,35 +4861,28 @@ function bind() {
     e.stopPropagation();
     placeFile(f);
   }, true);
-  // キー操作: 開いている間はグラフ側のショートカットに渡さない(ボタンが押せなくなってフォーカスが外れても効くよう window で受ける)
   window.addEventListener("keydown", (e) => {
-    if (!ui?.classList.contains("open") || pdfKey(e) || watermarkKey(e) || historyKey(e)) return;
-    if (selectKey(e)) return; // プルダウンを選んでいるときの上下キーなどは、プルダウンに渡す
+    if (!ui?.classList.contains("open") || document.querySelector(".cca-askclose") || pdfKey(e) || watermarkKey(e) || historyKey(e)) return;
+    if (selectKey(e)) return;
     e.stopPropagation();
     const t = e.target;
     const inField = t && ui.contains(t) && isField(t);
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // 一時保存(Ctrl+S。欄の中でも。ブラウザの「ページを保存」は出さない)
     if (mod && k === "s" && !e.shiftKey && !e.altKey) { e.preventDefault(); histSave(false, $('[data-c="hsave"]')); return; }
-    // 画像の上の文字の編集: Esc で終える
     if (st.tedit != null && e.key === "Escape") { e.preventDefault(); endTextEdit(); return; }
-    // 元に戻す・やり直す(Ctrl+Z / Ctrl+Y / Shift+Ctrl+Z。⌘ も)。文字を打つ欄で打った分があれば、まずその欄の中を戻す。
-    // 打っていない(または打った分を全部戻した)ときは、画面の「元に戻す」(数や選ぶ欄からも)
     const typed = inField && isTextField(t) && t.value !== (t._ccaStart ?? t.value);
     if (mod && (k === "z" || k === "y") && !typed) {
       e.preventDefault();
       if (st.tedit != null) endTextEdit();
       else if (inField) t.blur();
-      if (SEL_TOOLS.includes(st.tool) && pathUndoRedo(!(k === "z" && !e.shiftKey))) return; // パス・四角・円で範囲を選んでいる間は、範囲を 1 手ずつ(解除したあとも戻せる)
+      if (SEL_TOOLS.includes(st.tool) && pathUndoRedo(!(k === "z" && !e.shiftKey))) return;
       if (k === "z" && !e.shiftKey) undo(); else redo();
       return;
     }
-    // トリミング中: Enter で決定・Esc でやめる
     if (st.crop && !inField && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); endCrop(e.key === "Enter"); return; }
     if (st.lcrop && !inField && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); endLayerCrop(e.key === "Enter"); return; }
     if (inField && e.key !== "Escape") return;
-    // お絵描き: B ブラシ / E 消しゴム / [ ] 太さ(ペンタブのボタンに、このキーを割り当てて使えます)
     if (!mod && !e.altKey && st.tedit == null && (k === "b" || k === "e")) {
       e.preventDefault();
       st.tool = "paint"; setPaintMode(k === "e" ? "erase" : "paint"); refreshTool(); draw();
@@ -4715,7 +4901,7 @@ function bind() {
     else if (mod && k === "g") { e.preventDefault(); groupSel(!e.shiftKey); }
     else if (mod && k === "a" && st.tool === "select" && st.layers.length) { e.preventDefault(); selectLayer(st.layers.at(-1)); st.msel = st.layers.filter((l) => !l.hidden).map((l) => l.id); refresh(); }
     else if (["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && st.tool === "path" && st.pathSel?.some((j) => st.path?.pts[j])) {
-      e.preventDefault(); // パスの選んだ点を動かす
+      e.preventDefault();
       pathSnap();
       const n = e.shiftKey ? 10 : 1, dx = e.key === "ArrowLeft" ? -n : e.key === "ArrowRight" ? n : 0, dy = e.key === "ArrowUp" ? -n : e.key === "ArrowDown" ? n : 0;
       for (const j of st.pathSel) { const q = st.path.pts[j]; if (q) { q.x = r1(q.x + dx); q.y = r1(q.y + dy); } }
@@ -4735,7 +4921,7 @@ function bind() {
     else if ((e.key === "Delete" || e.key === "Backspace") && st.tool === "select" && selObj()) { e.preventDefault(); layerOp("del"); }
     else if (e.key === "Escape" && !["select", "pan"].includes(st.tool)) { st.tool = "select"; refreshTool(); draw(); }
     else if (e.key === "Escape" && (selText() || selObj() || isMulti())) { selectLayer(null); refresh(); }
-    else if (e.key === "Escape") close();
+    else if (e.key === "Escape") { if (!e.repeat) close(); }
     else if (e.key === " " && !st.space) { st.space = true; e.preventDefault(); refreshTool(); $(".stage > canvas").style.cursor = "grab"; }
   }, true);
   window.addEventListener("keyup", (e) => {
@@ -4747,7 +4933,6 @@ function bind() {
   window.addEventListener("resize", () => { if (ui?.classList.contains("open")) draw(); });
 }
 
-// 透かし: 選んだ所に、決めた大きさ・不透明度で置く(レイヤーになるので、あとで動かせる。元に戻せる)
 async function addWatermark(btn) {
   if (!st.layers.length || st.busy) return;
   endBg();
@@ -4765,10 +4950,7 @@ async function addWatermark(btn) {
     },
   });
 }
-// ---------------------------------------------------------------- 一時保存(📌・自動保存・🕘 履歴)
-// 新しい作業として数え直す(開いただけでは保存しない)
 function histNew() { st.hist.sid = newSid(); st.hist.ver = st.ver; }
-// できあがりの見た目(一覧の小さな絵用)
 function histThumb() {
   const W = st.W, H = st.H;
   return makeThumb(W, H, (g, w, h) => {
@@ -4777,8 +4959,6 @@ function histThumb() {
     drawLayers(g, w / W, 0, 0, false);
   }, true);
 }
-// 保存する。auto: 自動保存(この作業の項目を上書き。変わっていなければ何もしない)
-// 戻り値: 保存した項目 / null(保存するものが無い) / false(失敗)。保存は 1 つずつ順に行う
 function histSave(auto = false, btn = null) {
   const run = async () => {
     if (!st.layers.length) { if (!auto) ctx.notify(T("まだ画像を開いていません"), "info", btn); return null; }
@@ -4787,7 +4967,6 @@ function histSave(auto = false, btn = null) {
     if (auto && ver === st.hist.ver) return null;
     if (btn) btn.disabled = true;
     try {
-      // レイヤーごとに: 画像は今の画素(L<id>.png)と開いたときの画素(L<id>_o.png)、文字はそのまま
       const files = {};
       for (const l of imageLayers()) {
         files[`L${l.id}.png`] = await toBlob(l.cv);
@@ -4803,7 +4982,7 @@ function histSave(auto = false, btn = null) {
         info: { w: st.W, h: st.H, texts: st.texts.length, images: imageLayers().length, shapes: st.layers.filter((l) => l.kind === "shape").length },
         files, thumb: await histThumb(),
       });
-      if (auto) st.hist.sid = item.id; // 名前を付けて残した項目は上書きしないので、新しい id になることがある
+      if (auto) st.hist.sid = item.id;
       st.hist.ver = ver;
       if (!auto) ctx.notify(T("一時保存しました({0})。🕘 履歴から開き直せます", fmtTime(item.updated)), "info", btn);
       return item;
@@ -4826,7 +5005,6 @@ async function histList() {
   await openHistory({ kind: "image", notify: (m, k, el) => ctx.notify(m, k, el), current: () => st.hist.sid, onOpen: (entry) => histOpen(entry) });
   ui.focus({ preventScroll: true });
 }
-// 一時保存した編集を開く(今の作業は、変わっていれば先に自動保存する)。第23版までの形(img.png と文字)も開ける
 async function histOpen(entry) {
   const d = entry?.data || {};
   const files = entry?.files || [];
@@ -4858,7 +5036,6 @@ async function histOpen(entry) {
         paint: canvasOf(W, H), cx: W / 2, cy: H / 2, w: W, h: H, rot: 0, opacity: 1, hidden: false };
       layers = [L, ...(Array.isArray(d.texts) ? d.texts : []).map((t) => ({ ...t, kind: "text" }))];
     }
-    // id は今の番号と重ならないように振り直す
     for (const l of layers) { const old = l.id; l.id = tuid++; if (old === aimg) aimg = l.id; }
     endBg();
     st.W = W; st.H = H; st.layers = layers; st.msel = []; st.lcrop = null;
@@ -4867,7 +5044,7 @@ async function histOpen(entry) {
     st.name = String(d.name || displayName(st.source) || entry.title || "image.png");
     st.undo = []; st.redo = []; st.bg = null; st.dirty = false; st.saved = null;
     st.view.z = 1; st.view.px = 0; st.view.py = 0;
-    histNew(); // 開いた編集は、変えたら新しい自動保存になる(開いた項目は残る)
+    histNew();
     fillPick();
     refreshOut?.();
   } finally { busy(""); refresh(); }
@@ -4875,16 +5052,18 @@ async function histOpen(entry) {
   return true;
 }
 
+let closing = false;
 async function close(force = false) {
-  if (!ui?.classList.contains("open")) return;
-  if (force) await histSave(true);
-  else if (!(await askDiscard("close"))) return;
-  histTimer(false);
-  ui.classList.remove("open");
+  if (!ui?.classList.contains("open") || closing) return;
+  closing = true;
+  try {
+    if (force) await histSave(true);
+    else if (!(await askDiscard("close"))) return;
+    histTimer(false);
+    ui.classList.remove("open");
+  } finally { closing = false; }
 }
 
-// opts: { value(開く画像。空なら何もない状態), images(), imageUrl(v), upload(file) → value, notify, runMini(prompt, { onStatus, job }), choices(), outPrefix()(画像の保存先),
-//         fileHelp(kind, name), openPath(path, anchor), onSaved(info), useAsImage1(value), refreshChoices() }
 export async function openImageEditor(opts) {
   ctx = opts;
   fontApi.use(opts);
@@ -4896,7 +5075,7 @@ export async function openImageEditor(opts) {
   $('[data-c="rmguide"]').hidden = true;
   st.layers = []; st.W = 0; st.H = 0; st.aimg = null; st.isel = null; st.source = ""; st.name = ""; st.crop = null; st.out.name = "";
   st.tsel = null; st.msel = [];
-  st.tool = "select"; // 開くたびに「↖ 選択」から
+  st.tool = "select";
   st.undo = []; st.redo = []; st.bg = null; st.dirty = false; st.saved = null;
   histNew();
   st.bgp = { thr: 0, grow: 0, feather: 0 };
@@ -4908,9 +5087,9 @@ export async function openImageEditor(opts) {
     busy("読み込み中…");
     try { await openValue(opts.value); } catch (e) { ctx.notify(e.message, "error"); } finally { busy(""); refresh(); }
   }
-  if (!st.layers.length) startBlank(); // 何も開いていなければ、空のキャンバスから
+  if (opts.file) { try { await openFile(opts.file); } catch (e) { ctx.notify(e.message, "error"); } finally { refresh(); } }
+  if (!st.layers.length) startBlank();
   histTimer(true);
 }
-// テスト用(画面の状態を読む)
 window.CCA_IMGEDIT = { _applyRemoved: (url) => applyRemoved(url, null), _paintCount: () => { const c = st.paint; if (!c) return 0; const d = c.getContext("2d").getImageData(0, 0, c.width, c.height).data; let n = 0; for (let i = 3; i < d.length; i += 4) if (d[i] > 8) n++; return n; }, state: st, _boxBlur: (...a) => boxBlur(...a), _morph: (...a) => morph(...a), histSave: (auto) => histSave(auto),
   composite: () => renderComposite(), docToLayer: (L, x, y) => docToLayer(L, x, y), active: () => activeImg() };

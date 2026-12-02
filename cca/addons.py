@@ -1,8 +1,3 @@
-"""追加ノード(Kandinsky 6 の kandinsky6)の入れ方の案内と、生成したファイルのフォルダを開く処理。
-
-入れ方は、使っている ComfyUI の状態(ComfyUI Manager が有効か・StabilityMatrix か・ポータブル版か)を見て、
-その人に合う方法から順に出す。コマンドやフォルダは、この ComfyUI の実際の場所で組み立てる。
-"""
 import importlib.util
 import os
 import subprocess
@@ -13,7 +8,6 @@ import folder_paths
 from .i18n import tr
 from . import model_dirs
 
-# 追加ノードの情報(配布元の説明: https://github.com/kandinskylab/kandinsky-6/tree/main/comfyui)
 ADDONS = {
     "Kandinsky6Sampler": {
         "name": "kandinsky6", "author": "kandinskylab", "title": "Kandinsky 6",
@@ -22,6 +16,17 @@ ADDONS = {
         "zip_folder": "kandinsky-6-main/comfyui", "folder": "kandinsky6",
         "readme": "https://github.com/kandinskylab/kandinsky-6/tree/main/comfyui",
     },
+    "PrismNativeSampler": {
+        "name": "Comfyui-Prism-T8", "author": "T8mars", "title": "Prism-T8",
+        "repo": "https://github.com/T8mars/Comfyui-Prism-T8",
+        "zip": "https://github.com/T8mars/Comfyui-Prism-T8/archive/refs/heads/main.zip",
+        "zip_folder": "Comfyui-Prism-T8-main", "folder": "Comfyui-Prism-T8",
+        "readme": "https://github.com/T8mars/Comfyui-Prism-T8", "no_manager": True,
+        "note": "ComfyUI Manager の一覧には出ないことがあります(似た名前の「ComfyUI-PrismPro-lite」は別のものです)。下の「手で入れる」の方法で入れてください。"
+                "Prism-T8 の追加ノードは、diffusers と transformers の版を指定して入れます(diffusers 0.38 未満・transformers 5 未満)。"
+                "ほかの追加ノードと合わなくなることがあるので、入れる前に ComfyUI のバックアップを勧めます。"
+                "NVIDIA の GPU(CUDA・BF16 対応)が必要です。",
+    },
     "SenseNovaU1ModelLoader": {
         "name": "ComfyUI-SenseNova-U1", "author": "OpenSenseNova", "title": "SenseNova-U1.6",
         "repo": "https://github.com/OpenSenseNova/ComfyUI-SenseNova-U1",
@@ -29,7 +34,17 @@ ADDONS = {
         "zip_folder": "ComfyUI-SenseNova-U1-main", "folder": "ComfyUI-SenseNova-U1",
         "readme": "https://github.com/OpenSenseNova/ComfyUI-SenseNova-U1",
     },
-    # 第42版: 声・音楽
+    "comfyui_LLM_party": {
+        "name": "comfyui_LLM_party", "author": "heshengtao", "title": "LLM Party", "whole": True, "detect": "party",
+        "repo": "https://github.com/heshengtao/comfyui_LLM_party",
+        "zip": "https://github.com/heshengtao/comfyui_LLM_party/archive/refs/tags/v1.5.0.zip",
+        "zip_folder": "comfyui_LLM_party-1.5.0", "folder": "comfyui_LLM_party",
+        "readme": "https://github.com/heshengtao/comfyui_LLM_party",
+        "note": "LLM Party は音声・画像・ほかの AI の部品も含む大きな拡張で、必要な部品が多くあります。入れる前に ComfyUI のバックアップを勧めます。"
+                "配布元が更新するとノードの名前や入力が変わることがあるので、うまく動いた版を控えておき、動かなくなったらその版に戻してください。"
+                "このパネルで対応を確かめた版は v1.5.0(コミット 3790b26)です。"
+                "この拡張は別のライセンス(AGPL-3.0・部品ごとに別)で配られており、CCA Generator には含まれません。",
+    },
     "AILab_Qwen3TTSCustomVoice": {
         "name": "ComfyUI-QwenTTS", "author": "1038lab", "title": "Qwen3-TTS", "extra_pkgs": "qwen-tts",
         "repo": "https://github.com/1038lab/ComfyUI-QwenTTS",
@@ -43,6 +58,14 @@ ADDONS = {
         "zip": "https://github.com/ShmuelRonen/ComfyUI-LatentSyncWrapper/archive/refs/heads/main.zip",
         "zip_folder": "ComfyUI-LatentSyncWrapper-main", "folder": "ComfyUI-LatentSyncWrapper",
         "readme": "https://github.com/ShmuelRonen/ComfyUI-LatentSyncWrapper",
+    },
+    "UnlimitedSVG_ImageToSVG": {
+        "name": "ComfyUI-UnlimitedSVG", "author": "Nynxz", "title": "Unlimited-SVG", "no_req": True, "core": True,
+        "repo": "https://github.com/Nynxz/ComfyUI-UnlimitedSVG",
+        "zip": "https://github.com/Nynxz/ComfyUI-UnlimitedSVG/archive/refs/heads/main.zip",
+        "zip_folder": "ComfyUI-UnlimitedSVG-main", "folder": "ComfyUI-UnlimitedSVG",
+        "readme": "https://github.com/Nynxz/ComfyUI-UnlimitedSVG",
+        "note": 'Unlimited-SVG の追加ノードは、新しい ComfyUI の機能(MoE の処理・SVG の型)を使います。入れたのに「必要です」と出るときは、ComfyUI が古くて読み込めていないので、ComfyUI を最新に更新してください。',
     },
     "FL_HeartMuLa_Sampler": {
         "name": "ComfyUI_FL-HeartMuLa", "author": "filliptm", "title": "HeartMuLa",
@@ -66,7 +89,6 @@ def _custom_nodes_dir():
 
 
 def _manager_state():
-    """"on"(使える)/ "off"(入っているが --enable-manager で起動していない)/ "none"(入っていない)"""
     legacy = False
     for d in folder_paths.get_folder_paths("custom_nodes"):
         try:
@@ -89,6 +111,17 @@ def _q(p):
     return f'"{p}"' if " " in str(p) or sys.platform.startswith("win") else str(p)
 
 
+def party_dir():
+    try:
+        for d in folder_paths.get_folder_paths("custom_nodes"):
+            for n in os.listdir(d):
+                if n.lower() == "comfyui_llm_party" and os.path.isdir(os.path.join(d, n)):
+                    return os.path.join(d, n)
+    except OSError:
+        pass
+    return ""
+
+
 def environment():
     comfy = _comfy_dir()
     low = comfy.replace("\\", "/").lower()
@@ -106,23 +139,50 @@ def environment():
     }
 
 
+def clone_cmd(node_name):
+    """git clone of the custom node straight into this ComfyUI's custom_nodes ("" when the zip holds it in a sub folder)."""
+    a = ADDONS.get(node_name) or {}
+    if not a.get("repo") or "/" in str(a.get("zip_folder") or ""):
+        return ""
+    tag = (a.get("zip") or "").rsplit("/refs/tags/", 1)
+    branch = f"--depth 1 --branch {tag[1][:-4]} " if len(tag) == 2 and tag[1].endswith(".zip") else ""
+    return f'git clone {branch}{a["repo"]} {_q(os.path.join(_custom_nodes_dir(), a["folder"]))}'
+
+
+def core_update_cmd():
+    """The command that updates ComfyUI itself (git pull, then its requirements), for custom nodes that need a recent ComfyUI."""
+    env = environment()
+    cd = f'cd /d {_q(env["comfy_dir"])}' if os.name == "nt" else f'cd {_q(env["comfy_dir"])}'
+    return f'{cd} && git pull && {_q(env["python"])} -m pip install -r requirements.txt'
+
+
+def core_ready(node_name):
+    """False when ComfyUI lacks what the custom node imports (so it cannot load there)."""
+    if node_name != "UnlimitedSVG_ImageToSVG":
+        return True
+    try:
+        from comfy.text_encoders.llama import moe_experts_forward  # noqa: F401
+        from comfy_api.latest import IO
+        return hasattr(IO, "SVG")
+    except Exception:  # noqa: BLE001
+        return False
+
+
 def addon_help(node_name):
     a = ADDONS.get(node_name)
     if not a:
         raise ValueError(tr('案内の無い追加ノードです'))
     env = environment()
     folder = os.path.join(env["custom_nodes"], a["folder"])
-    return {**a, "env": env, "installed": node_name in __import__("nodes").NODE_CLASS_MAPPINGS,
+    installed = bool(party_dir()) if a.get("detect") == "party" else node_name in __import__("nodes").NODE_CLASS_MAPPINGS
+    return {**a, "note": tr(a["note"]) if a.get("note") else "", "env": env, "installed": installed,
             "target": folder,
-            "pip": f'{_q(env["python"])} -m pip install -r {_q(os.path.join(folder, "requirements.txt"))}',
+            "pip": "" if a.get("no_req") else f'{_q(env["python"])} -m pip install -r {_q(os.path.join(folder, "requirements.txt"))}',
+            "core_update": core_update_cmd() if a.get("core") else "", "core_ready": core_ready(node_name),
             "pip_extra": f'{_q(env["python"])} -m pip install {a["extra_pkgs"]}' if a.get("extra_pkgs") else ""}
 
 
-# ---------------------------------------------------------------------------
-# 生成したファイル(output / temp)のフォルダを開く
-# ---------------------------------------------------------------------------
 def output_file(filename, subfolder="", type_="output"):
-    """ComfyUI の output / temp / input の中のファイルだけを、実際のパスにする(外は開かない)"""
     if type_ not in ("output", "temp", "input"):
         raise ValueError(tr('種類が不正です'))
     base = folder_paths.get_directory_by_type(type_)
@@ -138,7 +198,6 @@ def output_file(filename, subfolder="", type_="output"):
 
 
 def _reveal(path):
-    """フォルダを開き、できる OS ではファイルを選んだ状態にする(テストではここを差し替える)"""
     if sys.platform.startswith("win"):
         subprocess.Popen(["explorer", "/select,", os.path.normpath(path)])  # noqa: S603,S607
     elif sys.platform == "darwin":

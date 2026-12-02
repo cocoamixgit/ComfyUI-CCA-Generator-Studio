@@ -1,11 +1,3 @@
-"""第43版: RVC の声の変換(ボイスチェンジ)。
-
-rvc/ は RVC-Project/Retrieval-based-Voice-Conversion-WebUI(MIT License)の推論の部分を同梱したもの(rvc/LICENSE)。
-追加ノードは要らない(PyTorch・transformers・scipy・torchaudio は ComfyUI に入っている)。
-- 声のモデル: models/rvc/ の .pth(学習で書き出したもの)と、あれば同じ名前の .index
-- HuBERT(models/rvc/hubert_base/)と RMVPE(models/rvc/rmvpe.pt)は、初めて使うときに
-  Hugging Face の lj1995/VoiceConversionWebUI(MIT License)から自動でダウンロードする
-"""
 import os
 import threading
 
@@ -31,7 +23,6 @@ def _root():
 
 
 def voice_models():
-    """声のモデル(.pth)。HuBERT・RMVPE と、学習途中のファイル(G_*.pth・D_*.pth)は出さない"""
     out = []
     for f in folder_paths.get_filename_list(KIND):
         n = os.path.basename(f)
@@ -46,7 +37,6 @@ def index_files():
 
 
 def guess_index(model):
-    """モデルと同じ名前(または名前を含む)の .index。無ければ空"""
     stem = os.path.splitext(os.path.basename(model or ""))[0].lower()
     if not stem:
         return ""
@@ -95,7 +85,6 @@ def unload():
 
 
 def convert_audio(audio, model, index="", pitch=0, index_rate=0.75, protect=0.33, rms_mix=0.25, speaker=0, unload_after=False):
-    """ComfyUI の AUDIO({"waveform": [B, C, T], "sample_rate"})→ 変換した AUDIO(モデルの速さ・モノラル)"""
     import torch
     import torchaudio
     from ..rvc.infer import Converter, load_index
@@ -112,7 +101,7 @@ def convert_audio(audio, model, index="", pitch=0, index_rate=0.75, protect=0.33
         idx, big = load_index(ipath) if index_rate > 0 else (None, None)
         conv = Converter(hubert, rmvpe, device)
         for b in range(wav.shape[0]):
-            x = wav[b].float().mean(0)  # モノラルに
+            x = wav[b].float().mean(0)
             x16 = torchaudio.functional.resample(x, sr, 16000) if sr != 16000 else x
             x16 = x16.cpu().numpy()
             peak = float(abs(x16).max()) / 0.95 if x16.size else 0
@@ -153,7 +142,7 @@ class CCARVCConvert:
 
     @classmethod
     def VALIDATE_INPUTS(cls, model, index, **kw):
-        return True  # 一覧は実行のときに読み直す(パネルから後で入れたファイルも使えるように)
+        return True
 
     def run(self, audio, model, index, pitch, index_rate, protect, rms_mix, speaker, unload_after):
         return (convert_audio(audio, model, index, pitch, index_rate, protect, rms_mix, speaker, unload_after),)

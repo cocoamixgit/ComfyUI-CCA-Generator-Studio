@@ -1,13 +1,4 @@
-"""Hugging Face のモデルを、追加ノードが使う前にダウンロードする(SenseNova-U1.6 の「HF | …」)。
-
-- 「HF | 作者/リポジトリ」(ファイルが何個にも分かれているもの): 追加ノード ComfyUI-SenseNova-U1 と同じ場所
-  (Hugging Face のキャッシュ)に全部を入れる。追加ノードはそれをそのまま使う
-- 「HF | 作者/リポジトリ/ファイル名.gguf」(軽い版): その 1 ファイルと設定の小さいファイルだけを
-  models/sensenova/リポジトリ名 に入れ、追加ノードには「Local | リポジトリ名/ファイル名」として渡す
-  (追加ノードに HF の名前で渡すと、全部の版(合わせて約 50 GB)をダウンロードしてしまうため)
-
-進み具合はパネルに送る(cca_generator.download)。ダウンロード済みならネットにはつながない。
-"""
+import ctypes
 import json
 import os
 import shutil
@@ -17,10 +8,23 @@ from pathlib import Path
 
 from .i18n import tr
 
+os.environ.setdefault("HF_HUB_DOWNLOAD_TIMEOUT", "120")
+os.environ.setdefault("HF_HUB_ETAG_TIMEOUT", "60")
+
+try:
+    from huggingface_hub import constants as _hc
+    for _k, _v in (("HF_HUB_DOWNLOAD_TIMEOUT", 120), ("HF_HUB_ETAG_TIMEOUT", 60)):
+        if os.environ.get(_k) == str(_v) and getattr(_hc, _k, _v) < _v:
+            setattr(_hc, _k, _v)
+except Exception:  # noqa: BLE001
+    pass
+
+RETRIES = 6
+
 EVENT = "cca_generator.download"
 HF_PREFIX = "HF | "
 LOCAL_PREFIX = "Local | "
-FOLDER_PREFIX = "Folder | "  # 「Folder | フルパス」= モデルフォルダの設定で足した場所にある SenseNova の GGUF
+FOLDER_PREFIX = "Folder | "
 WEIGHT_EXTS = (".gguf", ".safetensors", ".sft", ".bin", ".pt", ".pth", ".ckpt", ".h5", ".msgpack", ".onnx")
 
 
@@ -28,12 +32,11 @@ def _send(data):
     try:
         from server import PromptServer
         PromptServer.instance.send_sync(EVENT, data)
-    except Exception:  # noqa: BLE001  パネルに出せなくてもダウンロードは続ける
+    except Exception:  # noqa: BLE001
         pass
 
 
 def _complete(folder):
-    """重みのファイルが全部そろっているか(分かれているものは index に書かれた全部)"""
     p = Path(folder)
     idx = p / "model.safetensors.index.json"
     if idx.is_file():
@@ -42,14 +45,24 @@ def _complete(folder):
         except Exception:  # noqa: BLE001
             return False
         return bool(names) and all((p / n).is_file() for n in names)
-    return (p / "model.safetensors").is_file()
+    if (p / "model.safetensors").is_file():
+        return True
+    return (p / "config.json").is_file() and any(p.glob("*.safetensors"))
 
 
 def _cached(repo):
     try:
         from huggingface_hub import snapshot_download
         path = snapshot_download(repo, local_files_only=True)
-        return path if _complete(path) else None
+        if _complete(path):
+            return path
+    except Exception:  # noqa: BLE001
+        pass
+    try:
+        base = _hub_cache() / ("models--" + repo.replace("/", "--"))
+        ref = (base / "refs" / "main").read_text(encoding="utf-8").strip()
+        snap = base / "snapshots" / ref
+        return str(snap) if _complete(snap) else None
     except Exception:  # noqa: BLE001
         return None
 
@@ -72,27 +85,45 @@ def _space(model_type, repo, where, need):
                             model_type=model_type, repo=repo, need=round(need / 1e9, 1), free=round(free / 1e9, 1), where=str(where)))
 
 
+CANCEL = threading.Event()
+
+
+def _stop_thread(t):
+    try:
+        if t.ident:
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(t.ident), ctypes.py_object(KeyboardInterrupt))
+    except Exception:  # noqa: BLE001
+        pass
+    t.join(3)
+
+
 def _download(model_type, repo, files, watch, **kw):
-    """files = [(名前, 大きさ)] を 1 つずつ入れる。watch の下の .incomplete の大きさで進み具合を送る"""
     from huggingface_hub import hf_hub_download
     import comfy.model_management as mm
     total = sum(s for _, s in files) or 1
     done = 0
+    CANCEL.clear()
     for i, (name, size) in enumerate(files):
         box = {}
 
         def run(name=name):
-            try:
-                box["path"] = hf_hub_download(repo, name, **kw)
-            except BaseException as e:  # noqa: BLE001
-                box["err"] = e
+            err = None
+            for attempt in range(RETRIES):
+                try:
+                    box["path"] = hf_hub_download(repo, name, **kw)
+                    return
+                except BaseException as e:  # noqa: BLE001
+                    err = e
+                    if attempt + 1 < RETRIES and not box.get("stop"):
+                        time.sleep(min(30, 3 * (attempt + 1)))
+            box["err"] = err
         t = threading.Thread(target=run, daemon=True)
         t.start()
         last = 0.0
         while t.is_alive():
             t.join(0.5)
             part = 0
-            try:  # いま入れているファイルの途中の大きさ
+            try:
                 inc = sorted(Path(watch).rglob("*.incomplete"), key=lambda f: f.stat().st_mtime) if Path(watch).is_dir() else []
                 part = min(size, inc[-1].stat().st_size) if inc else 0
             except OSError:
@@ -101,7 +132,15 @@ def _download(model_type, repo, files, watch, **kw):
             if now - last >= 0.5:
                 last = now
                 _send({"repo": repo, "file": name, "index": i + 1, "count": len(files), "done": done + part, "total": total})
-            mm.throw_exception_if_processing_interrupted()  # 中止(いま入れているファイルは裏で入れ終える。次は続きから)
+            if CANCEL.is_set():
+                box["stop"] = True
+                _stop_thread(t)
+                raise ValueError(tr("ダウンロードを中止しました。もう一度「ダウンロードする」を押すと、続きから入ります。"))
+            try:
+                mm.throw_exception_if_processing_interrupted()
+            except BaseException:
+                box["stop"] = True
+                raise
         if "err" in box:
             raise ValueError(_fail(model_type, repo, box["err"])) from box["err"]
         done += size
@@ -117,9 +156,14 @@ def _files_of(model_type, repo):
     return [(s.rfilename, int(getattr(s, "size", 0) or 0)) for s in (info.siblings or []) if s.rfilename != ".gitattributes"]
 
 
-def _ensure_repo(repo, model_type):
-    """repo の全部のファイルを Hugging Face のキャッシュに入れる(入っていれば何もしない)"""
-    if _cached(repo):
+def has_tokenizer(path):
+    p = Path(path)
+    return any((p / n).is_file() for n in ("tokenizer.json", "tokenizer.model")) or ((p / "vocab.json").is_file() and (p / "merges.txt").is_file())
+
+
+def _ensure_repo(repo, model_type, tokenizer=False):
+    c = _cached(repo)
+    if c and (not tokenizer or has_tokenizer(c)):
         return
     from huggingface_hub import constants
     files = _files_of(model_type, repo)
@@ -127,6 +171,8 @@ def _ensure_repo(repo, model_type):
     have = sum(f.stat().st_size for f in blobs.iterdir() if f.is_file()) if blobs.is_dir() else 0
     _space(model_type, repo, constants.HF_HUB_CACHE, sum(s for _, s in files) - have)
     _download(model_type, repo, files, blobs)
+    if not _cached(repo) or (tokenizer and not has_tokenizer(_cached(repo))):
+        raise ValueError(tr("[{model_type}] {repo} のダウンロードは終わりましたが、必要なファイルがそろっていません。もう一度「ダウンロードする」を押してください(続きから入ります)。", model_type=model_type, repo=repo))
 
 
 def sensenova_dir():
@@ -141,7 +187,6 @@ def sensenova_dir():
 
 
 def _ensure_one(repo, pick, model_type):
-    """repo の pick(重みの 1 ファイル)と、重み以外の小さいファイルを models/sensenova/リポジトリ名 に入れる"""
     name = repo.split("/")[-1]
     dest = Path(sensenova_dir()) / name
     if (dest / pick).is_file() and (dest / "config.json").is_file():
@@ -156,7 +201,6 @@ def _ensure_one(repo, pick, model_type):
 
 
 def _hub_cache():
-    """Hugging Face のキャッシュの場所(ライブラリを読み込まずに、同じ決め方で)"""
     for k in ("HF_HUB_CACHE", "HUGGINGFACE_HUB_CACHE"):
         if os.environ.get(k):
             return Path(os.environ[k])
@@ -165,7 +209,6 @@ def _hub_cache():
 
 
 def downloaded(choice):
-    """「HF | …」がダウンロード済みか(True / False)。「HF | …」でなければ None。フォルダを見るだけ(ネットにはつながない)"""
     choice = str(choice or "").strip()
     if not choice.startswith(HF_PREFIX):
         return None
@@ -181,20 +224,32 @@ def downloaded(choice):
     return _complete(repo / "snapshots" / ref)
 
 
+_ALLOWED = set()
+
+
+def allow(choice):
+    _ALLOWED.add(str(choice or "").strip())
+
+
+def disallow(choice):
+    _ALLOWED.discard(str(choice or "").strip())
+
+
 def prepare(choice, model_type):
-    """追加ノードに渡すモデルの選択肢。「HF | …」は先にダウンロードしておく"""
     choice = str(choice or "").strip()
     if not choice.startswith(HF_PREFIX):
         return choice
+    if downloaded(choice) is False and choice not in _ALLOWED:
+        raise ValueError(tr("[{model_type}] モデルがまだダウンロードされていません: {choice}\n「📋 モデルの選び方・ライセンス」を開き、この行の「ダウンロードする」を押してください。",
+                            model_type=model_type, choice=choice))
     parts = choice[len(HF_PREFIX):].strip().split("/")
-    if len(parts) > 2:  # 作者/リポジトリ/ファイル(軽い版の 1 ファイル)
+    if len(parts) > 2:
         return LOCAL_PREFIX + _ensure_one("/".join(parts[:2]), "/".join(parts[2:]), model_type)
     _ensure_repo("/".join(parts), model_type)
     return choice
 
 
 def folder_models():
-    """モデルフォルダの設定(チェックポイント・拡散モデル)で足した場所にある SenseNova の GGUF(folder_paths の一覧には .gguf が出ないため)"""
     out = []
     try:
         from . import model_dirs
@@ -216,7 +271,6 @@ def folder_models():
 
 
 def link_folder(choice):
-    """「Folder | …」を、追加ノードが読める「Local | …」にする(その GGUF があるフォルダを models/sensenova にリンクする。設定ファイルは GGUF と同じフォルダに置く)"""
     choice = str(choice or "").strip()
     if not choice.startswith(FOLDER_PREFIX):
         return choice

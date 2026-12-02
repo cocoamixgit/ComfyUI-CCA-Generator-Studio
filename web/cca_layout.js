@@ -1,9 +1,3 @@
-// CCA Generator: 枠(バウンディングボックス)で配置を指定する画面
-// - 画像の上(テキスト→画像は出力の大きさの白紙)をドラッグして枠を作る。枠をドラッグで移動、角で大きさを変える
-// - 枠ごとに「何を置くか」(英語)と種類(物 / 文字。MOSS は人物も)を書く
-// - 決定すると、パネルの layout_boxes(JSON)に入る。生成時にサーバーがプロンプトへ組み込む(layout.py)
-// 範囲別指定では、範囲の形(四角・円・三角)も選べる。三角は角をドラッグして相手の角を越えると反転する
-// 生成パネル(cca_ui.js)から openLayoutEditor() で開く。このファイル単体では何も登録しない。
 
 import { weightKey } from "./cca_text.js";
 
@@ -19,9 +13,7 @@ const HELP = {
 };
 
 const SQ3 = Math.sqrt(3);
-// 画素での縦横比(幅:高さ)。角度が正確になるよう、これらの形は比率を固定する
-const RATIO = {}; // 縦横比は固定しない(どの形も四角と同じように自由に変えられる)
-// 三角の頂点(0〜1)。三角1 = 直角二等辺三角形 / 三角2 = 直角三角形(60°・30°) / 三角3 = 正三角形。描画の初期の向きで、角のドラッグで反転するので直角の位置は固定ではない
+const RATIO = {};
 const POLY = { tri1: [[0, 0], [1, 0], [0, 1]], tri2: [[0, 1], [1, 1], [0.5, 0]], tri3: [[0, 1], [0.75, 0], [1, 0.45]] };
 const SHAPES = [["rect", "四角(デフォルト)"], ["circle", "円"], ["tri1", "三角1(角に3つ:直角三角形)"], ["tri2", "三角2(角に2つ:2辺が同じ三角形)"], ["tri3", "三角3(角に1つ:どの辺も違う三角形)"]];
 const colorOf = (b, i) => COLORS[((b.ci ?? i) | 0) % COLORS.length];
@@ -103,7 +95,7 @@ function build() {
     e.stopPropagation();
     const typing = /INPUT|SELECT|TEXTAREA/.test(document.activeElement?.tagName || "");
     if ((e.ctrlKey || e.metaKey) && (e.key === "ArrowUp" || e.key === "ArrowDown") && e.target?.matches?.('textarea[data-k="desc"]')) {
-      if (weightKey(e.target, e.key === "ArrowUp" ? 1 : -1)) e.preventDefault(); // 通常のプロンプトと同じ: Ctrl+↑↓ で (語:1.1)
+      if (weightKey(e.target, e.key === "ArrowUp" ? 1 : -1)) e.preventDefault();
       return;
     }
     if (e.key === "Escape") close();
@@ -169,12 +161,11 @@ function onMove(e) {
   } else {
     const o = d.orig;
     const west = d.c.includes("w"), north = d.c.includes("n");
-    const ax = west ? o.x + o.w : o.x, ay = north ? o.y + o.h : o.y; // 動かさない角(反対側の角)
+    const ax = west ? o.x + o.w : o.x, ay = north ? o.y + o.h : o.y;
     const lock = isRegion() && /^tri/.test(o.shape || "");
     const rad = (isRegion() ? Number(o.rot) || 0 : 0) * Math.PI / 180;
-    let dx, dy; // 枠の向きにそろえた座標での、動かさない角からポインターまでの差(割合ではなく画素)
+    let dx, dy;
     if (rad) {
-      // 回転した枠: 動かさない角は画面上で動かさず、ポインターまでを枠の向きに戻して幅・高さにする
       const [W, H] = pxSize(), c = Math.cos(rad), sn = Math.sin(rad);
       const fx0 = (west ? 1 : -1) * o.w * W / 2, fy0 = (north ? 1 : -1) * o.h * H / 2;
       const Fx = (o.x + o.w / 2) * W + fx0 * c - fy0 * sn, Fy = (o.y + o.h / 2) * H + fx0 * sn + fy0 * c;
@@ -188,7 +179,6 @@ function onMove(e) {
       b.w = Math.abs(dx); b.h = Math.abs(dy);
       b.x = dx >= 0 ? ax : ax - b.w; b.y = dy >= 0 ? ay : ay - b.h;
     }
-    // 角を反対側の角の向こうへドラッグしたら、三角は反転する
     if (lock) {
       b.fx = !!o.fx !== (west ? dx > 0 : dx < 0);
       b.fy = !!o.fy !== (north ? dy > 0 : dy < 0);
@@ -197,13 +187,11 @@ function onMove(e) {
   renderBoxes();
 }
 function pxSize() { const r = ui.querySelector(".stage").getBoundingClientRect(); return [r.width || 1, r.height || 1]; }
-// 比率を固定する形の幅・高さ(割合)を、比率に合わせて決める(maxW・maxH = はみ出さない上限)
 function lockWH(shape, w, h, maxW, maxH) {
   const r = RATIO[shape], [W, H] = pxSize();
   const s = Math.min(Math.max(w * W / r[0], h * H / r[1]), maxW * W / r[0], maxH * H / r[1]);
   return [s * r[0] / W, s * r[1] / H];
 }
-// 形を変えたとき、今の範囲の中に収まる最大の大きさにして中央に置く
 function fitShape(b) {
   const r = RATIO[b.shape];
   if (!r) return;
@@ -297,7 +285,7 @@ function renderList() {
     };
     for (const inp of row.querySelectorAll("textarea,input[data-k]")) inp.oninput = () => {
       b[inp.dataset.k] = inp.value;
-      if (inp.dataset.k === "rot") { for (const o of row.querySelectorAll('input[data-k="rot"]')) if (o !== inp) o.value = inp.value; } // バーと数値をそろえる
+      if (inp.dataset.k === "rot") { for (const o of row.querySelectorAll('input[data-k="rot"]')) if (o !== inp) o.value = inp.value; }
       renderBoxes();
     };
     for (const rd of row.querySelectorAll('.shp input[type="radio"]')) rd.onchange = () => { b.shape = rd.value; fitShape(b); render(); };
@@ -315,7 +303,6 @@ function close() {
   ctx = null;
 }
 
-// opts: { kind: "flux3" | "moss" | "region", regional: 範囲別指定を使う にチェックがあるか, background: 画像の URL か null, width, height, boxes: [...], onSave(boxes), onCite(n, anchor) }
 export function openLayoutEditor(opts) {
   if (!ui) build();
   ctx = opts;
@@ -338,7 +325,6 @@ export function openLayoutEditor(opts) {
   render();
 }
 
-// パネルの表示用: 枠の一覧の短い説明
 export function layoutSummary(boxes) {
   const list = (boxes || []).filter((b) => b.w > 0 && b.h > 0);
   if (!list.length) return "";

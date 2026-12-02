@@ -1,13 +1,8 @@
-// LoRA 一覧(モーダル): LoRA の欄のボタンを押すと開く、大きな画像つきのカード一覧。
-//   「ローカル」タブ: models/loras にある LoRA(隣に同名の画像があればカードの画像に使う)。カードの右上の「i」で詳細
-//   「Civitai」タブ: Civitai を検索して、ダウンロードして使う(開いたときに、はじめてネットに接続する)
-// 行の差し替えや一覧の読み直しは、呼び出し側(cca_ui.js)が引数で渡す。
 import { T, confirm } from "./cca_i18n.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtMB = (b) => `${(Number(b || 0) / 1048576).toFixed(1)} MB`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
-// モデルの種類ごとの、関係のある LoRA の絞り込み(ローカル: 名前に含まれる言葉 / Civitai: ベースモデルの名前。無いものは言葉で探す)
 const LORA_HINT = {
   "SD1.5": { w: "sd15", b: ["SD 1.5"] }, SDXL: { w: "sdxl", b: ["SDXL 1.0"] }, Illustrious: { w: "illust", b: ["Illustrious"] },
   Anima: { w: "anima", k: "anima" }, Krea2: { w: "krea", k: "krea" }, "Qwen Image": { w: "qwen", b: ["Qwen"] },
@@ -16,8 +11,8 @@ const LORA_HINT = {
   "LTX-2.5": { w: "ltx", k: "ltx" }, "Kandinsky 6": { w: "kandinsky", k: "kandinsky" }, MOSS: { w: "moss", k: "moss" },
 };
 const hintOf = (model) => LORA_HINT[String(model || "").replace(/ Turbo$/, "")] || {};
-const MEM = {}; // 開き直したとき前の絞り込みを残す(ComfyUI を読み込み直すと、初期値に戻る)
-let cardW = 240; // カードの幅(px)。開いている間は覚えておく
+const MEM = {};
+let cardW = 240;
 
 const CSS = `
 #cca-lorax{position:fixed;inset:0;z-index:1003;background:#000c;display:flex;align-items:center;justify-content:center;
@@ -117,27 +112,16 @@ const template = () => `<div class="box">
   </div>
 </div>`;
 
-/**
- * @param {object} o
- * @param {object} o.api               ComfyUI の api(fetchApi / apiURL)
- * @param {string} o.current           この行で今選んでいる LoRA のファイル名(無ければ "")
- * @param {Set<string>} o.used         ほかの行で使っている LoRA のファイル名
- * @param {(name:string)=>Promise<void>} o.onPick   選んだとき(この行を、そのファイルにする)
- * @param {()=>Promise<void>} o.onChoicesChanged    ファイルが増えたとき(ComfyUI の一覧を読み直す)
- * @param {(msg:string, kind?:string)=>void} o.notify
- * @param {string} o.model             モデルの種類(絞り込みの初期値に使う)
- * @param {string} o.noneValue         「LoRA を外す」で onPick に渡す値
- */
 export async function openLoraExplorer({ api, current = "", used = new Set(), onPick, onChoicesChanged, notify, model = "", noneValue = "(none)" }) {
   ensureCss();
-  document.getElementById("cca-lorax")?.remove(); // 開くたびに作り直す(前の状態を持ち越さない)
+  document.getElementById("cca-lorax")?.remove();
   const m = document.createElement("div");
   m.id = "cca-lorax";
   m.innerHTML = template();
   document.body.appendChild(m);
   const $ = (sel) => m.querySelector(sel);
   const K = (k) => m.querySelector(`[data-k="${k}"]`);
-  const close = () => { try { saveView(); } catch { /* 準備の途中で閉じたときは保存しない */ } m.remove(); };
+  const close = () => { try { saveView(); } catch { } m.remove(); };
   const box = $(".box");
   m.addEventListener("keydown", (e) => {
     e.stopPropagation();
@@ -145,7 +129,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
     const inf = box.querySelector(".info");
     if (inf) inf.remove(); else close();
   });
-  let downOutside = false; // 外(暗い所)を押したら閉じる。中から外へドラッグして離したときは閉じない
+  let downOutside = false;
   m.addEventListener("mousedown", (e) => { downOutside = e.target === m; });
   m.addEventListener("click", (e) => { if (e.target === m && downOutside) close(); });
   $('[data-a="close"]').onclick = close;
@@ -161,7 +145,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
   const call = async (url, body) => {
     const r = await api.fetchApi(url, body === undefined ? undefined : { method: "POST", body: JSON.stringify(body) });
     let j = {};
-    try { j = await r.json(); } catch { /* 返事が空 */ }
+    try { j = await r.json(); } catch { }
     if (!r.ok || j.ok === false) throw new Error(j.error || `HTTP ${r.status}`);
     return j;
   };
@@ -171,8 +155,6 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
   };
   const copy = (text) => navigator.clipboard?.writeText(text).then(() => notify(T("コピーしました"), "info"), () => {});
 
-  // ---------------- 詳細(右上の i) ----------------
-  // 画面いっぱいの枠の上に重ねる。中身は build(本体, 閉じる) が作る
   const openInfo = (title, img, build) => {
     box.querySelector(".info")?.remove();
     const el = document.createElement("div");
@@ -187,7 +169,6 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
     build(el.querySelector(".tx"), x);
   };
 
-  // ---------------- タブ ----------------
   const cnt = $(".cnt");
   let civitaiStarted = false;
   const setTab = (t) => {
@@ -196,21 +177,19 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
     for (const p of m.querySelectorAll(".pane")) p.classList.toggle("hide", p.dataset.pane !== t);
     cnt.textContent = "";
     if (t === "local") { drawLocal(); restoreScroll(lgrid, mem.sl); }
-    if (t === "civitai") { if (!civitaiStarted) { civitaiStarted = true; startCivitai(); } else { drawCivitai(); restoreScroll(cgrid, mem.sc); } } // ここで、はじめてネットに接続する
+    if (t === "civitai") { if (!civitaiStarted) { civitaiStarted = true; startCivitai(); } else { drawCivitai(); restoreScroll(cgrid, mem.sc); } }
   };
   for (const b of m.querySelectorAll(".tabs button")) b.onclick = () => setTab(b.dataset.tab);
 
-  // ---------------- ローカル ----------------
   const lgrid = K("lgrid"), lq = K("lq"), dirsEl = K("dirs");
   const hint = hintOf(model), mk = String(model || "").replace(/ Turbo$/, "");
   const mem = MEM[mk] || (MEM[mk] = { lq: hint.w || "", folder: "*", cq: "", csort: "Newest", cbase: true, cnsfw: false, tab: "local", sl: 0, sc: 0 });
-  // 閉じて開き直したとき、前回のタブと一覧の位置に戻す
   const shownNow = (g) => !g.closest(".pane")?.classList.contains("hide");
   const saveView = () => { if (shownNow(lgrid)) mem.sl = lgrid.scrollTop; if (shownNow(K("cgrid"))) mem.sc = K("cgrid").scrollTop; };
   const restoreScroll = (g, y) => requestAnimationFrame(() => { g.scrollTop = y || 0; });
   lq.value = mem.lq;
   let items = [], folder = mem.folder;
-  const byName = (a, b) => split(a.name)[1].localeCompare(split(b.name)[1], "ja", { numeric: true, sensitivity: "base" }); // abc・あいうえお順
+  const byName = (a, b) => split(a.name)[1].localeCompare(split(b.name)[1], "ja", { numeric: true, sensitivity: "base" });
   const split = (name) => { const i = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")); return i < 0 ? ["", name] : [name.slice(0, i), name.slice(i + 1)]; };
   const previewUrl = (name) => api.apiURL("/cca_generator/lora_preview?name=" + encodeURIComponent(name));
   const drawDirs = () => {
@@ -254,7 +233,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
         try {
           await call("/cca_generator/lora_delete", { name });
           x();
-          try { await onChoicesChanged(); } catch { /* 読み直せなくても一覧は更新する */ }
+          try { await onChoicesChanged(); } catch { }
           await loadLocal();
           notify(T("削除しました"), "info");
         } catch (e) { notify(T("削除できませんでした: {0}", e.message), "error"); }
@@ -277,12 +256,12 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
       return;
     }
     if (folder !== "*" && !items.some((it) => split(it.name)[0] === folder)) folder = mem.folder = "*";
-    if (!mem.touched && lq.value && !items.some((it) => lq.value.toLowerCase().split(/\s+/).filter(Boolean).every((w) => it.name.toLowerCase().includes(w)))) { lq.value = mem.lq = ""; } // 初期の言葉に合うものが 1 つも無いときは、絞り込まない
+    if (!mem.touched && lq.value && !items.some((it) => lq.value.toLowerCase().split(/\s+/).filter(Boolean).every((w) => it.name.toLowerCase().includes(w)))) { lq.value = mem.lq = ""; }
     mem.touched = true;
     drawDirs();
     drawLocal();
   };
-  $('[data-a="reload"]').onclick = async () => { try { await onChoicesChanged(); } catch { /* 読み直せなくても一覧は出す */ } await loadLocal(); };
+  $('[data-a="reload"]').onclick = async () => { try { await onChoicesChanged(); } catch { } await loadLocal(); };
   await loadLocal();
   restoreScroll(lgrid, mem.sl);
   lq.focus();
@@ -349,7 +328,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
           const { job } = await call("/cca_generator/civitai/download", { versionId: v.id, image: v.image || "", words: v.words, base: v.base || "", title: it.name });
           for (;;) {
             await sleep(700);
-            if (!m.isConnected) return; // 閉じられた(ダウンロードは、そのまま続く)
+            if (!m.isConnected) return;
             const p = await call(`/cca_generator/civitai/progress?job=${encodeURIComponent(job)}`);
             if (p.state === "error") throw new Error(p.error);
             if (p.state === "done") { await onChoicesChanged(); prog.textContent = T("完了"); await pick(p.name); return; }
@@ -379,7 +358,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
       const j = await call(`/cca_generator/civitai/search?${qs}`);
       cv.items = reset ? j.items : cv.items.concat(j.items);
       cv.next = j.next || "";
-      mem.cache = { key: ckey, items: cv.items, next: cv.next }; // 閉じて開き直しても、同じ検索はネットに繋がずに出す
+      mem.cache = { key: ckey, items: cv.items, next: cv.next };
       drawCivitai();
     } catch (e) {
       if (reset) cgrid.innerHTML = `<div class="warn">${esc(T("Civitai から取得できませんでした: {0}", e.message))}</div>`;

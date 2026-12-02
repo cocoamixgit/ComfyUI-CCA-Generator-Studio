@@ -1,11 +1,4 @@
-// CCA Generator: 動画編集
-// - つなげる: 動画を何本でも順につなげる(タイムラインでドラッグして並べ替え、両端をドラッグして使う所を切り取る、✂ で分ける)
-// - 画面を切り取る(動画ごと): プレビューの上で範囲を指定、または数値
-// - 重ねる: 文字(字幕)・画像・動画。表示する時間はタイムラインで、位置と大きさはプレビューの上でドラッグ
-// - 動き(キーフレーム)・トランジション(入る・出る)・速さ・背景を透明にする(色で抜く・AI・元の透明度)・音声の段・透かし
-// - 書き出し: サーバーの CCAVideoEdit(PyAV)で MP4 / WebM / WebP / GIF。生成パネルの「動画の保存先」のフォルダに「元の名前_edit.<形式>」
-// - 一時保存(💾・Ctrl+S)と自動保存(数分ごと・閉じるとき)。🕘 履歴から開き直す(cca_history.js)
-// 生成パネル(cca_ui.js)から openVideoEditor() で開く。
+import "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm, prompt } from "./cca_i18n.js";
 import { setFontPreview } from "./cca_theme.js";
@@ -23,16 +16,15 @@ import { sectionCss, wrapLines, bboxHtml, bboxCss, bboxDrag, textSectionsHtml, S
 
 const MAX_UNDO = 50;
 const MIN_LEN = 0.1;
-const GUT = 64; // タイムラインの左の見出し(動画・文字・重ね動画など)の幅
+const GUT = 64;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const r3 = (v) => Math.round(v * 1000) / 1000;
-const r6 = (v) => Math.round(v * 1e6) / 1e6; // 方向キーで 1px ずつ動かすとき(割合の位置)
-const rf3 = (v) => Math.floor(v * 1000 + 1e-6) / 1000; // 再生位置より後ろにならないよう切り捨て(貼り付け・追加位置用)
+const r6 = (v) => Math.round(v * 1e6) / 1e6;
+const rf3 = (v) => Math.floor(v * 1000 + 1e-6) / 1000;
 const fmt = (s) => { s = Math.max(0, s || 0); const m = Math.floor(s / 60); return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`; };
 const nameOf = (v) => { const m = /^(.*?)\s*\[(input|output|temp|cca_wm)\]$/.exec(String(v || "")); return (m ? m[1] : String(v || "")).split("/").pop(); };
 function viewUrl(value) {
-  // 透かし(user/default/cca_generator/watermarks)。前の版の「cca_watermarks/名前 [input]」も同じ所を見る
   const wm = /^(.*?)\s*\[cca_wm\]$/.exec(String(value || "")) || /^cca_watermarks\/([^/]+?)\s*\[input\]$/.exec(String(value || ""));
   if (wm) return api.apiURL(`/cca_generator/watermarks/file?${new URLSearchParams({ name: wm[1] })}`);
   const m = /^(.*?)\s*\[(input|output|temp)\]$/.exec(String(value || ""));
@@ -43,7 +35,6 @@ function viewUrl(value) {
 }
 
 let ui = null;
-// 画像の上に重ねて描く色: テーマの look.overlay(CSS の変数 --ov-<名前>)。書いていなければ d(今の色)
 const ovc = (k, d) => { try { return (ui && getComputedStyle(ui).getPropertyValue(`--ov-${k}`).trim()) || d; } catch { return d; } };
 let ctx = null;
 let uid = 1;
@@ -54,7 +45,7 @@ const st = {
   media: { videos: [], images: [], font: null, font_dir: "" },
   cropMode: false, busy: false, cur: -1, token: 0, ovEls: new Map(), auEls: new Map(), drag: null, clock: null,
   secOpen: {}, styles: null, tplSel: "", eyedrop: false,
-  hist: { sid: "", sig: "", timer: null, q: Promise.resolve() }, // 一時保存(自動保存の項目・最後に保存した中身)
+  hist: { sid: "", sig: "", timer: null, q: Promise.resolve() },
 };
 
 function css() {
@@ -105,7 +96,6 @@ function css() {
 #cca-vedit .pathcv{position:absolute;left:0;top:0;width:100%;height:100%;z-index:8;display:none;cursor:crosshair;touch-action:none}
 #cca-vedit .blk.shape{background:#4f8a7a}
 #cca-vedit .frame[data-bg="white"]{background:#fff}
-#cca-vedit .frame[data-bg="transparent"]{background:repeating-conic-gradient(#3a3f47 0 25%,#2a2e35 0 50%) 0 0/16px 16px}
 #cca-vedit .win.sel{cursor:move}
 #cca-vedit .win .rz{position:absolute;right:0;bottom:0;width:12px;height:12px;background:#ffcc33;border:1px solid #000;cursor:nwse-resize;z-index:2}
 #cca-vedit .win .rz.hide{display:none}
@@ -354,20 +344,17 @@ function build() {
     </div></div>`;
   document.body.appendChild(ui);
   bind();
-  enhanceNotes(ui); // 説明文は ⓘ で折りたたむ
+  enhanceNotes(ui);
 }
 
 const $ = (sel) => ui.querySelector(sel);
 const P = () => st.proj;
 const vmain = () => $('[data-c="vmain"]');
 
-// ---------------------------------------------------------------- プロジェクト
-// タイムライン上の長さ = 使う所 ÷ 速さ
 const spd = (x) => clamp(Number(x?.speed) || 1, 0.05, 16);
 const pctOf = (x) => `${Math.round(spd(x) * 100)}%`;
 const lenOf = (c) => (c.out - c.in) / spd(c);
 function starts() { let t = 0; return P().clips.map((c) => { const s = t; t += lenOf(c); return s; }); }
-// 全体の長さ: つなげる動画があればその合計、無ければレイヤー・音声の終わり
 function total() {
   if (P().clips.length) return P().clips.reduce((a, c) => a + lenOf(c), 0);
   return Math.max(0, ...P().overlays.map((o) => o.end), ...(P().audios || []).map((a) => audioView(a).start + audioLen(a)));
@@ -377,7 +364,6 @@ function clipAt(t) {
   for (let i = 0; i < cs.length; i++) if (t < ss[i] + lenOf(cs[i]) - 1e-6 || i === cs.length - 1) return { i, c: cs[i], s: ss[i], local: cs[i].in + clamp(t - ss[i], 0, lenOf(cs[i])) * spd(cs[i]) };
   return null;
 }
-// ---- 音声の段: link のある音声は、つながっている動画と一緒に動く(切り離すと別に動かせる)
 function audioView(a) {
   if (a.link != null) {
     const o = P().overlays.find((x) => x.id === a.link && x.kind === "video");
@@ -388,11 +374,8 @@ function audioView(a) {
   return { start: a.start || 0, in: a.in || 0, out: a.out, speed: spd(a) };
 }
 const audioLen = (a) => { const v = audioView(a); return (v.out - v.in) / v.speed; };
-// ---- 第26版: 「つなげる動画 / レイヤー」の区別をなくし、全部「レイヤー」(P().overlays)にする。row = 段(0 がいちばん下。上の段ほど手前)
 const rowOf = (o) => (Number.isInteger(o?.row) && o.row >= 0 ? o.row : 0);
-// 描く順(下の段から。同じ段は並び順)
 function orderedOverlays() { return P().overlays.map((o, i) => [o, i]).sort((a, b) => rowOf(a[0]) - rowOf(b[0]) || a[1] - b[1]).map((x) => x[0]); }
-// 段の番号を 0 から詰める(空いた段を無くす)
 function normRows() {
   const rs = [...new Set(P().overlays.map(rowOf))].sort((a, b) => a - b);
   const m = new Map(rs.map((r, i) => [r, i]));
@@ -400,14 +383,12 @@ function normRows() {
 }
 const rowCount = () => (P().overlays.length ? Math.max(...P().overlays.map(rowOf)) + 1 : 1);
 const rowEnd = (r) => Math.max(0, ...P().overlays.filter((o) => rowOf(o) === r).map((o) => o.end));
-// 動画・画像を画面に収める大きさ(画面に対しての割合)
 function fitWH(vw, vh, crop) {
   const [W, H] = P().size;
   const cw = crop ? crop[2] : vw || 16, ch = crop ? crop[3] : vh || 9;
   const k = Math.min(W / cw, H / ch);
   return [r3((cw * k) / W), r3((ch * k) / H)];
 }
-// 前の版の形(つなげる動画 clips と、1 つずつ別の段のレイヤー)→ 今の形(いちばん下の段に、つないだ時刻のまま並べる)
 function migrateProject(p) {
   p.clips = Array.isArray(p.clips) ? p.clips : [];
   p.overlays = Array.isArray(p.overlays) ? p.overlays : [];
@@ -435,19 +416,17 @@ function migrateProject(p) {
   p.v = 26;
   return p;
 }
-// 音量: キーフレーム(vkf: [{t: 置いた所からの秒, v: 音量 0〜2}])があれば、その間を直線でつなぐ。無ければ volume
 function volAt(a, tl) {
   const ks = a.vkf;
   if (!ks?.length) return Number(a.volume ?? 1);
   if (tl <= ks[0].t) return ks[0].v;
   for (let i = 1; i < ks.length; i++) if (tl <= ks[i].t) {
     let q = (tl - ks[i - 1].t) / Math.max(1e-6, ks[i].t - ks[i - 1].t);
-    if (a.vkEase !== "linear") q = q * q * (3 - 2 * q); // なめらか(書き出しと同じ)
+    if (a.vkEase !== "linear") q = q * q * (3 - 2 * q);
     return ks[i - 1].v + (ks[i].v - ks[i - 1].v) * q;
   }
   return ks.at(-1).v;
 }
-// 再生位置の音量のキーフレームを作る / 直す
 function setVolKey(a, v, tl = st.t - audioView(a).start) {
   tl = r3(clamp(tl, 0, audioLen(a)));
   a.vkf = [...(a.vkf || [])];
@@ -455,7 +434,6 @@ function setVolKey(a, v, tl = st.t - audioView(a).start) {
   if (k) k.v = r3(clamp(v, 0, 2)); else a.vkf.push({ t: tl, v: r3(clamp(v, 0, 2)) });
   a.vkf.sort((x, y) => x.t - y.t);
 }
-// 音の大きさの一覧(サーバーで 1 回だけ読む)。読み終わったらタイムラインを描き直す
 const peaks = new Map();
 function getPeaks(src) {
   if (!src) return null;
@@ -468,7 +446,6 @@ function getPeaks(src) {
     .catch(() => {});
   return null;
 }
-// 音声の今の大きさ(0〜1)。音量・フェード・ミュートも掛ける
 function levelAt(a, t) {
   const v = audioView(a), len = audioLen(a), tl = t - v.start;
   if (tl < 0 || tl >= len || a.mute) return { rms: 0, peak: 0 };
@@ -481,7 +458,6 @@ function levelAt(a, t) {
   return { rms: (pk.rms[i] || 0) * g, peak: (pk.peak[i] || 0) * g };
 }
 const dbOf = (x) => (x > 1e-5 ? 20 * Math.log10(x) : -Infinity);
-// 選んでいる音声の音量メーター(再生位置の大きさ。-60〜+6 dB)
 function updateMeter() {
   const m = ui && $('[data-c="vmeter"]');
   if (!m) return;
@@ -493,7 +469,6 @@ function updateMeter() {
   m.querySelector("span").textContent = lv ? (lv.peak > 1e-5 ? `${dbOf(lv.peak).toFixed(1)} dB` : "-∞ dB") : a ? T("読み込み中…") : "";
   m.classList.toggle("over", !!lv && lv.peak >= 1);
 }
-// タイムラインの音声の段: 波形(音量を掛けた大きさ)と、音量の線(キーフレームは点)
 function drawWaves() {
   if (!ui) return;
   for (const cv of $('[data-c="rows"]').querySelectorAll("canvas.wv")) {
@@ -504,7 +479,7 @@ function drawWaves() {
     const g = cv.getContext("2d");
     g.clearRect(0, 0, w, h);
     const v = audioView(a), pk = getPeaks(a.src);
-    const k = st.pxs; // 1 秒の幅
+    const k = st.pxs;
     if (pk) {
       g.fillStyle = a.mute ? "rgba(255,255,255,.18)" : "rgba(210,255,190,.55)";
       for (let x = 0; x < w; x++) {
@@ -513,7 +488,6 @@ function drawWaves() {
         if (y > 0.3) g.fillRect(x, h / 2 - y, 1, y * 2);
       }
     }
-    // 音量の線(0〜200%)
     g.strokeStyle = ovc("volume", "#ffd24d");
     g.lineWidth = 1.5;
     g.beginPath();
@@ -526,7 +500,6 @@ function drawWaves() {
 function newAudio(src, name, dur, extra = {}) {
   return { id: uid++, src, name, dur, link: null, start: 0, in: 0, out: dur, speed: 1, volume: 1, mute: false, keepPitch: true, fadeIn: 0, fadeOut: 0, ...extra };
 }
-// ---- 動き(キーフレーム)・トランジション(書き出し videoedit.py と同じ計算)
 const DEF = { x: 0.5, y: 0.5, s: 1, w: 0.3, h: 0.3, size: 0.08, rot: 0, opacity: 1 };
 const AKEYS = { clip: ["x", "y", "s", "rot", "opacity"], text: ["x", "y", "size", "rot", "opacity"], media: ["x", "y", "w", "h", "rot", "opacity"] };
 const kindKey = (type, it) => (type === "clip" ? "clip" : it.kind === "text" ? "text" : "media");
@@ -549,22 +522,17 @@ function animState(it, keys, tl) {
   }
   return out;
 }
-// 第20版: 登場・退場の動き(書き出し videoedit.MOTION_IN と同じ)と、ずっと続ける動き(LOOPS)
 const MOTION_IN = ["pop", "boing", "drop", "bungee", "rise", "tumble", "drift", "stagger", "flicker", "typing", "swing"];
-// 文字を一文字ずつ動かせる効果(tin / tout の perChar: true。stagger: ずらす割合 0〜0.95、order: fwd / rev / rand。書き出し videoedit.PER_CHAR と同じ)
 const PER_CHAR = ["fade", "zoom", "spin", "pop", "boing", "drop", "bungee", "rise", "tumble", "drift", "stagger", "flicker", "swing",
   "slide_h", "slide_v", "blur", "wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock"];
-// 形で出す・消す効果(一文字ずつのときは、文字ごとの枠の中で)
 const CLIP_TYPES = new Set(["wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock"]);
-// 文字の一文字ずつのトランジションか
 const pcOn = (tr, key) => key === "text" && !!tr?.perChar && PER_CHAR.includes(tr.type);
 const pcLoop = (o) => o?.kind === "text" && !!o.loop?.perChar && LOOPS.includes(o.loop?.type);
-const SWING_DEG = 28; // くいっ(傾きから戻る)の傾き(度)
+const SWING_DEG = 28;
 const TRANS = ["fade", "dip_black", "dip_white", "wipe_h", "wipe_v", "slide_h", "slide_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock", "zoom", "spin", ...MOTION_IN, "blur"];
 const MOTION_DIR = { drop: "top", bungee: "top", rise: "bottom", tumble: "left", drift: "left", stagger: "left" };
 const DIR_VEC = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0] };
 const LOOPS = ["sway", "pendulum", "hop", "float", "shake", "jiggle", "spin", "wave", "beat", "breathe", "blink", "flicker", "breeze", "focus"];
-// 第21版: ぼかし(画面の高さに対しての割合。書き出し videoedit.BLUR_TRANS / BLUR_LOOP と同じ)
 const BLUR_TRANS = 0.04, BLUR_LOOP = 0.03;
 const LOOP_PIN = { sway: "b", pendulum: "t", breeze: "b" };
 const PIN_VEC = { c: [0, 0], t: [0, -0.5], b: [0, 0.5], l: [-0.5, 0], r: [0.5, 0] };
@@ -579,7 +547,6 @@ function outBounce(q) {
   return n1 * q * q + 0.984375;
 }
 const hash01 = (n) => ((Math.floor(n) * 1103515245 + 12345) & 0x7fffffff) / 2147483647;
-// 登場・退場の動き(大きさが決まってから)。返り値 [cx, cy, w, h]。回転・不透明度は stt に入れる
 function applyMotion(stt, cx, cy, w, h, W, H) {
   for (const [t, q, d] of stt._mo || []) {
     const [vx, vy] = DIR_VEC[d] || [-1, 0];
@@ -606,16 +573,14 @@ function applyMotion(stt, cx, cy, w, h, W, H) {
   }
   return [cx, cy, w, h];
 }
-// ばらばらの順(決まった乱数。書き出しと同じ)。i 番目の文字が何番目に動くか
 const randRank = (n) => { const idx = [...Array(n).keys()].sort((a, b) => hash01(a * 7919 + 13) - hash01(b * 7919 + 13) || a - b); const r = []; idx.forEach((i, k) => { r[i] = k; }); return r; };
-// 一文字ずつ動かすときの、i 文字目(空白を除いて数える。全部で n 文字)の動き。px: 文字の大きさ(書き出し videoedit.char_fx と同じ式)
 function charFx(pcs, i, n, px, it = null, lp = null, t = 0) {
   let dx = 0, dy = 0, rot = 0, sc = 1, op = 1, blur = 0;
   const clips = [];
   for (const [tr, p, which] of pcs) {
-    const s = tr.order === "sync" ? 0 : clamp(Number(tr.stagger ?? 0.7), 0, 0.95); // 同時: 全部の文字が一緒に
+    const s = tr.order === "sync" ? 0 : clamp(Number(tr.stagger ?? 0.7), 0, 0.95);
     let k = tr.order === "rev" ? n - 1 - i : tr.order === "rand" ? randRank(n)[i] : i;
-    if (which === "tout") k = n - 1 - k; // 出るときも、先の文字から先に動く
+    if (which === "tout") k = n - 1 - k;
     const q0 = n > 1 ? clamp((p - (s * k) / (n - 1)) / (1 - s), 0, 1) : p;
     if (q0 >= 1) continue;
     const t = tr.type, q = easeF(q0);
@@ -645,9 +610,8 @@ function charFx(pcs, i, n, px, it = null, lp = null, t = 0) {
     } else if (t === "blur") blur += (1 - q) * 0.5 * px;
     else if (CLIP_TYPES.has(t)) clips.push([tr, q0]);
   }
-  // ずっと動かす(ループ)を一文字ずつ: 文字ごとに少しずつ遅らせ、文字の大きさで動かす
   if (lp && it) {
-    const k = lp.order === "rev" ? n - 1 - i : lp.order === "rand" ? randRank(n)[i] : i; // 順番(同時なら遅らせない)
+    const k = lp.order === "rev" ? n - 1 - i : lp.order === "rand" ? randRank(n)[i] : i;
     const v = loopVals(lp, t - (lp.order === "sync" ? 0 : k * clamp(Number(lp.lag ?? 0.1), 0, 2)), it.w, it.h);
     const rx = v.pin[0] * it.w, ry = v.pin[1] * it.h, th = (v.rot * Math.PI) / 180;
     const qx = (rx * Math.cos(th) - ry * Math.sin(th)) * v.sc, qy = (rx * Math.sin(th) + ry * Math.cos(th)) * v.sc;
@@ -655,8 +619,6 @@ function charFx(pcs, i, n, px, it = null, lp = null, t = 0) {
   }
   return { dx, dy, sc, rot, op, blur, clips };
 }
-// ずっと続ける動き。支点(pin)のまわりに回す・大きさを変える。返り値 [cx, cy, w, h]
-// ずっと続ける動きの値(w・h: 動かすものの大きさ)。focus: ぼんやりの強さ(0〜)
 function loopVals(lp, t, w, h) {
   const f = clamp(Number(lp.speed) || 1, 0.05, 10), a = clamp(Number(lp.amt ?? 1), 0, 3), TAU = 2 * Math.PI;
   let rot = 0, sc = 1, dx = 0, dy = 0, op = 1, focus = 0;
@@ -692,15 +654,13 @@ function applyLoop(stt, lp, t, cx, cy, w, h) {
   return [cx + rwx - qx + dx, cy + rwy - qy + dy, w * sc, h * sc];
 }
 function transP(tr, v) { return tr && TRANS.includes(tr.type) ? clamp(v / Math.max(0.01, Number(tr.dur) || 0.5), 0, 1) : null; }
-// 位置・大きさ・回転・不透明度で表すもの。返り値: ディップ { amt, color } または null
 function transState(stt, tr, p, key, which = "tin") {
   if (p == null || p >= 1) return null;
   const q = easeF(p);
   const t = tr.type;
   const sk = key === "clip" ? ["s"] : key === "text" ? ["size"] : ["w", "h"];
-  // ぼかし → 鮮明(出るときは 鮮明 → ぼかし)。ほかの効果にも「ぼかしも重ねる」で足せる
   if ((t === "blur" && !pcOn(tr, key)) || tr.blur) stt.blur = (stt.blur || 0) + (1 - q) * BLUR_TRANS;
-  if (pcOn(tr, key)) (stt._pc ||= []).push([tr, p, which]); // 一文字ずつ: 文字を描くときに文字ごとに動かす(charFx)
+  if (pcOn(tr, key)) (stt._pc ||= []).push([tr, p, which]);
   else if (t === "fade") stt.opacity *= q;
   else if (t === "slide_h" || t === "slide_v") (stt._slide ||= []).push([t, q, t === "slide_h" ? !!tr.flipH : !!tr.flipV]);
   else if (t === "zoom" || t === "spin") {
@@ -720,7 +680,6 @@ function slidePos(stt, cx, cy, w, h, W, H) {
   }
   return [cx, cy];
 }
-// 形で出す・消すもの → CSS の clip-path(w・h は要素の px)
 function clipPathOf(tr, p, w, h) {
   if (p == null || p >= 1 || !tr) return "";
   const q = easeF(p), t = tr.type, f = (v) => `${(v * 100).toFixed(3)}%`;
@@ -746,7 +705,6 @@ function clipPathOf(tr, p, w, h) {
   }
   return "";
 }
-// そのレイヤーの、時刻 tl(始まりからの秒)での見た目 { 値, ディップ, clip-path(入る・出る) }
 function lookAt(it, type, tl, len) {
   const key = kindKey(type, it);
   const stt = animState(it, AKEYS[key], tl);
@@ -756,7 +714,7 @@ function lookAt(it, type, tl, len) {
 }
 function snapshot() { return JSON.stringify(P()); }
 function commit(before) {
-  if (st.batch) return; // ドラッグ&ドロップでいくつも入れるときは、最後にまとめて 1 回で戻せるようにする
+  if (st.batch) return;
   if (before === snapshot()) return;
   st.undo.push(before);
   st.pathPrev = null;
@@ -775,7 +733,6 @@ function afterLoad() {
   refresh();
   seek(st.t);
 }
-// ---- 第26版: 複数選択(Shift / Ctrl を押しながら押す)。レイヤー(文字・画像・動画・モザイク)だけ
 function selOvIds() {
   if (st.msel.length) return st.msel.filter((id) => P().overlays.some((o) => o.id === id));
   return st.sel?.type === "ov" && P().overlays.some((o) => o.id === st.sel.id) ? [st.sel.id] : [];
@@ -788,22 +745,17 @@ function toggleOv(id) {
   st.msel = next.length > 1 ? next : [];
   st.sel = next.length ? { type: "ov", id: next.at(-1) } : null;
 }
-// 選んでいるもの(複数のレイヤーなら全部)
 function selItems() {
   if (st.msel.length > 1) return selOvs();
   const s = findSel();
   return s ? [s] : [];
 }
-// ロック: 動かす・伸び縮み・分割・変える・消すをできなくする(タイムラインからは選べる。複製はできる)
 function toggleLockSel() {
   const list = selItems();
   if (!list.length) return;
   const on = !list.every((x) => x.locked);
   change(() => { for (const x of list) x.locked = on || undefined; });
 }
-// ---- グループ(画像編集と同じ操作。押すとまとめて選ぶ)。o.gid: グループ、o.gi: グループの中の順番(タイムラインで上の段から)。
-// P().groups[gid] = { tin: { order, stagger }, tout: { order, stagger } }: 入る・出る動きを、中の順番で少しずつずらす(位置はそれぞれの場所のまま。一文字ずつ動かすのと同じ割り当て)。
-// order が "sync"(同時)なら、全部が一緒に動く
 function groupSelV(on) {
   const list = selOvs();
   if (on) {
@@ -813,7 +765,7 @@ function groupSelV(on) {
     const ord = [...list].sort((a, b) => rowOf(b) - rowOf(a) || a.start - b.start);
     change(() => {
       for (const x of list) if (x.gid && !P().overlays.some((y) => y.gid === x.gid && !list.includes(y))) delete P().groups?.[x.gid];
-      ord.forEach((x, i) => { x.gid = gid; x.gi = i; }); // それぞれの長さはそのまま
+      ord.forEach((x, i) => { x.gid = gid; x.gi = i; });
       (P().groups ||= {})[gid] = { tin: { order: "fwd", stagger: 0.7 }, tout: { order: "fwd", stagger: 0.7 } };
       st.msel = list.map((x) => x.id);
     });
@@ -825,7 +777,6 @@ function groupSelV(on) {
     ctx.notify(T("グループを解きました"), "info");
   }
 }
-// タイムラインのグループの外枠(仲間のバーを囲む線。左右の端を引くと、中全体の長さが同じ割合で変わる)
 function drawGroupFrames() {
   const tin = $('[data-c="tlin"]');
   for (const f of tin.querySelectorAll(":scope > .gfr")) f.remove();
@@ -852,14 +803,14 @@ function startGroupFrameDrag(e, gid, side) {
   const S0 = Math.min(...mem.map((x) => x.start)), E0 = Math.max(...mem.map((x) => x.end)), x0 = e.clientX, before = snapshot();
   const org = new Map(mem.map((x) => [x.id, { s: x.start, e: x.end, sp: spd(x) }]));
   const move = (ev) => {
-    const dt = Math.round(((ev.clientX - x0) / st.pxs) * 10) / 10; // 0.1 秒ごと
+    const dt = Math.round(((ev.clientX - x0) / st.pxs) * 10) / 10;
     const S = side === "l" ? clamp(S0 + dt, 0, E0 - MIN_LEN) : S0, E = side === "r" ? Math.max(S0 + MIN_LEN, E0 + dt) : E0;
     const k = (E - S) / Math.max(1e-6, E0 - S0);
     for (const x of mem) {
       const o = org.get(x.id);
       x.start = r3(S + (o.s - S0) * k);
       x.end = r3(Math.max(x.start + MIN_LEN, S + (o.e - S0) * k));
-      if (x.kind === "video") x.speed = r3(o.sp / k); // 動画は速さで長さを合わせる
+      if (x.kind === "video") x.speed = r3(o.sp / k);
     }
     renderTimeline();
     renderOverlays();
@@ -873,23 +824,18 @@ function startGroupFrameDrag(e, gid, side) {
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
 }
-// グループの仲間(gid → 順番に並べたレイヤー)
 function groupMap() {
   const m = new Map();
   for (const x of P().overlays) if (x.gid) { if (!m.has(x.gid)) m.set(x.gid, []); m.get(x.gid).push(x); }
   for (const l of m.values()) l.sort((a, b) => (a.gi ?? 0) - (b.gi ?? 0));
   return m;
 }
-// 押したレイヤーがグループなら、仲間をまとめて選ぶ
 function expandGroupSel(id) {
   const o = P().overlays.find((x) => x.id === id);
   if (!o?.gid || (st.msel.length > 1 && st.msel.includes(id))) return;
   const ids = P().overlays.filter((x) => x.gid === o.gid).map((x) => x.id);
   if (ids.length > 1) st.msel = ids;
 }
-// グループの中のレイヤーの、実際の始まり・終わり・入る / 出る動き。表示と書き出しで使う。
-// 順番(前から・後ろから・ばらばら): グループ全体(最初の始まり〜最後の終わり)を使い、入る・出る動きを中の順番で少しずつずらす。
-// 個別("sync"): それぞれのタイムラインの始まり・終わり・動きのまま
 function effOv(o, gm) {
   const list = o.gid ? gm.get(o.gid) : null, n = list?.length || 0;
   if (n < 2) return o;
@@ -902,7 +848,7 @@ function effOv(o, gm) {
     if (!tr?.type) continue;
     const s = clamp(Number(gs.stagger ?? 0.7), 0, 0.95);
     let kk = gs.order === "rev" ? n - 1 - k : gs.order === "rand" ? randRank(n)[k] : k;
-    if (which === "tout") kk = n - 1 - kk; // 出るときも、先のものから先に動く
+    if (which === "tout") kk = n - 1 - kk;
     const D = Number(tr.dur) || 0.5, off = (D * s * kk) / (n - 1);
     out[which] = { ...tr, dur: r3(Math.max(0.05, D * (1 - s))) };
     if (which === "tin") out.start = r3(gS + off); else out.end = r3(gE - off);
@@ -910,9 +856,7 @@ function effOv(o, gm) {
   if (out.end - out.start < MIN_LEN) out.end = r3(out.start + MIN_LEN);
   return out;
 }
-// グループの順番(個別 = それぞれのタイムラインのまま)
 const GROUP_ORDER_OPTS = [["fwd", "順番(前から)"], ["rev", "順番(後ろから)"], ["rand", "順番(ばらばら)"], ["sync", "個別"]];
-// グループの動きの欄
 function grpSec(s) {
   const g = P().groups?.[s.gid] || {};
   const row = (which, title) => {
@@ -923,7 +867,6 @@ function grpSec(s) {
   return sec("grp", T("グループの動き"), row("tin", "入るときの順番") + row("tout", "出るときの順番")
     + `<div class="note">${esc(T("順番のときは、グループ全体(最初の始まりから最後の終わりまで)を使い、入る・出る動きを中の順番で少しずつずらします(位置はそれぞれの場所のまま)。「個別」は、それぞれのタイムラインの始まり・終わりで動きます。タイムラインのバーの端を引くとそのレイヤーだけ、グループの外枠の端を引くと中全体の長さが変わります。入る・出る動きを変えると、グループの全部のレイヤーが同じ動きになります。"))}</div>`, st.secOpen.grp ?? true);
 }
-// 非表示: プレビューと書き出しに出さない(タイムラインには残る)。レイヤーだけ
 function toggleHideSel() {
   const list = selOvs();
   if (!list.length) return;
@@ -943,7 +886,6 @@ async function probe(value) {
   if (!r.ok) throw new Error(j.error || `${r.status}`);
   return j;
 }
-// 動画を足す(第26版: 段 opt.row(省くといちばん下)の最後か opt.start に、画面に収まる大きさで。音は音声の段につないで置く)
 async function addClip(value, opt = {}) {
   if (typeof opt !== "object" || opt === null) opt = {};
   const info = await probe(value);
@@ -954,7 +896,6 @@ async function addClip(value, opt = {}) {
     fps: info.fps, vw: info.width, vh: info.height, hasAudio: !!info.audio, alpha: !!info.alpha, aspect: (info.width || 16) / (info.height || 9), keepAspect: true,
     x: 0.5, y: 0.5, rot: 0, opacity: 1, crop: null };
   change(() => {
-    // 何も入っていなければ、書き出す大きさ・fps をこの動画に合わせる
     if (first && !P().overlays.length) { P().size = [Math.max(16, Math.round((info.width || 1280) / 2) * 2), Math.max(16, Math.round((info.height || 720) / 2) * 2)]; P().fps = r3(info.fps || 24); }
     [o.w, o.h] = fitWH(o.vw, o.vh, null);
     o.start = r3(Math.max(0, opt.start ?? rowEnd(row)));
@@ -967,7 +908,6 @@ async function addClip(value, opt = {}) {
   if (first) seek(o.start);
   return o;
 }
-// 書き出す大きさ・fps を動画に合わせる(選んだ動画。選んでいなければ最初の動画。切り取った範囲の大きさで、その動画は画面いっぱいに)
 function fitFirst(o = null) {
   const sel = findSel();
   o = o || (st.sel?.type === "ov" && sel?.kind === "video" ? sel : null)
@@ -979,7 +919,6 @@ function fitFirst(o = null) {
   [o.w, o.h] = fitWH(o.vw, o.vh, o.crop);
   o.x = 0.5; o.y = 0.5;
 }
-// 書き出す大きさを変える。画像・動画は縦横比を保つ(幅はそのままで高さを合わせる)
 function setFrameSize(W2, H2) {
   const [W, H] = P().size;
   P().size = [W2, H2];
@@ -987,7 +926,7 @@ function setFrameSize(W2, H2) {
   for (const o of P().overlays) {
     if (!["image", "video"].includes(o.kind) || o.keepAspect === false) continue;
     const a = o.aspect || (o.kind === "video" ? (o.crop ? o.crop[2] / o.crop[3] : (o.vw || 16) / (o.vh || 9)) : 1);
-    const k = (o.w * W) / W2; // 画面に対しての幅は、元の幅の画素が同じ割合になるように
+    const k = (o.w * W) / W2;
     o.w = r3(k);
     o.h = r3(clamp((o.w * W2) / a / H2, 0.005, 8));
     for (const q of o.kf || []) if (q.w != null) { q.w = r3((q.w * W) / W2); q.h = r3(clamp((q.w * W2) / a / H2, 0.005, 8)); }
@@ -1002,8 +941,6 @@ function natSize(kind, value) {
     el.src = viewUrl(value);
   });
 }
-// opt: { start(秒), x, y(置く所の中心 0〜1), index(重なる順番。大きいほど手前) }。省くと再生位置・真ん中・いちばん手前
-// 文字の量に合わせて、画面(90%)に収まるまで小さくする(横は折り返す)
 function fitOvText(o) {
   const [W, H] = P().size, lim = 0.9, text = String(o.text ?? "");
   const cs = getComputedStyle(document.body);
@@ -1019,9 +956,8 @@ async function addOverlay(kind, value, opt = {}) {
   const start = opt.start != null ? r3(Math.max(0, opt.start)) : rf3(Math.max(0, clamp(st.t, 0, Math.max(0, D - MIN_LEN))));
   const o = { id: uid++, kind, start, end: r3(Math.min(D, start + 3) > start + MIN_LEN ? Math.min(D, start + 3) : start + 3), opacity: 1 };
   if (kind === "text") Object.assign(o, { text: opt.text ?? T("テキスト"), size: 0.08, color: "#ffffff", stroke: "#000000", strokeWidth: 0.08, bg: "#000000", bgAlpha: 0, x: 0.5, y: 0.85, w: 0.5, h: 0.1 });
-  if (kind === "text" && opt.text) fitOvText(o); // 貼り付けた量が多いときは、画面に収まる大きさにする
+  if (kind === "text" && opt.text) fitOvText(o);
   else if (kind === "shape") {
-    // 図形: 画面の真ん中に正方形(画面の高さの 30%)。パスを描いたときは、その枠(opt)
     const [W, H] = P().size;
     const h = opt.h ?? 0.3, w = opt.w ?? r3((h * H) / W);
     Object.assign(o, { name: T(opt.shape === "path" ? "パス" : "図形"), x: r3(opt.x ?? 0.5), y: r3(opt.y ?? 0.5), w, h, rot: 0,
@@ -1029,10 +965,9 @@ async function addOverlay(kind, value, opt = {}) {
     if (opt.pts) Object.assign(o, { pts: opt.pts, closed: opt.closed !== false, strokeW: opt.strokeW ?? 0.01, noFill: !!opt.noFill,
       fill: opt.fill || "#ffffff", fillA: opt.fillA ?? 1 });
   } else if (kind === "mosaic") {
-    // モザイク: 画面の真ん中に正方形(画面の高さの 25%)。置いた所の下の段を加工する
     const [W, H] = P().size;
     const h = opt.h ?? 0.25, w = opt.w ?? r3((h * H) / W);
-    if (opt.mask) o.mask = opt.mask; // パスの形(内側 / 外側)
+    if (opt.mask) o.mask = opt.mask;
     Object.assign(o, { name: T("モザイク"), x: r3(opt.x ?? 0.5), y: r3(opt.y ?? 0.5), w, h, rot: 0, mosaic: "pixel", block: 0.03, shape: "rect", color: "#000000" });
   } else {
     const [nw, nh] = await natSize(kind, value);
@@ -1043,7 +978,6 @@ async function addOverlay(kind, value, opt = {}) {
       x: r3(clamp(opt.x ?? 0.5, w / 2, 1 - w / 2)), y: r3(clamp(opt.y ?? 0.5, h / 2, 1 - h / 2)) });
     if (kind === "video") {
       const info = await probe(value);
-      // fps・大きさ・音の有無は「動画」の段へ移すときに使う
       Object.assign(o, { in: 0, dur: info.duration, audio: false, volume: 1, fps: info.fps, vw: info.width, vh: info.height, hasAudio: info.audio, alpha: !!info.alpha });
       o.end = r3(o.start + info.duration);
     }
@@ -1059,7 +993,6 @@ async function addOverlay(kind, value, opt = {}) {
   if (kind === "text") placeTextTopLeft(o);
   return o;
 }
-// 置いた文字を、画面の左上(少し内側)に合わせる。文字の大きさは描いてから測る
 function placeTextTopLeft(o) {
   const [W, H] = P().size, mx = 0.03, my = r3((mx * W) / H);
   const el = st.ovEls.get(o.id), r = frameRect();
@@ -1068,7 +1001,6 @@ function placeTextTopLeft(o) {
   renderOverlays();
   renderInspector();
 }
-// 「動画」の段の動画 ⇄ 重ねる動画(段をまたいでドラッグしたとき)
 function clipToOverlay(c, start) {
   const [W, H] = P().size;
   const nw = c.w || 16, nh = c.h || 9, w = 0.35;
@@ -1084,8 +1016,6 @@ function overlayToClip(o) {
   return { id: uid++, src: o.src, name: o.name, dur, fps: o.fps || P().fps, w: o.vw || 16, h: o.vh || 9, audio: o.hasAudio ?? true,
     in: r3(a), out: r3(clamp(a + (o.end - o.start) * spd(o), a + MIN_LEN, dur)), crop: null, volume: o.volume ?? 1, speed: spd(o), alpha: !!o.alpha, key: o.key };
 }
-// 選んだもの(つなげる動画・文字・画像・重ねる動画)を、再生位置で 2 つに分ける。再生位置がその外なら真ん中で分ける。
-// 何も選んでいないときは、再生位置の動画を分ける
 function splitSel() {
   let s = findSel(), type = st.sel?.type;
   if (!s) {
@@ -1131,7 +1061,6 @@ function splitSel() {
   seek(t);
   if (mid) ctx.notify("再生位置が選んだものの外だったので、真ん中で分けました", "info");
 }
-// キーフレームを後ろの部分に合わせてずらす(分けた後ろの部分の始まりが 0 秒)
 function shiftKf(kf, dt) { return kf?.length ? kf.map((k) => ({ ...k, t: r3(k.t - dt) })) : kf; }
 function deleteSel() {
   if (selItems().some((x) => x.locked)) { lockedNotifyV(); return; }
@@ -1151,11 +1080,11 @@ function deleteSel() {
   change(() => {
     if (st.sel.type === "clip") {
       P().clips = P().clips.filter((c) => c.id !== st.sel.id);
-      P().audios = P().audios.filter((a) => a.link !== st.sel.id); // つながっている音声も
+      P().audios = P().audios.filter((a) => a.link !== st.sel.id);
     } else if (st.sel.type === "au") P().audios = P().audios.filter((a) => a.id !== st.sel.id);
     else {
       P().overlays = P().overlays.filter((o) => o.id !== st.sel.id);
-      P().audios = P().audios.filter((a) => a.link !== st.sel.id); // つながっている音声も
+      P().audios = P().audios.filter((a) => a.link !== st.sel.id);
       normRows();
     }
     st.sel = null;
@@ -1164,7 +1093,6 @@ function deleteSel() {
   seek(clamp(st.t, 0, total()));
 }
 
-// 選んだもの(動画・文字・画像・音声)を複製する。つなげる動画はすぐ後ろへ、レイヤー・音声は終わりのすぐ後へ
 function duplicateSel() {
   const s = findSel(), type = st.sel?.type;
   if (!s) { ctx.notify("複製するものを選んでください", "error"); return; }
@@ -1196,7 +1124,6 @@ function duplicateSel() {
   if (seekTo != null) seek(seekTo);
   ctx.notify("複製しました", "info");
 }
-// ---- コピー・切り取り・貼り付け(Ctrl+C / X / V)。画像編集の文字も貼り付けられる
 const deep = (x) => JSON.parse(JSON.stringify(x));
 function copySel(cut = false) {
   if (st.msel.length > 1) {
@@ -1227,13 +1154,12 @@ function pasteClip() {
   const c = clipboard.get();
   if (!c) return false;
   if (c.type === "ovs") {
-    // いくつものレイヤー: 元のレイヤーのすぐ上に、同じ始まり・同じ重なり方で(上の段は、その分だけ上へ)
     const made = [];
     change(() => {
       const rs = (c.items || []).map((it) => rowOf(it.ov));
       const lo = Math.min(...rs), hi = Math.max(...rs), gap = hi - lo + 1;
       for (const x of P().overlays) if (rowOf(x) > hi) x.row = rowOf(x) + gap;
-      const gmap = new Map(); // グループは、新しいグループにする(元のグループの動きを写す)
+      const gmap = new Map();
       for (const it of c.items || []) {
         const o = { ...deep(it.ov), id: uid++ };
         if (o.gid) { if (!gmap.has(o.gid)) { const ng = `g${Date.now().toString(36)}${gmap.size}`; gmap.set(o.gid, ng); (P().groups ||= {})[ng] = deep(P().groups?.[o.gid] || { tin: { order: "fwd", stagger: 0.7 }, tout: { order: "fwd", stagger: 0.7 } }); } o.gid = gmap.get(o.gid); }
@@ -1267,9 +1193,8 @@ function pasteClip() {
       P().audios.push(a);
       st.sel = { type: "au", id: a.id };
     } else {
-      // レイヤー: この画面でコピーしたレイヤーは、元のレイヤーの一段上に、同じ始まりで(上の段は 1 つずつ上へ)。画像編集の文字は、再生位置からいちばん上の段に 3 秒
       const o = c.ov ? { ...deep(c.ov), id: uid++ } : { id: uid++, kind: "text", ...c.text, start: 0, end: 3 };
-      delete o.gid; delete o.gi; // 1 つだけ貼るときは、グループに入れない
+      delete o.gid; delete o.gi;
       const len = Math.max(MIN_LEN, (o.end ?? 3) - (o.start ?? 0));
       if (c.ov && Number.isInteger(c.ov.row)) {
         const r0 = c.ov.row;
@@ -1286,7 +1211,7 @@ function pasteClip() {
       for (const a of c.audios || []) P().audios.push({ ...deep(a), id: uid++, link: o.id });
       normRows();
       st.sel = { type: "ov", id: o.id };
-      if (!(st.t >= o.start && st.t < o.end)) seekTo = o.start; // 再生位置が範囲外なら、貼ったレイヤーが映る位置へ
+      if (!(st.t >= o.start && st.t < o.end)) seekTo = o.start;
     }
   });
   st.cur = -1;
@@ -1294,7 +1219,6 @@ function pasteClip() {
   ctx.notify("貼り付けました", "info");
   return true;
 }
-// 音声(音声ファイル・動画の音)を音声の段に置く。start: 置く時刻(省くと再生位置)
 async function addAudioItem(value, start = null) {
   const info = await probe(value);
   if (!info.audio) throw new Error(T("このファイルには音がありません"));
@@ -1303,27 +1227,23 @@ async function addAudioItem(value, start = null) {
   return a;
 }
 
-// ---------------------------------------------------------------- プレビュー
 function frameRect() {
   const sr = $('[data-c="stage"]').getBoundingClientRect();
   const [W, H] = P().size;
   const z = st.vz.z;
-  // 枠を強調表示するときは、線が見えるように太さの分だけ余白を広げる
   const pad = 16 + frameHlPad(st.fhl) * 2;
   const k = Math.min((sr.width - pad) / W, (sr.height - pad) / H) * z;
   const fw = Math.max(1, W * k), fh = Math.max(1, H * k);
   return { fw, fh, k, left: (sr.width - fw) / 2 + st.vz.px, top: (sr.height - fh) / 2 + st.vz.py };
 }
-// 拡大率を変える(cx, cy: 画面のこの点を動かさない。省くと真ん中)
 function setZoom(z, cx = null, cy = null) {
   const sr = $('[data-c="stage"]').getBoundingClientRect();
   const r0 = frameRect();
   z = clamp(z, 0.25, 8);
   const ax = cx == null ? sr.width / 2 : cx - sr.left, ay = cy == null ? sr.height / 2 : cy - sr.top;
-  // その点の、画面に対しての位置(0〜1)
   const u = (ax - r0.left) / r0.fw, v = (ay - r0.top) / r0.fh;
   st.vz.z = z;
-  $('[data-c="stage"]').classList.toggle("zoomed", z > 1.001); // 拡大中は外側をつかんで動かせる
+  $('[data-c="stage"]').classList.toggle("zoomed", z > 1.001);
   const r1 = frameRect();
   st.vz.px += ax - (r1.left + u * r1.fw);
   st.vz.py += ay - (r1.top + v * r1.fh);
@@ -1338,12 +1258,12 @@ function layoutFrame() {
   Object.assign(f.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.fw}px`, height: `${r.fh}px` });
   return r;
 }
-// 今の動画を置く: 枠に収めた大きさ × 大きさ(s)・位置・回転・不透明度・動き・トランジション(切り取りの指定中は動画全体をそのまま見せる)
 function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
   const r = layoutFrame();
   const frame = $('[data-c="frame"]');
   frame.dataset.bg = P().bg || "black";
-  { const v = viewBg(); frame.style.background = (P().bg || "black") === "transparent" && v.mode !== "checker" ? (v.mode === "white" ? "#fff" : v.mode === "black" ? "#000" : v.color) : ""; } // 透明の表示
+  { const v = viewBg(), tr = (P().bg || "black") === "transparent";
+    frame.style.background = !tr ? "" : v.mode === "checker" ? `repeating-conic-gradient(${ovc("checker", "#eeeeee")} 0 25%,${ovc("checker2", "#bbbbbb")} 0 50%) 0 0/16px 16px` : v.mode === "white" ? "#fff" : v.mode === "black" ? "#000" : v.color; }
   const win = $('[data-c="win"]'), v = vmain();
   const co = st.cropMode && st.sel?.type === "ov" ? findSel() : null;
   if (co?.kind === "video") { cropModeObj(co, r, win, v); return; }
@@ -1361,7 +1281,7 @@ function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
     renderCrop(c, s0, win);
     return;
   }
-  $('[data-c="cropbox"]')?.remove(); // 切り取りの指定を終えたら枠を消す
+  $('[data-c="cropbox"]')?.remove();
   const cr = c.crop || [0, 0, c.w, c.h];
   const tl = st.t - at.s, L = lenOf(c);
   const { stt, dip, pin, pout } = lookAt(c, "clip", tl, L);
@@ -1379,7 +1299,6 @@ function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
     clipPath: clipPathOf(c.tin, pin, w, h) || clipPathOf(c.tout, pout, w, h) || "", filter: fxFilter(stt, dip, r.fh),
   });
   Object.assign(v.style, { width: `${c.w * s}px`, height: `${c.h * s}px`, left: `${-cr[0] * s}px`, top: `${-cr[1] * s}px` });
-  // ふちのぼかし: 動画と色で抜いた canvas に、見えている範囲(切り取り)に合わせた mask。外側だけぼかすは、下にぼかした写し
   const eg = edgeOf(c), ebc = $('[data-c="ebc"]');
   const ef = eg ? clamp(Number(eg.size ?? 0.15), 0, 0.5) * Math.min(w, h) : 0;
   featherMask(v, ef, w, h, cr[0] * s, cr[1] * s);
@@ -1388,23 +1307,20 @@ function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
   else ebc.style.display = "none";
   const csel = st.sel?.type === "clip" && st.sel.id === c.id;
   win.classList.toggle("sel", csel);
-  // 選んでいるときはバウンディングボックス(角で大きさ・下の丸で回転)。win は切り取りのためはみ出しを隠すので、外に重ねる
   const wb = $('[data-c="wbox"]');
   if (csel) {
     if (!wb.firstChild) wb.innerHTML = bboxHtml("");
     Object.assign(wb.style, { display: "block", left: win.style.left, top: win.style.top, width: win.style.width, height: win.style.height, transform: tf });
   } else wb.style.display = "none";
-  // 背景を透明にする(色で抜く)は、プレビューでもコマごとに抜く。AI は書き出しのときだけ
-  const cadj = adjAt(c, tl); // 色・明るさの補正(キーフレームがあればその時刻の値)
-  const casel = c.adjOff ? null : c.asel; // 範囲を選ぶ
+  const cadj = adjAt(c, tl);
+  const casel = c.adjOff ? null : c.asel;
   const chroma = c.key?.mode === "chroma", adj = adjActive(cadj, casel), viaK = chroma || adj;
   v.style.opacity = viaK ? 0 : 1;
   kc.style.display = viaK ? "" : "none";
   if (chroma) drawKeyed(kc, v, cr, c.key, w, h, casel); else if (adj) drawPlain(kc, v, cr, w, h);
-  if (adj) adjustCanvas(kc, cadj, casel); // 色・明るさの補正(コマごとに)
+  if (adj) adjustCanvas(kc, cadj, casel);
   $('[data-c="aibadge"]').hidden = !(c.key?.mode === "ai" || P().overlays.some((o) => o.key?.mode === "ai" && st.t >= o.start && st.t < o.end));
 }
-// レイヤーの動画の切り取りの指定: 元の画面全体を出して、切り取る範囲の枠を重ねる
 function cropModeObj(o, r, win, v) {
   const url = viewUrl(o.src);
   if (v.dataset.src !== url) { v.dataset.src = url; v.src = url; }
@@ -1420,12 +1336,10 @@ function cropModeObj(o, r, win, v) {
   featherMask(v, 0); $('[data-c="ebc"]').style.display = "none";
   renderCrop({ ...o, w: W0, h: H0 }, s0, win);
 }
-// ぼかし(トランジション・ループ)とディップを CSS の filter に。バウンディングボックスはぼかさないように、中身にだけ付ける
 function fxFilter(stt, dip, fh) {
   const b = (stt.blur || 0) * fh;
   return [b > 0.05 ? `blur(${b.toFixed(2)}px)` : "", dipFilter(dip)].filter(Boolean).join(" ");
 }
-// ふちのぼかし(書き出し videoedit.apply_edge と同じ: ふちから幅 f px で 0 → 1。横と縦を掛ける)
 function edgeOf(it) { const e = it?.edge; return e && (e.mode === "feather" || e.mode === "blur") && Number(e.size ?? 0.15) > 0 ? e : null; }
 const edgeBlurPx = (e, w, h) => Math.max(0.5, clamp(Number(e.amt ?? 1), 0, 3) * 0.025 * Math.min(w, h));
 function featherMask(el, f, mw, mh, px = 0, py = 0) {
@@ -1439,7 +1353,6 @@ function featherMask(el, f, mw, mh, px = 0, py = 0) {
     maskSize: `${mw}px ${mh}px`, webkitMaskSize: `${mw}px ${mh}px`, maskPosition: `${px}px ${py}px`, webkitMaskPosition: `${px}px ${py}px`,
     maskRepeat: "no-repeat", webkitMaskRepeat: "no-repeat" });
 }
-// モザイクのプレビュー用: パスの形の図形マスクを、CSS のマスクにする(同じ形・大きさの間は作り直さない)
 const maskUrls = new Map();
 function shapeMaskCss(els, mk, w, h) {
   const W = Math.max(1, Math.round(w)), H = Math.max(1, Math.round(h)), key = JSON.stringify([mk, W, H]);
@@ -1456,8 +1369,6 @@ function shapeMaskCss(els, mk, w, h) {
   }
   for (const x of els) Object.assign(x.style, { maskImage: url, webkitMaskImage: url, maskSize: "100% 100%", webkitMaskSize: "100% 100%", maskRepeat: "no-repeat", webkitMaskRepeat: "no-repeat" });
 }
-// モザイクのプレビュー: 土台の動画と、下の段の画像・動画を小さな canvas に描いて(1 マス = 1 画素)、拡大する。
-// 下の段の文字はプレビューには入らない(書き出しには入る)
 const rotOf = (tf) => Number((/rotate\((-?[\d.]+)deg\)/.exec(tf || "") || [])[1] || 0) * Math.PI / 180;
 function drawScene(g, upto) {
   const win = $('[data-c="win"]');
@@ -1470,7 +1381,7 @@ function drawScene(g, upto) {
       g.globalAlpha = Number(win.style.opacity || 1);
       g.translate(L + w / 2, T0 + h / 2);
       g.rotate(rotOf(win.style.transform));
-      try { if (kc.style.display !== "none") g.drawImage(kc, -w / 2, -h / 2, w, h); else g.drawImage(v, cr[0], cr[1], cr[2], cr[3], -w / 2, -h / 2, w, h); } catch { /* まだ読めていない */ }
+      try { if (kc.style.display !== "none") g.drawImage(kc, -w / 2, -h / 2, w, h); else g.drawImage(v, cr[0], cr[1], cr[2], cr[3], -w / 2, -h / 2, w, h); } catch { }
       g.restore();
     }
   }
@@ -1486,7 +1397,7 @@ function drawScene(g, upto) {
     g.translate(L + w / 2, T0 + h / 2);
     g.rotate(rotOf(el.style.transform));
     const cr = src === m && el.dataset.kind === "video" ? P().overlays.find((o) => String(o.id) === el.dataset.id)?.crop : null;
-    try { if (cr) g.drawImage(src, cr[0], cr[1], cr[2], cr[3], -w / 2, -h / 2, w, h); else g.drawImage(src, -w / 2, -h / 2, w, h); } catch { /* まだ読めていない */ }
+    try { if (cr) g.drawImage(src, cr[0], cr[1], cr[2], cr[3], -w / 2, -h / 2, w, h); else g.drawImage(src, -w / 2, -h / 2, w, h); } catch { }
     g.restore();
   }
 }
@@ -1498,7 +1409,6 @@ function drawMosaicPreview(cv, cx, cy, w, h, rotDeg, blk, upto) {
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const o = cv.getContext("2d");
   o.clearRect(0, 0, W, H);
-  // 枠の中を等倍で描き(画面の点 → 枠の回転を戻す)、マスごとに平均の色で塗る(書き出しと同じ。透明度で重みを付ける)
   const FW = Math.ceil(sw * blk), FH = Math.ceil(sh * blk);
   if (mosaicFull.width !== FW || mosaicFull.height !== FH) { mosaicFull.width = FW; mosaicFull.height = FH; }
   const g = mosaicFull.getContext("2d", { willReadFrequently: true });
@@ -1509,7 +1419,7 @@ function drawMosaicPreview(cv, cx, cy, w, h, rotDeg, blk, upto) {
   g.translate(-cx, -cy);
   drawScene(g, upto);
   let d = null;
-  try { d = g.getImageData(0, 0, FW, FH).data; } catch { /* 読めない画像があるとき(下で縮めて広げる) */ }
+  try { d = g.getImageData(0, 0, FW, FH).data; } catch { }
   if (d) {
     for (let j = 0; j < sh; j++) {
       const y0 = Math.round(j * blk), y1 = Math.min(FH, Math.round((j + 1) * blk));
@@ -1535,29 +1445,25 @@ function drawMosaicPreview(cv, cx, cy, w, h, rotDeg, blk, upto) {
   o.imageSmoothingEnabled = false;
   o.drawImage(mosaicSmall, 0, 0, sw, sh, 0, 0, sw * blk, sh * blk);
 }
-// 外側だけぼかす: 下にぼかした写しを描く(src の範囲 sr を w×h に。ふちが透けないように少し大きく描く)
 function drawEdgeBlur(cv, src, sr, w, h, r) {
   const W = Math.max(2, Math.round(w)), H = Math.max(2, Math.round(h));
   if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
   const g = cv.getContext("2d");
   g.clearRect(0, 0, W, H);
   g.filter = `blur(${r}px)`;
-  try { g.drawImage(src, sr[0], sr[1], sr[2], sr[3], -2 * r, -2 * r, W + 4 * r, H + 4 * r); } catch { /* まだ読めていない */ }
+  try { g.drawImage(src, sr[0], sr[1], sr[2], sr[3], -2 * r, -2 * r, W + 4 * r, H + 4 * r); } catch { }
   g.filter = "none";
 }
-// ディップ(黒・白へ)のプレビュー
 function dipFilter(dip) {
   if (!dip || dip.amt <= 0.001) return "";
   return dip.color === "#000" ? `brightness(${(1 - dip.amt).toFixed(3)})` : `brightness(${(1 + dip.amt * 3).toFixed(3)}) saturate(${(1 - dip.amt).toFixed(3)})`;
 }
-// 色で抜く(書き出し videoedit.key_alpha と同じ計算)。src は video / img、cr は元の画素での範囲
-// そのまま描く(図形マスクとき。色で抜くと同じ大きさ)
 function drawPlain(cv, src, cr, w, h) {
   const kw = Math.max(2, Math.min(640, Math.round(w))), kh = Math.max(2, Math.round(kw * h / Math.max(1, w)));
   if (cv.width !== kw || cv.height !== kh) { cv.width = kw; cv.height = kh; }
   const g = cv.getContext("2d");
   g.clearRect(0, 0, kw, kh);
-  try { g.drawImage(src, cr[0], cr[1], cr[2], cr[3], 0, 0, kw, kh); } catch { /* まだ読めていない */ }
+  try { g.drawImage(src, cr[0], cr[1], cr[2], cr[3], 0, 0, kw, kh); } catch { }
 }
 function drawKeyed(cv, src, cr, key, w, h, sel = null) {
   const kw = Math.max(2, Math.min(640, Math.round(w))), kh = Math.max(2, Math.round(kw * h / Math.max(1, w)));
@@ -1566,7 +1472,7 @@ function drawKeyed(cv, src, cr, key, w, h, sel = null) {
   try { g.drawImage(src, cr[0], cr[1], cr[2], cr[3], 0, 0, kw, kh); } catch { return; }
   let im;
   try { im = g.getImageData(0, 0, kw, kh); } catch { return; }
-  const area = key.area && selOn(sel); // 「範囲を選ぶ」の内側だけ消す(外はそのまま)
+  const area = key.area && selOn(sel);
   let orig = null;
   if (area) { orig = document.createElement("canvas"); orig.width = kw; orig.height = kh; orig.getContext("2d").drawImage(cv, 0, 0); }
   keyPixels(im.data, key);
@@ -1600,7 +1506,6 @@ function renderCrop(c, s, win) {
   const wl = parseFloat(win.style.left), wt = parseFloat(win.style.top);
   Object.assign(box.style, { left: `${wl + cr[0] * s}px`, top: `${wt + cr[1] * s}px`, width: `${cr[2] * s}px`, height: `${cr[3] * s}px` });
   box._s = s;
-  // 大きさは枠の中に出す(切り取る・やめるのボタンは右の欄)
   if (!box.querySelector(".cdim")) box.insertAdjacentHTML("beforeend", '<b class="cdim"></b>');
   box.querySelector(".cdim").textContent = `${Math.round(cr[2])} × ${Math.round(cr[3])}`;
 }
@@ -1611,7 +1516,6 @@ function startCropDrag(e, mode) {
   if (!c) return;
   const box = $('[data-c="cropbox"]');
   const s = box._s;
-  // レイヤーの動画は元の画素の大きさ(vw・vh)。w・h は画面に対しての大きさなので使わない
   const isOv = st.sel?.type === "ov";
   const IW = isOv ? c.vw || 16 : c.w, IH = isOv ? c.vh || 9 : c.h;
   const wasFull = isOv && Math.abs((c.w || 0) - 1) < 0.02 && Math.abs((c.h || 0) - 1) < 0.02 && Math.abs((c.x ?? 0.5) - 0.5) < 0.02 && Math.abs((c.y ?? 0.5) - 0.5) < 0.02;
@@ -1633,14 +1537,13 @@ function startCropDrag(e, mode) {
   const up = () => {
     window.removeEventListener("pointermove", move);
     window.removeEventListener("pointerup", up);
-    if (!isOv) commit(start.before); // レイヤーの動画は「✂ この範囲で切り取る」で確定する
+    if (!isOv) commit(start.before);
     void wasFull;
     refresh();
   };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
 }
-// 切り取りの指定を始める: 今の状態を覚えておく(やめたら戻す・切り取ったら 1 回で元に戻せるように)
 function startCropMode(s) {
   if (st.playing) pause();
   st.cropMode = true;
@@ -1648,7 +1551,6 @@ function startCropMode(s) {
   seekToSel();
   redrawInsp();
 }
-// この範囲で切り取る: 縦横比を合わせ、画面いっぱいの動画(土台)なら書き出す大きさも合わせる
 function applyCrop() {
   const cs = st.cropStart;
   st.cropMode = false;
@@ -1663,13 +1565,11 @@ function applyCrop() {
   seek(st.t);
   ctx.notify(o?.crop ? "切り取りました(元に戻せます)" : "切り取りを外しました", "info");
 }
-// 右の欄のボタンを押した直後でも、欄を描き直す(入力中は描き直さない決まりなので、その印を外す)
 function redrawInsp() {
   const box = $('[data-c="insp"]');
   if (box) delete box.dataset.for;
   refresh();
 }
-// やめる: 指定する前に戻す
 function cancelCrop() {
   const cs = st.cropStart;
   st.cropMode = false;
@@ -1679,15 +1579,12 @@ function cancelCrop() {
   if (box) delete box.dataset.for;
   afterLoad();
 }
-// レイヤーの動画を切り取ったら、縦横比を合わせる(幅はそのまま)
 function cropAspect(o) {
   const [W, H] = P().size;
   const cw = o.crop ? o.crop[2] : o.vw || 16, ch = o.crop ? o.crop[3] : o.vh || 9;
   o.aspect = cw / ch;
   o.h = r3(clamp((o.w * W) / o.aspect / H, 0.01, 4));
 }
-// レイヤーを描く(動き・回転・不透明度・トランジション・文字の縁と背景・背景を透明にする)
-// 下のレイヤーで切り抜く: その時刻に見えているレイヤーで、切り抜くレイヤー(画像・動画)→ 下のレイヤー(すぐ下の、抜かない画像・動画・文字)。形にだけ使う下のレイヤーの id
 function clipBases() {
   const bases = new Map(), hide = new Set();
   let last = null;
@@ -1695,14 +1592,13 @@ function clipBases() {
   for (const o of orderedOverlays()) {
     if (!(st.t >= o.start && st.t < o.end) || o.hidden) continue;
     if ((o.clip === "in" || o.clip === "out") && (o.kind === "image" || o.kind === "video" || o.kind === "shape")) {
-      if (last) { bases.set(o.id, last); if (o.clipHide || o.clip === "out") hide.add(last.id); } // 除外するときは、抜く形に使うレイヤーは見せない
+      if (last) { bases.set(o.id, last); if (o.clipHide || o.clip === "out") hide.add(last.id); }
       continue;
     }
     if (o.kind !== "mosaic") last = o;
   }
   return { bases, hide };
 }
-// 下のレイヤーを、今の画面のとおりに canvas へ描く(g はプレビューの枠の座標)
 function drawFrameItem(g, b, bel) {
   g.save();
   g.globalAlpha *= clamp(Number(bel.style.opacity || 1), 0, 1);
@@ -1726,13 +1622,12 @@ function drawFrameItem(g, b, bel) {
     const L = parseFloat(bel.style.left) || 0, T0 = parseFloat(bel.style.top) || 0, w = parseFloat(bel.style.width) || 0, h = parseFloat(bel.style.height) || 0;
     g.translate(L + w / 2, T0 + h / 2);
     g.rotate(rotOf(tf));
-    const olc = bel.querySelector(".olc"); // ふち取り
-    if (olc && olc.style.display !== "none" && olc.width) { try { g.drawImage(olc, -w / 2 - olc._px, -h / 2 - olc._py, w + 2 * olc._px, h + 2 * olc._py); } catch { /* 描けないときは飛ばす */ } }
-    try { if (src === m && b.kind === "video" && b.crop) g.drawImage(m, b.crop[0], b.crop[1], b.crop[2], b.crop[3], -w / 2, -h / 2, w, h); else if (src) g.drawImage(src, -w / 2, -h / 2, w, h); } catch { /* まだ読めていない */ }
+    const olc = bel.querySelector(".olc");
+    if (olc && olc.style.display !== "none" && olc.width) { try { g.drawImage(olc, -w / 2 - olc._px, -h / 2 - olc._py, w + 2 * olc._px, h + 2 * olc._py); } catch { } }
+    try { if (src === m && b.kind === "video" && b.crop) g.drawImage(m, b.crop[0], b.crop[1], b.crop[2], b.crop[3], -w / 2, -h / 2, w, h); else if (src) g.drawImage(src, -w / 2, -h / 2, w, h); } catch { }
   }
   g.restore();
 }
-// ふち取り: kc(レイヤーの絵)の不透明な所のまわりの縁を olc に描く(レイヤーより上下左右に _px・_py(画面の px)大きく、レイヤーの後ろに置く)
 function drawOutline(olc, kc, ol, w, h, fh, ef) {
   const kx = kc.width / Math.max(1e-6, w), ky = kc.height / Math.max(1e-6, h), k = (kx + ky) / 2;
   const res = outlineCanvas(kc, outlineSides({ w: 0.01, ...ol }, fh * k, 0.2 * fh * k), clamp(Number(ol.blur ?? 0), 0, 0.1) * fh * k,
@@ -1746,7 +1641,6 @@ function drawOutline(olc, kc, ol, w, h, fh, ef) {
   olc._px = res.pad / kx; olc._py = res.pad / ky;
   olc._dw = w + 2 * olc._px; olc._dh = h + 2 * olc._py;
 }
-// ふち取り(内側): kc(レイヤーの絵)の不透明な所のふちから内側の縁を ilc に描く(レイヤーと同じ大きさ、絵の上に置く)
 function drawInner(ilc, kc, ol, w, h, fh) {
   const kx = kc.width / Math.max(1e-6, w), ky = kc.height / Math.max(1e-6, h), k = (kx + ky) / 2;
   const cv = innerOutlineCanvas(kc, clamp(Number(ol.iw) || 0, 0, 0.2) * fh * k, clamp(Number(ol.ib ?? 0), 0, 0.1) * fh * k, ol.ic || "#ffffff", clamp(Number(ol.ia ?? 1), 0, 1));
@@ -1757,10 +1651,6 @@ function drawInner(ilc, kc, ol, w, h, fh) {
   g.drawImage(cv, 0, 0);
   ilc._on = true;
 }
-// ---------------------------------------------------------------- 図形のレイヤー(マスクに使う)とパス
-// o.kind = "shape": shape(形。"path" はパス)・fill(塗りの色)・fillA(塗りの不透明度)・radius・points・タイル / 水玉の並べ方・
-// pts(パスの点。枠の中の割合)・closed(パスを閉じる)・strokeW(パスの線の太さ: 画面の高さに対しての割合)。
-// 絵は canvas.shp に描き、画像と同じく .kc を通す(ふちのぼかし・下のレイヤーで切り抜く・ふち取り・トランジションがそのまま使える)
 function drawShapeSrc(cv, o, w, h, fh) {
   const kw = Math.max(2, Math.min(1024, Math.round(w))), kh = Math.max(2, Math.round((kw * h) / Math.max(1, w)));
   const sig = JSON.stringify([o.shape, o.fill, o.fillA, o.radius, o.points, ...PAT_KEYS.map((k) => o[k]), o.pts, o.closed, o.noFill, o.strokeW, kw, kh, Math.round(fh)]);
@@ -1786,20 +1676,16 @@ function drawShapeSrc(cv, o, w, h, fh) {
   }
   return sig;
 }
-// パスツール(画像編集と同じ作り): st.pathDraw = { pts: [{ x, y, hi?, ho? }](書き出す動画の px), closed, target(レイヤーの id), undo, redo }
-// クリックで点を追加・ドラッグで移動・Alt + クリックで曲線 ⇔ 角・ハンドルをドラッグ(Alt で片側だけ)・最初の点 / ダブルクリック / Enter で閉じる・
-// Backspace で最後の点を削除・Esc でクリア(点が無ければやめる)・Ctrl+Z / Ctrl+Y で 1 手ずつ。できたパスは上のバーのボタンで:
-// 内側を削除 / 外側を削除(選んでいた画像・動画のレイヤーに、パスの形の図形マスク)・塗りつぶし / 線を描画(図形のレイヤー)
 const PATH_HIT = 8;
 st.popt = { color: "#ffffff", alpha: 100, width: 1, feather: 0 };
 function startPathDraw(target = null) {
-  if (st.pathDraw && target == null) { endPathDraw(); return; } // もう一度押すと終える
+  if (st.pathDraw && target == null) { endPathDraw(); return; }
   if (st.playing) togglePlay();
-  const cur = st.sel?.type === "ov" ? findSel() : null; // 選んでいた画像・動画(内側 / 外側を削除する相手)
+  const cur = st.sel?.type === "ov" ? findSel() : null;
   const tg = target ?? (cur && (cur.kind === "image" || cur.kind === "video") ? cur.id : null);
-  const keep = target == null ? st.pathKeep : null; // 選択ツールに変えたあとも、描いたパスは残す
+  const keep = target == null ? st.pathKeep : null;
   const tg2 = tg ?? (keep?.target != null && P().overlays.some((o) => o.id === keep.target) ? keep.target : null);
-  if (!(target == null && cur && tg != null && tg === cur.id)) st.sel = null; // 選んでいた画像・動画は、選んだまま(右の欄に、パスの欄と一緒に出す)
+  if (!(target == null && cur && tg != null && tg === cur.id)) st.sel = null;
   st.msel = []; st.pathPrev = null;
   st.pathDraw = { pts: keep?.pts || [], closed: !!keep?.closed, extra: keep?.extra || [], target: tg2, undo: (keep?.undo || []).filter((q) => q.t === "p"), redo: [] };
   const so = tg == null ? null : P().overlays.find((o) => o.id === tg);
@@ -1815,7 +1701,6 @@ function startPathDraw(target = null) {
   refresh();
   renderInspector();
 }
-// パスを描いている間に、使う相手の画像・動画のレイヤーを選んでいるとき、そのレイヤー
 function pathLayer() {
   if (!st.pathDraw || st.sel?.type !== "ov") return null;
   const s = findSel();
@@ -1825,8 +1710,6 @@ function pathTarget() {
   const id = st.pathDraw?.target;
   return id == null ? null : P().overlays.find((o) => o.id === id) || null;
 }
-// パスの 1 手ずつの記録。{ t: "p", s: 点の写し } = パスの編集、{ t: "a" } = パスで行った処理(塗りつぶしなど。戻すとふつうの「元に戻す」)。
-// 新しい順に戻すので、処理の後に Ctrl+Z を押すと処理の前のパスの編集に戻り、続けて押すとパスの点を 1 手ずつ戻す
 function pathSnapV() {
   const pd = st.pathDraw;
   if (!pd) return;
@@ -1840,7 +1723,7 @@ function pathUndoRedoV(again) {
   const pd = st.pathDraw;
   if (!pd) return false;
   const from = again ? pd.redo : pd.undo, to = again ? pd.undo : pd.redo, cur = JSON.stringify([pd.pts, pd.closed, pd.extra || []]);
-  while (from.length && from.at(-1).t === "p" && from.at(-1).s === cur) from.pop(); // 変わらなかった手は飛ばす
+  while (from.length && from.at(-1).t === "p" && from.at(-1).s === cur) from.pop();
   if (!from.length) return false;
   const e = from.pop();
   if (e.t === "a") { to.push(e); if (again) redo(); else undo(); renderPathCv(); renderInspector(); return true; }
@@ -1856,7 +1739,6 @@ function pathCvXY(e) {
   const k = r.width / W;
   return { x: (e.clientX - r.left) / k, y: (e.clientY - r.top) / k, k };
 }
-// パスの欄(画像編集のパスツールと同じ項目。パスを描いている間は、右の欄に出す)
 function pathPanelHtml() {
   const tg = pathTarget(), media = tg && (tg.kind === "image" || tg.kind === "video"), o = st.popt;
   return `<h4>✒ ${esc(T("パスツール"))}</h4>
@@ -1881,7 +1763,6 @@ function markTools() {
   $('[data-c="tool-sel"]')?.classList.toggle("on", !st.pathDraw);
   $('[data-c="add-path"]')?.classList.toggle("on", !!st.pathDraw);
 }
-// 選択に変える(パスを描いていたら、そのパスを覚えておき、すぐに「元に戻す」を押すとパスの続きに戻る)
 function toSelectTool() {
   if (!st.pathDraw) return;
   st.pathPrev = st.pathDraw;
@@ -1904,7 +1785,7 @@ function renderPathCv() {
   cv.width = Math.max(1, Math.round(r.width * dpr)); cv.height = Math.max(1, Math.round(r.height * dpr));
   const g = cv.getContext("2d");
   const sc = (q) => ({ x: q.x * k, y: q.y * k, hi: q.hi && [q.hi[0] * k, q.hi[1] * k], ho: q.ho && [q.ho[0] * k, q.ho[1] * k] });
-  for (const q of pd.extra || []) { // 足した範囲(線だけ)
+  for (const q of pd.extra || []) {
     tracePath(g, q.pts.map(sc), true);
     g.strokeStyle = "rgba(0,0,0,0.8)"; g.lineWidth = 3 * dpr; g.stroke();
     g.strokeStyle = ovc("path", "#ffd24d"); g.lineWidth = 1.5 * dpr; g.setLineDash([6 * dpr, 4 * dpr]); g.stroke(); g.setLineDash([]);
@@ -1943,13 +1824,12 @@ function bindPathCv() {
     for (let i = 0; i < pd.pts.length && !drag; i++) {
       for (const sd of ["hi", "ho"]) { const q = pd.pts[i], h = q[sd]; if (h && near(q.x + h[0], q.y + h[1])) { drag = { i, sd }; break; } }
     }
-    // Ctrl / Alt + クリックで、Shift で足した前のパスの点・線をつかむと、そのパスを今のパスにして編集できる
     if (!drag && (e.ctrlKey || e.metaKey || e.altKey) && !pd.pts.some((q) => near(q.x, q.y)) && !nearPathLine(pd.pts, pd.closed, p.x, p.y, PATH_HIT / p.k)) {
       for (let j = pd.extra.length - 1; j >= 0 && !drag; j--) {
         const Q = pd.extra[j].pts, qi = Q.findIndex((q) => near(q.x, q.y));
         if (qi < 0 && !nearPathLine(Q, true, p.x, p.y, PATH_HIT / p.k)) continue;
         pd.extra.splice(j, 1);
-        if (pd.pts.length >= 3) pd.extra.push({ pts: pd.pts, closed: true }); // 今のパスは足した範囲に回す
+        if (pd.pts.length >= 3) pd.extra.push({ pts: pd.pts, closed: true });
         pd.pts = Q; pd.closed = true;
         pd.sel = qi >= 0 ? [qi] : Q.map((_, n) => n);
         drag = { many: true, x0: p.x, y0: p.y, org: pd.sel.map((n) => [n, Q[n].x, Q[n].y]) };
@@ -1961,12 +1841,12 @@ function bindPathCv() {
       pd.sel = (pd.sel || []).filter((j) => pd.pts[j]);
       if (i >= 0) {
         if (i === 0 && pd.pts.length >= 3 && !pd.closed && !e.shiftKey) pd.closed = true;
-        if (e.shiftKey) pd.sel = pd.sel.includes(i) ? pd.sel.filter((j) => j !== i) : [...pd.sel, i]; // Shift: 選ぶ点を足す / 外す
+        if (e.shiftKey) pd.sel = pd.sel.includes(i) ? pd.sel.filter((j) => j !== i) : [...pd.sel, i];
         else if (!pd.sel.includes(i)) pd.sel = [i];
-      } else if (nearPathLine(pd.pts, pd.closed, p.x, p.y, PATH_HIT / p.k)) pd.sel = pd.pts.map((_, j) => j); // 線をつかむと、パス全体
-      else if (pd.closed && (e.ctrlKey || e.metaKey)) { pd.sel = []; renderPathCv(); return; } // 閉じたパスで Ctrl+クリック: 新しく作らず、未選択にする
+      } else if (nearPathLine(pd.pts, pd.closed, p.x, p.y, PATH_HIT / p.k)) pd.sel = pd.pts.map((_, j) => j);
+      else if (pd.closed && (e.ctrlKey || e.metaKey)) { pd.sel = []; renderPathCv(); return; }
       else {
-        if (pd.closed) { // 閉じた後に外を押すと、新しいパス(Shift を押しながらなら、今の範囲を残して足す)
+        if (pd.closed) {
           if (e.shiftKey && pd.pts.length >= 3) pd.extra.push({ pts: pd.pts, closed: true }); else if (!e.shiftKey) pd.extra = [];
           pd.pts = []; pd.closed = false;
         }
@@ -1977,7 +1857,7 @@ function bindPathCv() {
     cv.setPointerCapture(e.pointerId);
     const move = (ev) => {
       const q2 = pathCvXY(ev);
-      if (drag.many) { // 選んだ点をまとめて動かす(ハンドルは点からの向きなので、一緒に動く)
+      if (drag.many) {
         for (const [j, x, y] of drag.org) { const t = pd.pts[j]; if (t) { t.x = Math.round((x + q2.x - drag.x0) * 10) / 10; t.y = Math.round((y + q2.y - drag.y0) * 10) / 10; } }
         renderPathCv(); return;
       }
@@ -2015,7 +1895,6 @@ function bindPathCv() {
     else finishPathDraw(a);
   });
 }
-// パスの点(書き出す動画の px)→ 枠の中の割合。枠: 真ん中 (cx, cy)・幅 bw・高さ bh・回転 rot(度)
 function pathToBox(pts, cx, cy, bw, bh, rot = 0) {
   const a = (-rot * Math.PI) / 180, ca = Math.cos(a), sa = Math.sin(a);
   const rv = (dx, dy) => [dx * ca - dy * sa, dx * sa + dy * ca];
@@ -2024,17 +1903,15 @@ function pathToBox(pts, cx, cy, bw, bh, rot = 0) {
     return [r3(ux / bw + 0.5), r3(uy / bh + 0.5), hi ? r3(hi[0] / bw) : null, hi ? r3(hi[1] / bh) : null, ho ? r3(ho[0] / bw) : null, ho ? r3(ho[1] / bh) : null];
   });
 }
-// できたパスを使う: in / out = 選んでいた画像・動画の内側 / 外側を消す(図形マスク)、fill / line = 図形のレイヤー(描き直しなら、そのレイヤーを変える)
 async function finishPathDraw(how = "fill") {
   const pd = st.pathDraw;
   if (!pd) return;
   const need = how === "line" ? 2 : 3;
   const items = [...(pd.extra || []).filter((q) => q.pts.length >= 3).map((q) => ({ pts: q.pts, closed: true })), ...(pd.pts.length >= need ? [{ pts: pd.pts, closed: pd.closed }] : [])];
   if (!items.length) { ctx.notify(T(need === 3 ? "点を 3 つ以上置いてください" : "点を 2 つ以上置いてください"), "error"); return; }
-  const cur = items.at(-1), more = items.slice(0, -1); // 足した範囲も、まとめて使う
+  const cur = items.at(-1), more = items.slice(0, -1);
   const [W, H] = P().size, o = st.popt, tg = pathTarget();
   if (how === "selin" || how === "selout") {
-    // パスの内側 / 外側を「範囲を選ぶ」に(レイヤーの枠の中の割合。曲線は折れ線に)
     if (!tg || (tg.kind !== "image" && tg.kind !== "video")) return;
     const a = curAnim(tg, "ov");
     const fl = (pts) => flattenPath(pathToBox(pts, a.x * W, a.y * H, Math.max(1, a.w * W), Math.max(1, a.h * H), a.rot || 0)
@@ -2047,7 +1924,7 @@ async function finishPathDraw(how = "fill") {
     ctx.notify(T(how === "selin" ? "パスの内側を選びました(「色・明るさの補正」の「範囲を選ぶ」で使います)" : "パスの外側を選びました(「色・明るさの補正」の「範囲を選ぶ」で使います)"), "info");
     return;
   }
-  if (how === "mzin" || how === "mzout") { // モザイクのレイヤーを足す(画面いっぱい。パスの形の図形マスクで、内側 / 外側だけに掛ける)
+  if (how === "mzin" || how === "mzout") {
     const box = (q) => pathToBox(q, W / 2, H / 2, W, H, 0);
     const mask = { ...MASK_DEF, shape: "path", pts: box(cur.pts), ...(more.length ? { more: more.map((q) => box(q.pts)) } : {}), closed: true, fit: "fill", size: 1, x: 0, y: 0, rot: 0,
       feather: r3(clamp(o.feather, 0, 50) / 100), invert: how === "mzout" };
@@ -2082,7 +1959,7 @@ async function finishPathDraw(how = "fill") {
   };
   pathActV();
   const sel = st.sel, before = snapshot();
-  st.batch = true; // 範囲が複数でも、1 回で戻せるようにする
+  st.batch = true;
   try {
     for (let n = 0; n < items.length; n++) {
       const geo = geoOf(items[n]);
@@ -2090,11 +1967,10 @@ async function finishPathDraw(how = "fill") {
       else await addOverlay("shape", null, geo);
     }
   } finally { st.batch = false; commit(before); }
-  st.sel = sel; // パスを描いている間は、右の欄はパスの欄のまま
+  st.sel = sel;
   refresh();
   renderInspector();
 }
-// 切り抜くレイヤーの canvas(kc。レイヤーの大きさ)に、下のレイヤーの見えている所を掛ける
 const clipCv = document.createElement("canvas");
 function applyClipKc(kc, mode, cx, cy, w, h, rot, b) {
   const bel = st.ovEls.get(b.id);
@@ -2104,7 +1980,6 @@ function applyClipKc(kc, mode, cx, cy, w, h, rot, b) {
   const g = clipCv.getContext("2d");
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, kw, kh);
-  // レイヤーの中の点 → 枠の座標(レイヤーの回転を戻す)
   g.scale(kw / w, kh / h);
   g.translate(w / 2, h / 2);
   g.rotate((-rot * Math.PI) / 180);
@@ -2125,7 +2000,7 @@ function renderOverlays() {
   let idx = 0;
   const clips = clipBases(), gm = groupMap();
   for (const o0 of orderedOverlays()) {
-    const o = effOv(o0, gm); // グループの中は、順番にずらした始まり・終わり・動き
+    const o = effOv(o0, gm);
     alive.add(o.id);
     let el = st.ovEls.get(o.id);
     if (!el || el.dataset.kind !== o.kind) {
@@ -2138,24 +2013,23 @@ function renderOverlays() {
       if (o.kind === "shape") el.innerHTML = `<canvas class="olc"></canvas><canvas class="eb"></canvas><canvas class="shp"></canvas><canvas class="kc"></canvas><canvas class="ilc"></canvas>`;
       if (o.kind === "mosaic") el.innerHTML = `<div class="mzb"></div><canvas class="mz"></canvas>`;
       if (o.kind === "text") el.innerHTML = `<div class="tbg"></div><span class="tstk" aria-hidden="true"></span><span class="tfil"></span><canvas class="tcv"></canvas>`;
-      el.addEventListener("pointerdown", (e) => { if (ovEdit?.id === o.id && ovEdit.fil.contains(e.target)) return; startOvDrag(e, o.id, e.target.dataset?.h || "move"); }); // 編集中の文字の上は、カーソルを置く(動かさない)
-      el.innerHTML = `<div class="ovc">${el.innerHTML}</div>`; // 中身(見える範囲はここにだけ掛ける。選んだときの枠・ハンドルは外に出す)
-      if (o.kind === "text") el.addEventListener("dblclick", (e) => { if (!e.target.dataset?.h) beginOvTextEdit(o.id); }); // ダブルクリックで文字を編集
+      el.addEventListener("pointerdown", (e) => { if (ovEdit?.id === o.id && ovEdit.fil.contains(e.target)) return; startOvDrag(e, o.id, e.target.dataset?.h || "move"); });
+      el.innerHTML = `<div class="ovc">${el.innerHTML}</div>`;
+      if (o.kind === "text") el.addEventListener("dblclick", (e) => { if (!e.target.dataset?.h) beginOvTextEdit(o.id); });
       st.ovEls.set(o.id, el);
     }
     const on = st.t >= o.start && st.t < o.end && !st.cropMode && !o.hidden;
     el.style.display = on ? "" : "none";
     const sel = (st.sel?.type === "ov" && st.sel.id === o.id) || st.msel.includes(o.id);
     el.className = `ov ${o.kind === "text" ? "txt" : ""} ${sel ? "sel" : ""} ${clips.hide.has(o.id) ? "chide" : ""} ${o.locked ? "locked" : ""}`;
-    { const bm = blendOf(o); el.style.mixBlendMode = bm === "lighter" ? "plus-lighter" : bm; } // 合成(乗算など)
+    { const bm = blendOf(o); el.style.mixBlendMode = bm === "lighter" ? "plus-lighter" : bm; }
     const tl = clamp(st.t - o.start, 0, o.end - o.start);
     const { stt, dip, pin, pout } = lookAt(o, "ov", tl, o.end - o.start);
     if (o.kind === "text") {
       const px = stt.size * r.fh;
-      // 縁は文字の後ろの .tstk に描く(ずらす・透かすと影になる)。一文字ずつ出すときは、まだの文字を見えなくする(並びは変えない)
       const fil = el.querySelector(".tfil"), stk = el.querySelector(".tstk"), bg = el.querySelector(".tbg");
-      Object.assign(el.style, fontCss(o.font)); // 文字の要素全体に(縁の層も同じフォント)
-      el.style.textAlign = o.align === "left" || o.align === "right" ? o.align : "center"; // 文字の寄せ
+      Object.assign(el.style, fontCss(o.font));
+      el.style.textAlign = o.align === "left" || o.align === "right" ? o.align : "center";
       const lines = textLinesOf(o, fil, r);
       fil.style.fontSize = `${px}px`;
       let k = stt._reveal == null ? Infinity : Math.floor(stt._reveal * lines.reduce((n, l) => n + [...l].length, 0) + 1e-9);
@@ -2164,10 +2038,9 @@ function renderOverlays() {
         k -= cs.length;
         return esc(cs.slice(0, n).join("")) + (n < cs.length ? `<span class="tw">${esc(cs.slice(n).join(""))}</span>` : "");
       }).join("\n");
-      if (ovEdit?.id === o.id) { const tx = esc(String(o.text ?? "")); if (stk.innerHTML !== tx) stk.innerHTML = tx; fil._h = null; } // 編集中は、打っている文字をそのまま(カーソルを動かさない)
+      if (ovEdit?.id === o.id) { const tx = esc(String(o.text ?? "")); if (stk.innerHTML !== tx) stk.innerHTML = tx; fil._h = null; }
       else if (fil._h !== html) { fil.innerHTML = html; stk.innerHTML = html; fil._h = html; }
       const sw = Math.max(0, (o.strokeWidth ?? 0.08) * px);
-      // 縁(影)のぼかし。縁の太さが 0 でも、ずらすかぼかせば文字の形の影(書き出しと同じ)
       const sb = Math.max(0, Number(o.strokeBlur || 0)) * px;
       const shadow = Math.abs((o.strokeDx || 0) * px) > 0.5 || Math.abs((o.strokeDy || 0) * px) > 0.5 || sb > 0.3;
       stk.style.display = sw > 0 || shadow ? "" : "none";
@@ -2187,9 +2060,8 @@ function renderOverlays() {
       let [cx, cy] = slidePos(stt, stt.x * r.fw, stt.y * r.fh, bw, bh, r.fw, r.fh);
       let w, h;
       [cx, cy, w, h] = applyMotion(stt, cx, cy, bw, bh, r.fw, r.fh);
-      if (!pcLoop(o)) [cx, cy, w, h] = applyLoop(stt, o.loop, tl, cx, cy, w, h); // 一文字ずつのループは文字ごとに(drawTextCanvas)
+      if (!pcLoop(o)) [cx, cy, w, h] = applyLoop(stt, o.loop, tl, cx, cy, w, h);
       const ks = w / Math.max(1e-6, bw);
-      // ぼかし(トランジション・ループ)とディップは中身にだけ(バウンディングボックスはぼかさない)。縁の層は縁のぼかしも
       const fx = fxFilter(stt, dip, r.fh);
       stk.style.filter = [sb > 0.3 ? `blur(${sb.toFixed(2)}px)` : "", fx].filter(Boolean).join(" ");
       fil.style.filter = fx;
@@ -2199,7 +2071,6 @@ function renderOverlays() {
         transform: `translate(-50%,-50%)${Math.abs(stt.rot) > 0.01 ? ` rotate(${stt.rot}deg)` : ""}${Math.abs(ks - 1) > 1e-4 ? ` scale(${ks})` : ""}`,
         clipPath: (pcOn(o.tin, "text") ? "" : clipPathOf(o.tin, pin, bw, bh)) || (pcOn(o.tout, "text") ? "" : clipPathOf(o.tout, pout, bw, bh)) || "", filter: "",
       });
-      // 縁を離す・文字の前に描く・一文字ずつ動かすときは、文字と縁を canvas に描く(画面の文字は透明にして、大きさ・編集に使う)
       const cvm = on && ovEdit?.id !== o.id && ((sw > 0 && ((Number(o.strokeGap) || 0) !== 0 || !!o.strokeFront)) || ((sw > 0 || shadow) && fa < 0.999) || !!stt._pc?.length || pcLoop(o));
       el.classList.toggle("cvm", cvm);
       if (cvm) drawTextCanvas(el.querySelector(".tcv"), o, fil, lines, px, bw, bh, ks, stt, fx, tl);
@@ -2209,7 +2080,6 @@ function renderOverlays() {
       let w, h;
       [cx, cy, w, h] = applyMotion(stt, cx, cy, w0, h0, r.fw, r.fh);
       [cx, cy, w, h] = applyLoop(stt, o.loop, tl, cx, cy, w, h);
-      // 枠(el)は不透明のまま(中身のぼかし backdrop-filter が下の段を見られるように)。不透明度・形のトランジション・ふちは中身に
       Object.assign(el.style, { left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px`, opacity: 1,
         transform: Math.abs(stt.rot) > 0.01 ? `rotate(${stt.rot}deg)` : "", clipPath: "", filter: "" });
       const mode = ["pixel", "blur", "fill"].includes(o.mosaic) ? o.mosaic : "pixel";
@@ -2223,7 +2093,7 @@ function renderOverlays() {
         Object.assign(x.style, { opacity: clamp(stt.opacity, 0, 1), clipPath: cp, borderRadius: o.shape === "ellipse" ? "50%" : "", filter: fx });
         featherMask(x, ef, w, h);
       }
-      if (o.mask?.shape === "path" && o.mask.pts?.length > 2) shapeMaskCss([mzb, mz], o.mask, w, h); // パスの形(内側 / 外側)
+      if (o.mask?.shape === "path" && o.mask.pts?.length > 2) shapeMaskCss([mzb, mz], o.mask, w, h);
       mzb.style.background = mode === "fill" ? (o.color || "#000000") : "";
       mzb.style.backdropFilter = mzb.style.webkitBackdropFilter = mode === "blur" ? `blur(${blk.toFixed(1)}px)` : "";
       mz.style.display = mode === "pixel" ? "" : "none";
@@ -2243,13 +2113,11 @@ function renderOverlays() {
       const kc = el.querySelector(".kc"), eb = el.querySelector(".eb"), olc = el.querySelector(".olc");
       const fx = fxFilter(stt, dip, r.fh);
       for (const x of [m, kc, eb, olc]) x.style.filter = fx;
-      const url = o.kind === "shape" ? drawShapeSrc(m, o, w, h, r.fh) : viewUrl(o.src); // 図形はその場で描く(印 = 形・色・大きさ)
+      const url = o.kind === "shape" ? drawShapeSrc(m, o, w, h, r.fh) : viewUrl(o.src);
       if (o.kind !== "shape" && m.dataset.src !== url) { m.src = url; m.dataset.src = url; if (o.kind === "image") m.crossOrigin = "anonymous"; }
-      let mx = 0, my = 0; // 切り取ったときの、動画の左上のずれ(画面の px)
+      let mx = 0, my = 0;
       if (o.kind === "video") {
         syncOvVideo(o, m, on, tl);
-        // 画面を切り取る(元の動画の一部だけを、枠いっぱいに)。動画を大きくして左上へずらし、はみ出しは .vcr で隠す
-        // (CSS の object-view-box は Chrome 系でしか効かないので使わない)
         const cr = o.crop;
         if (cr) {
           const sx = w / cr[2], sy = h / cr[3];
@@ -2258,13 +2126,13 @@ function renderOverlays() {
         } else Object.assign(m.style, { left: "0px", top: "0px", width: "100%", height: "100%" });
       }
       const chroma = o.key?.mode === "chroma";
-      const shp = SHAPE_KEYS.has(o.mask?.shape) || (o.mask?.shape === "path" && o.mask.pts?.length > 2) ? o.mask : null; // 図形マスク(時刻で動くので、毎回描き直す)
-      const clipB = clips.bases.get(o.id) || null; // 下のレイヤーで切り抜く
-      const ol = o.ol?.on && Math.max(...Object.values(outlineSides({ w: 0.01, ...o.ol }))) > 0 ? o.ol : null; // ふち取り
-      const oli = o.ol?.on && Number(o.ol.iw) > 0 ? o.ol : null; // ふち取り(内側)
+      const shp = SHAPE_KEYS.has(o.mask?.shape) || (o.mask?.shape === "path" && o.mask.pts?.length > 2) ? o.mask : null;
+      const clipB = clips.bases.get(o.id) || null;
+      const ol = o.ol?.on && Math.max(...Object.values(outlineSides({ w: 0.01, ...o.ol }))) > 0 ? o.ol : null;
+      const oli = o.ol?.on && Number(o.ol.iw) > 0 ? o.ol : null;
       const ilc = el.querySelector(".ilc");
-      const oadj = o.kind === "image" || o.kind === "video" ? adjAt(o, tl) : null; // 色・明るさの補正(キーフレームがあればその時刻の値)
-      const osel = (o.kind === "image" || o.kind === "video") && !o.adjOff ? o.asel : null; // 範囲を選ぶ
+      const oadj = o.kind === "image" || o.kind === "video" ? adjAt(o, tl) : null;
+      const osel = (o.kind === "image" || o.kind === "video") && !o.adjOff ? o.asel : null;
       const adj = adjActive(oadj, osel);
       const viaKc = chroma || !!shp || !!clipB || !!ol || !!oli || adj || o.kind === "shape";
       m.style.opacity = viaKc ? 0 : 1;
@@ -2278,7 +2146,6 @@ function renderOverlays() {
           if (chroma) drawKeyed(kc, m, src, o.key, w, h, osel); else drawPlain(kc, m, src, w, h);
           if (adj) adjustCanvas(kc, oadj, osel);
           if (shp) applyShapeMask(kc, shp, tl);
-          // ふち取り(書き出しと同じく、下のレイヤーで切り抜く前の形のまわりに作り、縁も一緒に抜く)
           if (ol) drawOutline(olc, kc, ol, w, h, r.fh, ef0); else olc._on = false;
           if (oli) drawInner(ilc, kc, oli, w, h, r.fh); else ilc._on = false;
           if (clipB) {
@@ -2293,7 +2160,6 @@ function renderOverlays() {
       ilc.style.filter = fx;
       if (ol && olc._on && on) Object.assign(olc.style, { display: "block", left: `${-olc._px}px`, top: `${-olc._py}px`, width: `${w + 2 * olc._px}px`, height: `${h + 2 * olc._py}px` });
       else olc.style.display = "none";
-      // ふちのぼかし
       const eg = edgeOf(o);
       const ef = eg ? clamp(Number(eg.size ?? 0.15), 0, 0.5) * Math.min(w, h) : 0;
       featherMask(m, ef, w, h, mx, my);
@@ -2305,19 +2171,14 @@ function renderOverlays() {
         eb.style.display = "";
       } else eb.style.display = "none";
     }
-    visMask(el, o, stt, pin, pout, r); // 見える範囲(トランジション中)
-    // ※重ねる動画は辺のつかみを一時的に出さない(辺を引くと枠だけ伸びるため)。
-    // 選んでいるときはバウンディングボックス(角: 大きさ・辺: 文字は折り返す幅 / 画像・動画は幅と高さ・下の丸: 回転)
+    visMask(el, o, stt, pin, pout, r);
     if (sel) { if (!el.querySelector(".bb")) el.insertAdjacentHTML("beforeend", bboxHtml(o.kind === "text" ? "ew" : o.kind === "video" ? "" : "all")); }
     else el.querySelector(".bb")?.remove();
-    // 後のものが手前。並びが違うときだけ動かす(動かすと再生中の動画が止まるため)
     if (ovl.children[idx] !== el) ovl.insertBefore(el, ovl.children[idx] || null);
     idx++;
   }
   for (const [id, el] of st.ovEls) if (!alive.has(id)) { el.remove(); st.ovEls.delete(id); }
 }
-// 文字を 1 文字ずつの画像のレイヤーにする(縁・影などの見た目ごと。書き出す大きさで描く)。
-// 一文字ずつの入る・出る動きは、文字ごとの動く時間(charFx と同じ割り当て)に合わせて、画像ごとに始まり・終わり・長さをずらす。元の文字は非表示にする
 async function textToCharImages(o) {
   if (!o || o.kind !== "text") return;
   if (o.locked) { lockedNotifyV(); return; }
@@ -2340,7 +2201,6 @@ async function textToCharImages(o) {
     const g = c.getContext("2d", { willReadFrequently: true });
     g.translate(cw / 2, chh / 2);
     drawTextAt(g, t, L, font, { noBg: true, lineH, margin: M, fx: (i) => ({ op: i === k ? 1 : 0 }) });
-    // 描いた所だけを切り出す
     const d = g.getImageData(0, 0, cw, chh).data;
     let x0 = cw, y0 = chh, x1 = -1, y1 = -1;
     for (let y = 0; y < chh; y++) for (let x = 0; x < cw; x++) if (d[(y * cw + x) * 4 + 3] > 2) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
@@ -2351,11 +2211,9 @@ async function textToCharImages(o) {
     const blob = await new Promise((r) => out.toBlob(r, "image/png"));
     let value;
     try { value = await ctx.upload(new File([blob], `${(o.name || "text").replace(/[\\/:*?"<>|]/g, "_")}_${k + 1}.png`, { type: "image/png" })); } catch (e) { ctx.notify(`${T("画像を保存できませんでした")}: ${e.message || e}`, "error"); return; }
-    // 文字の真ん中からのずれを、文字の回転に合わせて回す
     const r = ((a.rot || 0) * Math.PI) / 180, dx = x0 + bw / 2 - cw / 2, dy = y0 + bh / 2 - chh / 2;
     made.push({ k, value, bw, bh, x: (a.x * W + dx * Math.cos(r) - dy * Math.sin(r)) / W, y: (a.y * H + dx * Math.sin(r) + dy * Math.cos(r)) / H });
   }
-  // 一文字ずつの動きは、グループの動き(順番・ずらす)にする。画像それぞれは文字全体と同じ時間・動き(書き出しのときに順番にずらす)
   const plain = (tr) => { const x = deep(tr); for (const key of ["perChar", "order", "stagger"]) delete x[key]; return x; };
   const gid = `g${Date.now().toString(36)}`, gset = {};
   change(() => {
@@ -2371,7 +2229,7 @@ async function textToCharImages(o) {
       for (const which of ["tin", "tout"]) {
         const tr = o[which];
         if (!tr?.type) continue;
-        im[which] = tr.type === "typing" ? { type: "fade", dur: tr.dur ?? 0.5 } : plain(tr); // カタカタ: 1 文字ずつ現れる
+        im[which] = tr.type === "typing" ? { type: "fade", dur: tr.dur ?? 0.5 } : plain(tr);
       }
       if (o.loop?.type && !o.loop.perChar) im.loop = deep(o.loop);
       P().overlays.push(im);
@@ -2386,8 +2244,6 @@ async function textToCharImages(o) {
   renderInspector();
   ctx.notify(T("{0} 文字を画像にしました(元の文字は非表示にしました。元に戻すで取り消せます)", made.length), "info");
 }
-// 見える範囲(レイヤーのトランジション中): 止まる位置の枠を、上下左右それぞれ 枠の大きさ × visT / visB / visL / visR だけ広げた(マイナスは狭めた)範囲の中だけ見せる。
-// ぼかし: 範囲のふちから内側へ、枠の短い辺 × visF の幅でだんだん透明に。返り値 [x0, y0, x1, y1, ぼかす幅](書き出し vis_rect と同じ)
 function visRect(cx, cy, w, h, tr) {
   const v = (k) => clamp(Number(tr[k] ?? 0.5), -0.5, 5);
   const x0 = cx - w / 2 - v("visL") * w, y0 = cy - h / 2 - v("visT") * h, x1 = Math.max(x0, cx + w / 2 + v("visR") * w), y1 = Math.max(y0, cy + h / 2 + v("visB") * h);
@@ -2395,18 +2251,16 @@ function visRect(cx, cy, w, h, tr) {
 }
 function visMask(el, o, stt, pin, pout, r) {
   const tr = pin != null && pin < 1 && o.tin?.vis ? o.tin : pout != null && pout < 1 && o.tout?.vis ? o.tout : null;
-  const box = el.querySelector(".ovc") || el, S = box.style; // 中身だけに掛ける(選んだときの枠・ハンドルは消さない)
+  const box = el.querySelector(".ovc") || el, S = box.style;
   if (!tr) { if (el._vis) { for (const k of ["mask-image", "mask-size", "mask-position", "mask-repeat", "mask-clip", "clip-path"]) S.removeProperty(k); el._vis = false; } return; }
   const bw = o.kind === "text" ? el.offsetWidth : stt.w * r.fw, bh = o.kind === "text" ? el.offsetHeight : stt.h * r.fh;
   const [x0, y0, x1, y1, f] = visRect(stt.x * r.fw, stt.y * r.fh, bw, bh, tr);
-  // 枠(el)の中の座標 → 画面の座標(位置・回転・大きさ)。その逆で、範囲を枠の中の座標にする
   const cs = getComputedStyle(el), [ox, oy] = cs.transformOrigin.split(" ").map(parseFloat);
   const I = new DOMMatrix().translate(el.offsetLeft + ox, el.offsetTop + oy).multiply(new DOMMatrix(cs.transform === "none" ? undefined : cs.transform)).translate(-ox, -oy).inverse();
   const pts = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]].map(([x, y]) => I.transformPoint({ x, y }));
   const lx = Math.floor(Math.min(...pts.map((p) => p.x))) - 1, ly = Math.floor(Math.min(...pts.map((p) => p.y))) - 1;
   const lw = Math.ceil(Math.max(...pts.map((p) => p.x))) + 1 - lx, lh = Math.ceil(Math.max(...pts.map((p) => p.y))) + 1 - ly;
   const n = (v) => +v.toFixed(3), w = x1 - x0, h = y1 - y0, bx = box === el ? 0 : box.offsetLeft, by = box === el ? 0 : box.offsetTop;
-  // 範囲の外は切り抜いて隠す(はみ出した中身も)。ぼかしはその内側にマスクで
   S.setProperty("clip-path", `polygon(${pts.map((q) => `${n(q.x - bx)}px ${n(q.y - by)}px`).join(", ")})`);
   el._vis = true;
   if (f <= 0.5) { for (const k of ["mask-image", "mask-size", "mask-position", "mask-repeat", "mask-clip"]) S.removeProperty(k); return; }
@@ -2421,9 +2275,7 @@ function visMask(el, o, stt, pin, pout, r) {
   S.setProperty("mask-size", `${lw}px ${lh}px`); S.setProperty("mask-position", `${lx - bx}px ${ly - by}px`); S.setProperty("mask-repeat", "no-repeat"); S.setProperty("mask-clip", "no-clip");
   el._vis = true;
 }
-// 表示する行(折り返す幅があれば、もとの大きさの文字で測って折り返す。書き出しにも同じ行を渡す)
 const measureCv = document.createElement("canvas").getContext("2d");
-// 文字のレイヤーを canvas に描く(画面の文字と同じ並び: 行の高さ 1.2 倍。背景の帯は画面の .tbg のまま)
 function drawTextCanvas(cv, o, fil, lines, px, bw, bh, ks, stt, fx, tl = 0) {
   const cs = getComputedStyle(fil);
   const font = `${cs.fontStyle} ${cs.fontWeight} ${px}px ${cs.fontFamily}`;
@@ -2470,7 +2322,6 @@ function syncOvVideo(o, v, on, tl) {
   if (st.playing && v.paused) v.play().catch(() => {});
   if (!st.playing && !v.paused) v.pause();
 }
-// 値を変える。キーフレームがあれば、再生位置のキーフレーム(無ければ作る)に入れる
 function setAnim(type, it, vals) {
   if (it.kf?.length) {
     const s0 = type === "clip" ? starts()[P().clips.indexOf(it)] : it.start;
@@ -2481,9 +2332,8 @@ function setAnim(type, it, vals) {
     Object.assign(k, vals);
   } else Object.assign(it, vals);
 }
-// ---------------------------------------------------------------- プレビューの枠の吸い付き(画面の端・真ん中、見えているほかのレイヤーの端・真ん中)
 function previewSnapLines(skipEl) {
-  const skip = skipEl instanceof Set ? skipEl : new Set([skipEl]); // 動かしているレイヤー(いくつもなら Set)は除く
+  const skip = skipEl instanceof Set ? skipEl : new Set([skipEl]);
   const rects = [$('[data-c="frame"]').getBoundingClientRect()];
   const win = $('[data-c="win"]');
   if (!skip.has(win) && P().clips.length && win.offsetParent) rects.push(win.getBoundingClientRect());
@@ -2491,12 +2341,8 @@ function previewSnapLines(skipEl) {
   return snapLines(rects.map((r) => ({ x0: r.left, y0: r.top, x1: r.right, y1: r.bottom })));
 }
 const ANCHOR_SNAP = 8;
-// ---------------------------------------------------------------- 自由変形(ゆがみ)のプレビュー: 画像・動画レイヤー。※まだ実際の画面では使わない(下の旗を true にすると有効)
-// 書き出し(Python 側)は未対応。旗を立てる前に、書き出しにも同じゆがみを入れること。
 const VIDEO_WARP_ENABLED = false;
-// o.warp = 4 つの角のずれ [[dx, dy] × 4](左上・右上・右下・左下。回す前の座標。画面の幅・高さに対する割合)
 const WARP_IDX = { n: [0, 1], e: [1, 2], s: [3, 2], w: [0, 3], nw: [0], ne: [1], se: [2], sw: [3] };
-// 四角(幅 w・高さ h、真ん中が原点)→ ゆがんだ四角形の CSS の matrix3d(射影変換)
 function warpMatrix3d(o, w, h, r) {
   const wo = o.warp, hw = w / 2, hh = h / 2;
   const q = [[-hw + wo[0][0] * r.fw, -hh + wo[0][1] * r.fh], [hw + wo[1][0] * r.fw, -hh + wo[1][1] * r.fh], [hw + wo[2][0] * r.fw, hh + wo[2][1] * r.fh], [-hw + wo[3][0] * r.fw, hh + wo[3][1] * r.fh]];
@@ -2504,15 +2350,12 @@ function warpMatrix3d(o, w, h, r) {
   const dx1 = x1 - x2, dx2 = x3 - x2, dx3 = x0 - x1 + x2 - x3, dy1 = y1 - y2, dy2 = y3 - y2, dy3 = y0 - y1 + y2 - y3;
   let g = 0, hh2 = 0;
   if (Math.abs(dx3) > 1e-9 || Math.abs(dy3) > 1e-9) { const den = dx1 * dy2 - dx2 * dy1 || 1e-9; g = (dx3 * dy2 - dx2 * dy3) / den; hh2 = (dx1 * dy3 - dx3 * dy1) / den; }
-  // 単位正方形 → 四角形
   const a = x1 - x0 + g * x1, b = x3 - x0 + hh2 * x3, c = x0, d = y1 - y0 + g * y1, e = y3 - y0 + hh2 * y3, f = y0;
-  // 四角(真ん中が原点)→ 単位正方形: u = x / w + 0.5, v = y / h + 0.5 を掛ける
   const m = [[a / w, b / h, a * 0.5 + b * 0.5 + c], [d / w, e / h, d * 0.5 + e * 0.5 + f], [g / w, hh2 / h, g * 0.5 + hh2 * 0.5 + 1]];
   const n = m[2][2] || 1;
   const v = (i, j) => (m[i][j] / n).toFixed(8);
   return `matrix3d(${v(0, 0)},${v(1, 0)},0,${v(2, 0)},${v(0, 1)},${v(1, 1)},0,${v(2, 1)},0,0,1,0,${v(0, 2)},${v(1, 2)},0,1)`;
 }
-// Ctrl + 辺・角ドラッグ: その辺(両端の角)・その角を自由に動かして、四角をゆがめる
 function startOvWarpDrag(e, o, mode) {
   e.stopPropagation();
   e.preventDefault();
@@ -2534,7 +2377,6 @@ function startOvWarpDrag(e, o, mode) {
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
 }
-// 反対側(対角)の辺・角を止めて広げるとき、動かしている辺・角を線にそろえる
 function snapAnchorResize(res, b, L) {
   const h = res.handle, T = ANCHOR_SNAP, W = b.x1 - b.x0, H = b.y1 - b.y0;
   const pick = (v, ts) => { let r = null; for (const t of ts) { const d = t - v; if (Math.abs(d) <= T && (!r || Math.abs(d) < Math.abs(r.d))) r = { d, at: t }; } return r; };
@@ -2557,14 +2399,12 @@ function previewSnap(res, ev, box0, lines, rot, resize = true) {
   if (st.snap && !ev?.altKey && res.rot == null) {
     if (res.dx != null) { const m = snapMove(box0, res.dx, res.dy, lines); res = { dx: m.dx, dy: m.dy }; g = m; }
     else if (resize && res.c && Math.abs(rot || 0) < 0.01) { const m = snapResize(res, box0, lines); res = m.res; g = m; }
-    else if (resize && !res.c && res.handle && Math.abs(rot || 0) < 0.01) { const m = snapAnchorResize(res, box0, lines); res = m.res; g = m; } // 反対側を止めた大きさ変更
+    else if (resize && !res.c && res.handle && Math.abs(rot || 0) < 0.01) { const m = snapAnchorResize(res, box0, lines); res = m.res; g = m; }
   }
   showSnapGuides($('[data-c="stage"]'), g && (g.gx.length || g.gy.length) ? g : null);
   return res;
 }
-// 反対側(対角)を止めて大きさを変えたときの、位置(真ん中)の移動
 const cShift = (res, s0, r) => (res.dcx || res.dcy ? { x: r3(s0.x + (res.dcx || 0) / r.fw), y: r3(s0.y + (res.dcy || 0) / r.fh) } : {});
-// 画面上の文字をダブルクリックで編集(画像編集と同じ: その場で打つ。Esc か外を押して終わり)
 let ovEdit = null;
 function endOvTextEdit() {
   if (!ovEdit) return;
@@ -2577,7 +2417,6 @@ function endOvTextEdit() {
   if (snapshot() !== before) commit(before);
   refresh();
 }
-// 画面の文字をダブルクリック: その場で文字を直接編集(Esc・ほかを押すと終わり)
 function beginOvTextEdit(id) {
   if (ovEdit?.id === id) return;
   const o = P().overlays.find((x) => x.id === id);
@@ -2595,7 +2434,7 @@ function beginOvTextEdit(id) {
   for (const x of [fil, stk]) { x.style.whiteSpace = "pre-wrap"; if (wrapPx) x.style.width = `${wrapPx}px`; }
   stk.textContent = o.text || "";
   Object.assign(fil.style, { cursor: "text", userSelect: "text", outline: "1px dashed #4f8bff" });
-  try { fil.contentEditable = "plaintext-only"; } catch { /* 下で true にする */ }
+  try { fil.contentEditable = "plaintext-only"; } catch { }
   if (fil.contentEditable !== "plaintext-only") fil.contentEditable = "true";
   fil.spellcheck = false;
   fil.addEventListener("input", () => { o.text = fil.textContent.replace(/\u00a0/g, " "); st.dirty = true; renderOverlays(); }, sg);
@@ -2612,10 +2451,9 @@ function startOvDrag(e, id, mode) {
   e.preventDefault();
   const o = P().overlays.find((x) => x.id === id);
   if (!o || o.locked) return;
-  // Shift / Ctrl で足すのはレイヤーの本体を押したときだけ(角・回す丸では Shift は 15 度ずつ・縦横比などに使う)
   if ((e.shiftKey || e.ctrlKey || e.metaKey) && mode === "move") { toggleOv(id); refresh(); return; }
-  if (VIDEO_WARP_ENABLED && (e.ctrlKey || e.metaKey) && (o.kind === "image" || o.kind === "video") && WARP_IDX[mode]) { startOvWarpDrag(e, o, mode); return; } // 自由変形(今は無効)
-  expandGroupSel(id); // グループは仲間もまとめて
+  if (VIDEO_WARP_ENABLED && (e.ctrlKey || e.metaKey) && (o.kind === "image" || o.kind === "video") && WARP_IDX[mode]) { startOvWarpDrag(e, o, mode); return; }
+  expandGroupSel(id);
   if (st.msel.length > 1 && st.msel.includes(id)) { st.sel = { type: "ov", id }; startMultiOvDrag(e, id, mode); return; }
   st.msel = [];
   st.sel = { type: "ov", id };
@@ -2629,7 +2467,7 @@ function startOvDrag(e, id, mode) {
   bboxDrag(e, {
     cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: el.offsetWidth, h: el.offsetHeight, rot: s0.rot, handle: mode,
     onMove: (res, ev) => {
-      if (!(o.kind === "text" && res.w != null)) res = previewSnap(res, ev, box0, lines, s0.rot); // 文字の折り返す幅は寄せない
+      if (!(o.kind === "text" && res.w != null)) res = previewSnap(res, ev, box0, lines, s0.rot);
       if (res.dx != null) setAnim("ov", o, { x: r3(clamp(s0.x + res.dx / r.fw, -0.5, 1.5)), y: r3(clamp(s0.y + res.dy / r.fh, -0.5, 1.5)) });
       else if (res.rot != null) setAnim("ov", o, { rot: res.rot });
       else if (o.kind === "text") {
@@ -2645,7 +2483,6 @@ function startOvDrag(e, id, mode) {
   });
   refresh();
 }
-// 選んでいるレイヤーをまとめて動かす(角: まとめて大きさ。真ん中を中心に)
 function startMultiOvDrag(e, id, mode) {
   const list = selOvs();
   if (list.some((o) => o.locked)) return;
@@ -2681,7 +2518,6 @@ function startMultiOvDrag(e, id, mode) {
     onEnd: () => { showSnapGuides($('[data-c="stage"]'), null); if (snapshot() !== before) commit(before); refresh(); },
   });
 }
-// 方向キーで動かす(1 画素ずつ。Shift で 5 倍)。続けて押した分は、元に戻すを 1 回にまとめる
 function nudgeOvs(dx, dy) {
   const list = selOvs();
   if (!list.length) return false;
@@ -2692,7 +2528,6 @@ function nudgeOvs(dx, dy) {
   st.nudge.at = now;
   for (const o of list) {
     const a = animState(o, AKEYS[kindKey("ov", o)], clamp(st.t - o.start, 0, o.end - o.start));
-    // 位置は幅・高さに対する割合。1px は 0.001 より小さいことがある(幅 2000px より大きいとき)ので、細かい桁で丸める
     setAnim("ov", o, { x: r6(a.x + dx / W), y: r6(a.y + dy / H) });
   }
   const b = st.nudge.before;
@@ -2703,7 +2538,6 @@ function nudgeOvs(dx, dy) {
   st.dirty = true;
   return true;
 }
-// つなげる動画もプレビューの上で動かす・大きさを変える(選んでいるとき)
 function startClipDrag(e) {
   const at = clipAt(st.t);
   if (!at || st.cropMode || !(st.sel?.type === "clip" && st.sel.id === at.c.id)) return;
@@ -2728,7 +2562,6 @@ function startClipDrag(e) {
   });
 }
 
-// ---------------------------------------------------------------- 再生(時計で進め、映像・音声を合わせる)
 function syncMain(hard) {
   const at = P().clips.length && st.t <= total() + 1e-6 ? clipAt(st.t) : null;
   const v = vmain();
@@ -2739,7 +2572,7 @@ function syncMain(hard) {
     if (v.dataset.src !== url) { v.dataset.src = url; v.src = url; }
     hard = true;
   }
-  v.muted = true; // 音は音声の段で鳴らす
+  v.muted = true;
   v.playbackRate = spd(at.c);
   if (v.readyState >= 1 && (hard || Math.abs(v.currentTime - at.local) > 0.25)) v.currentTime = at.local;
   if (st.playing && v.paused && v.readyState >= 1) v.play().catch(() => {});
@@ -2781,12 +2614,10 @@ function seek(t) {
   drawPlayhead();
   syncInspectorAnim();
   updateMeter();
-  // 音量のキーフレームがあれば、欄の音量を再生位置の値に
   const a = st.sel?.type === "au" ? findSel() : null;
   const ve = a?.vkf?.length ? $('[data-c="insp"]').querySelector('[data-k="volume"]') : null;
   if (ve && ve !== document.activeElement) ve.value = r3(volAt(a, st.t - audioView(a).start) * 100);
 }
-// キーフレームのあるレイヤーを選んでいるときは、再生位置の値を欄に出す
 function syncInspectorAnim() {
   const s = findSel();
   if (!s?.kf?.length || !ui) return;
@@ -2830,7 +2661,6 @@ function tick() {
   requestAnimationFrame(tick);
 }
 
-// ---------------------------------------------------------------- タイムライン
 function renderTimeline() {
   const aus = P().audios || [];
   const D = Math.max(total(), ...P().overlays.map((o) => o.end), ...aus.map((a) => audioView(a).start + audioLen(a)), 1);
@@ -2842,7 +2672,6 @@ function renderTimeline() {
   for (let s = 0; s <= D + step; s += step) ru += `<i style="left:${GUT + s * st.pxs}px"></i>${Math.abs(s - Math.round(s)) < 1e-6 ? `<span style="left:${GUT + s * st.pxs}px">${fmt(s).replace(/\.0$/, "")}</span>` : ""}`;
   $('[data-c="ruler"]').innerHTML = ru;
   const ss = starts();
-  // キーフレーム(◆)・トランジション(端のぼかし)の印
   const deco = (it, len) => {
     let h = "";
     for (const k of it.kf || []) if (k.t >= -1e-6 && k.t <= len + 1e-6) h += `<i class="kfm" style="left:${k.t * st.pxs}px"></i>`;
@@ -2853,12 +2682,10 @@ function renderTimeline() {
   };
   const lockedOf = (type, id) => !!(type === "clip" ? P().clips.find((c) => c.id === id) : type === "au" ? (P().audios || []).find((a) => a.id === id) : P().overlays.find((o) => o.id === id))?.locked;
   const hiddenOf = (type, id) => type === "ov" && !!P().overlays.find((o) => o.id === id)?.hidden;
-  const gno = new Map([...new Set(P().overlays.map((o) => o.gid).filter(Boolean))].map((g, i) => [g, i + 1])); // グループの番号
+  const gno = new Map([...new Set(P().overlays.map((o) => o.gid).filter(Boolean))].map((g, i) => [g, i + 1]));
   const gtag = (o) => (o.gid ? `<span class="gl" style="--g:${(gno.get(o.gid) * 67) % 360}"></span><b class="gtag">⛓${gno.get(o.gid)}</b> ` : "");
   const blk = (cls, id, type, left, w, label, title, extra = "", pre = "") => `<div class="blk ${cls} ${(st.sel?.type === type && st.sel.id === id) || (type === "ov" && st.msel.includes(id)) ? "sel" : ""} ${hiddenOf(type, id) ? "hid" : ""}" data-type="${type}" data-id="${id}"
     style="left:${GUT + left}px;width:${Math.max(6, w)}px" title="${esc(title)}">${extra}<div class="eh l" data-edge="l"></div>${hiddenOf(type, id) ? `[${esc(T("非表示中"))}] ` : ""}${lockedOf(type, id) ? `[${esc(T("ロック中"))}] ` : ""}${pre}${esc(label)}<div class="eh r" data-edge="r"></div></div>`;
-  // 並び(DOM)は 音声の段(後ろから)→「動画」の段 → レイヤー。画面では逆向き(column-reverse)なので、
-  // 上から レイヤー(上ほど手前)→「動画」の段 → 音声の段
   let rows = "";
   for (let i = aus.length - 1; i >= 0; i--) {
     const a = aus[i], v = audioView(a), len = audioLen(a);
@@ -2883,9 +2710,6 @@ function drawPlayhead() {
   $('[data-c="ph"]').style.left = `${GUT + st.t * st.pxs}px`;
   $('[data-c="time"]').textContent = `${fmt(st.t)} / ${fmt(total())}`;
 }
-// ---- 段をまたぐ(重なる順番・つなげる ⇄ 重ねる)
-// 画面の位置 → 行き先。{ mode: "clip", index(何本目の前), t(つなぐ所の時刻) } / { mode: "ov", index(重なる順番), t }
-// 上の段ほど手前。いちばん下の「動画」の段(とその下)は mode "clip"、目盛りより上はいちばん手前
 function timelineTarget(cx, cy) {
   const base = $('[data-c="tlin"]').getBoundingClientRect();
   const t = Math.max(0, (cx - base.left - GUT) / st.pxs);
@@ -2901,7 +2725,6 @@ function timelineTarget(cx, cy) {
     const b = e.getBoundingClientRect();
     if (cy >= b.top && cy < b.bottom) return { mode: "row", r: Number(e.dataset.r), t, y0: b.top - base.top, y1: b.bottom - base.top };
   }
-  // いちばん上の段より上: 新しい段(いちばん手前)
   const top = Math.min(...rowEls.map((e) => e.getBoundingClientRect().top));
   return { mode: "row", r: rowCount(), newRow: true, t, y: (Number.isFinite(top) ? top : base.top) - base.top };
 }
@@ -2924,12 +2747,10 @@ function showMark(tg, label, bad = false) {
   lb.textContent = T(label);
 }
 function hideMark() { $('[data-c="dmark"]').classList.remove("on"); }
-// ---- スナップ(ほかのレイヤーの始まり・終わり・つなぎ目・再生位置・0 にそろえる)
 const SNAP_PX = 8;
 function snapPoints(skip) {
   const pts = [0, st.t];
   let t = 0, moving = false;
-  // つなげる動画の端を動かしているときは、その動画の終わりから後ろのつなぎ目は一緒に動くので使わない
   for (const c of P().clips) {
     pts.push(t);
     if (c === skip) { moving = true; break; }
@@ -2937,11 +2758,9 @@ function snapPoints(skip) {
   }
   if (!moving) pts.push(t);
   for (const o of P().overlays) if (o !== skip) pts.push(o.start, o.end);
-  // 音声の段(動画とつながっている音声は、その動画の端と同じなので入れない。動かしているレイヤーの音声も入れない)
   for (const a of P().audios || []) if (a !== skip && a.link == null) { const v = audioView(a); pts.push(v.start, v.start + audioLen(a)); }
   return pts;
 }
-// times の中で、そろえる所にいちばん近いもの → ずらす量(秒)。近くに無ければ 0
 function snapShift(times, skip, ev) {
   if (!st.snap || ev?.altKey) { showSnap(null); return 0; }
   const lim = SNAP_PX / st.pxs;
@@ -2952,7 +2771,6 @@ function snapShift(times, skip, ev) {
   }
   showSnap(best ? best.p : null);
   if (best) return best.d;
-  // 近くにそろえる所が無ければ、0.1 秒ずつ(1 つ目の時刻を 0.1 秒の目盛りに)
   const t0 = times[0];
   return Number.isFinite(t0) ? Math.round(t0 * 10) / 10 - t0 : 0;
 }
@@ -2961,18 +2779,17 @@ function showSnap(t) {
   el.classList.toggle("on", t !== null);
   if (t !== null) el.style.left = `${GUT + t * st.pxs}px`;
 }
-// レイヤーを別の段へドラッグしたときの行き先(段が変わらないときは null)
 function layerTarget(ev, type, item) {
   if (type !== "ov") return null;
   const tg = timelineTarget(ev.clientX, ev.clientY);
   if (tg.mode !== "row" || (!tg.newRow && tg.r === rowOf(item))) return null;
-  if (tg.bottom && P().overlays.every((o) => o === item || rowOf(o) > rowOf(item))) return null; // もういちばん下に 1 つだけ
+  if (tg.bottom && P().overlays.every((o) => o === item || rowOf(o) > rowOf(item))) return null;
   return { ...tg, t: item.start, label: tg.bottom ? T("いちばん下の新しい段へ") : tg.newRow ? T("新しい段(いちばん手前)へ") : T("{0} 段目へ", tg.r + 1) };
 }
 function applyLayer(type, item, tg) {
   if (tg.bad) { ctx.notify(tg.bad, "error"); return; }
   if (type !== "ov" || tg.mode !== "row") return;
-  if (tg.bottom) { for (const o of P().overlays) o.row = rowOf(o) + 1; item.row = 0; } // ほかを 1 段ずつ上げて、いちばん下に
+  if (tg.bottom) { for (const o of P().overlays) o.row = rowOf(o) + 1; item.row = 0; }
   else item.row = tg.newRow ? rowCount() : tg.r;
   normRows();
 }
@@ -2982,11 +2799,9 @@ function startBlockDrag(e) {
   e.preventDefault();
   const type = b.dataset.type, id = Number(b.dataset.id), edge = e.target.dataset.edge || "";
   if (type === "ov" && (e.shiftKey || e.ctrlKey || e.metaKey) && !edge) { toggleOv(id); refresh(); return; }
-  if (type === "ov") expandGroupSel(id); // グループは仲間もまとめて
-  // 選んでいるレイヤーのどれかの本体をドラッグしたら、まとめて時間を動かす
+  if (type === "ov") expandGroupSel(id);
   const group = type === "ov" && !edge && st.msel.length > 1 && st.msel.includes(id) ? selOvs() : null;
-  // 端をドラッグ: 選んでいるレイヤー全部の、同じ側の端を同じだけ動かす(長さをまとめて変える)
-  const gOf = P().overlays.find((x) => x.id === id)?.gid, grpOnly = !!gOf && selOvs().every((x) => x.gid === gOf); // グループだけを選んでいる → 端はそのレイヤーだけ
+  const gOf = P().overlays.find((x) => x.id === id)?.gid, grpOnly = !!gOf && selOvs().every((x) => x.gid === gOf);
   const egroup = type === "ov" && edge && !grpOnly && st.msel.length > 1 && st.msel.includes(id) ? selOvs() : null;
   if (!group && !egroup) st.msel = [];
   st.sel = { type, id };
@@ -2994,28 +2809,25 @@ function startBlockDrag(e) {
   const before = snapshot();
   const x0 = e.clientX, y0 = e.clientY;
   const item = type === "clip" ? P().clips.find((c) => c.id === id) : type === "au" ? P().audios.find((a) => a.id === id) : P().overlays.find((o) => o.id === id);
-  if (type === "au" && item.link != null) { refresh(); return; } // つながっている音声は動画と一緒に動く(切り離すと動かせる)
-  if (item.locked || group?.some((o) => o.locked) || egroup?.some((o) => o.locked)) { refresh(); return; } // ロック中は選ぶだけ
+  if (type === "au" && item.link != null) { refresh(); return; }
+  if (item.locked || group?.some((o) => o.locked) || egroup?.some((o) => o.locked)) { refresh(); return; }
   const eorig = egroup ? new Map(egroup.map((o) => [o.id, { start: o.start, end: o.end, in: o.in, speed: spd(o) }])) : null;
   const orig = { ...item };
   const order = type === "clip" ? [...P().clips] : null;
   const start0 = type === "clip" ? starts()[P().clips.indexOf(item)] : item.start;
   const sp = spd(item);
-  // 伸縮(タイムストレッチ): 端をドラッグすると、元の同じ所を使ったまま速さを変えて長さを変える(「⇔ 伸縮」か Shift)
-  const stretch = !!edge && (st.stretch || e.shiftKey) && (type === "clip" || type === "au" || item.kind === "video") && !egroup; // 複数のときは下(まとめて)で
+  const stretch = !!edge && (st.stretch || e.shiftKey) && (type === "clip" || type === "au" || item.kind === "video") && !egroup;
   let moved = false, tg = null;
   const move = (ev) => {
     const dt = (ev.clientX - x0) / st.pxs;
     if (Math.abs(ev.clientX - x0) > 2 || Math.abs(ev.clientY - y0) > 6) moved = true;
     if (!moved) return;
     if (stretch) {
-      // 元の動画・音声で使う長さ(秒)と、今の長さ
       const src = type === "ov" ? (orig.end - orig.start) * sp : orig.out - orig.in;
       const L0 = src / sp, Lmin = src / 16, Lmax = src / 0.05;
       const s0 = type === "clip" ? start0 : orig.start;
       let L, st0 = s0;
       if (edge === "r" || type === "clip") {
-        // つなげる動画は詰めて並ぶので、どちらの端でも終わりが動く
         L = clamp(L0 + (edge === "r" ? dt : -dt), Lmin, Lmax);
         L = clamp(L + snapShift([s0 + L], item, ev), Lmin, Lmax);
       } else {
@@ -3033,13 +2845,11 @@ function startBlockDrag(e) {
       renderInspector();
       return;
     }
-    // 本体のドラッグだけ、段をまたげる(端のドラッグは長さを変えるだけ)
     tg = edge || type === "au" || group ? null : layerTarget(ev, type, item);
     if (tg && type === "clip" && tg.mode === "ov" && !tg.bad) tg.t = Math.max(0, tg.t + snapShift([tg.t], null, ev));
     if (type === "clip") {
-      if (tg) P().clips = [...order]; // 段の外にいる間は、並べ替えをしない
+      if (tg) P().clips = [...order];
       else if (edge === "l") {
-        // つなげる動画は詰めて並ぶので、左端を動かすと終わり(つなぎ目)が動く → 終わりをそろえる(速さの分も掛ける)
         let inn = clamp(orig.in + dt * sp, 0, orig.out - MIN_LEN * sp);
         inn = clamp(inn - snapShift([start0 + (orig.out - inn) / sp], item, ev) * sp, 0, orig.out - MIN_LEN * sp);
         item.in = r3(inn);
@@ -3049,7 +2859,6 @@ function startBlockDrag(e) {
         item.out = r3(out);
       } else {
         showSnap(null);
-        // 並べ替え: ドラッグした所の時刻に入る位置へ
         P().clips = [...order];
         const cs = P().clips;
         const from = cs.indexOf(item);
@@ -3060,7 +2869,6 @@ function startBlockDrag(e) {
         if (to !== from) { cs.splice(from, 1); cs.splice(to, 0, item); }
       }
     } else if (type === "au") {
-      // 音声: 本体で動かす・左端で始めを切る(置く時刻も一緒に)・右端で終わりを切る
       const len = (orig.out - orig.in) / sp;
       if (edge === "l") {
         let d = clamp(dt, -orig.in / sp, len - MIN_LEN);
@@ -3077,7 +2885,6 @@ function startBlockDrag(e) {
         item.start = r3(a);
       }
     } else if (egroup && (st.stretch || ev.shiftKey || e.shiftKey)) {
-      // まとめて伸縮(タイムストレッチ): どれも同じ秒数だけ長さを変え、動画は使う所はそのまま速さを変える(画像・文字は長さだけ)
       const v = (edge === "l" ? orig.start : orig.end) + dt;
       let d = v + snapShift([v], item, ev) - (edge === "l" ? orig.start : orig.end);
       for (const o of egroup) {
@@ -3089,11 +2896,10 @@ function startBlockDrag(e) {
       for (const o of egroup) {
         const o0 = eorig.get(o.id), L0 = o0.end - o0.start, L = edge === "l" ? L0 - d : L0 + d;
         if (edge === "l") o.start = r3(o0.start + d); else o.end = r3(o0.end + d);
-        if (o.kind === "video") { o.speed = r3(clamp((L0 * o0.speed) / Math.max(1e-6, L), 0.05, 16)); o.end = r3(o.start + (L0 * o0.speed) / o.speed); } // 使う所はそのまま、速さで長さを合わせる
+        if (o.kind === "video") { o.speed = r3(clamp((L0 * o0.speed) / Math.max(1e-6, L), 0.05, 16)); o.end = r3(o.start + (L0 * o0.speed) / o.speed); }
       }
       showStretch(ev, item);
     } else if (egroup) {
-      // まとめて長さを変える(どれも 0 秒より前・短すぎにはしない。動画は元の動画の頭より前に広げない)
       const v = (edge === "l" ? orig.start : orig.end) + dt;
       let d = v + snapShift([v], item, ev) - (edge === "l" ? orig.start : orig.end);
       for (const o of egroup) {
@@ -3113,7 +2919,6 @@ function startBlockDrag(e) {
         const v = orig.start + dt;
         let ns = clamp(v + snapShift([v], item, ev), 0, orig.end - MIN_LEN);
         if (item.kind === "video") {
-          // 動画の左端: 元の動画の使い始め(in)も一緒に動かす(中身はその場のまま、始めが削れる)。元の動画の頭より前には広げない
           const sp = spd(item);
           ns = Math.max(ns, orig.start - (orig.in || 0) / sp);
           item.in = r3(Math.max(0, (orig.in || 0) + (ns - orig.start) * sp));
@@ -3123,7 +2928,6 @@ function startBlockDrag(e) {
         const v = orig.end + dt;
         item.end = r3(Math.max(orig.start + MIN_LEN, v + snapShift([v], item, ev)));
       } else if (group) {
-        // まとめて動かす(いちばん前のレイヤーが 0 秒より前に出ないように)
         if (!st.gorig) st.gorig = new Map(group.map((o) => [o.id, [o.start, o.end]]));
         const minS = Math.min(...group.map((o) => st.gorig.get(o.id)[0]));
         let d = Math.max(-minS, dt);
@@ -3160,28 +2964,22 @@ function startBlockDrag(e) {
   refresh();
 }
 
-// 伸縮中は、今の速さ(%)と長さをプレビューの上に出す
 function showStretch(ev, item) {
   const h = $('[data-c="dhint"]');
   const len = st.sel?.type === "clip" ? lenOf(item) : st.sel?.type === "au" ? audioLen(item) : item.end - item.start;
   h.textContent = T("伸縮: 速さ {0}・長さ {1} 秒", pctOf(item), len.toFixed(2));
   h.classList.add("stretch");
 }
-// ---- ファイルのドラッグ&ドロップ(タイムライン: その場所に・「動画」の段ならつなげる、上の段なら重ねる / プレビュー: 置いた所に重ねる /
-// 何も入っていなければ 1 本目の動画)
 const VIDEO_EXT = /\.(mp4|webm|mov|mkv|avi|m4v|mpe?g|wmv|flv|ts)$/i;
 const AUDIO_EXT = /\.(mp3|wav|ogg|oga|opus|m4a|aac|flac|wma|aiff?)$/i;
 const fileKind = (f) => (/^audio\//.test(f.type) || AUDIO_EXT.test(f.name || "") ? "audio" : /^video\//.test(f.type) || VIDEO_EXT.test(f.name || "") ? "video" : /^image\//.test(f.type) ? "image" : isPdf(f) ? "pdf" : null);
 const hasFiles = (e) => [...(e.dataTransfer?.types || [])].includes("Files");
-// ドラッグ中のファイルの種類(名前は取れないので MIME で。わからないものは動画とみなす)
 function dragKinds(e) {
   const ks = [...(e.dataTransfer?.items || [])].filter((it) => it.kind === "file").map((it) => (/^image\//.test(it.type) || it.type === "application/pdf" ? "image" : /^audio\//.test(it.type) ? "audio" : "video"));
   return ks.length ? ks : ["video"];
 }
 function dropPlan(zone, e) {
   const kinds = dragKinds(e);
-  // 何も入っていないときは、動画はいちばん下の段の 1 本目に(画像だけなら、動画なしで重ねる: 透明な WebP・GIF を作るときなど)
-  // (第17版からの決まり: プレビューに置いたときも、何も無ければ 1 本目)
   if (!P().overlays.length && kinds.includes("video")) return { zone: "first", label: "1 本目の動画にする" };
   const tlT = () => Math.max(0, (e.clientX - $('[data-c="tlin"]').getBoundingClientRect().left - GUT) / st.pxs);
   const row0 = () => ($('[data-c="rows"]').querySelector('[data-row="ov0"]') || $('[data-c="rows"]').querySelector('[data-row="ov"][data-r="0"]')).getBoundingClientRect();
@@ -3230,9 +3028,25 @@ async function onDrop(zone, e) {
   const plan = dropPlan(zone, e);
   clearDrop();
   if (st.busy) return;
-  let files = [...(e.dataTransfer?.files || [])].map((f) => ({ f, kind: fileKind(f) })).filter((x) => x.kind);
+  const files = [...(e.dataTransfer?.files || [])].map((f) => ({ f, kind: fileKind(f) })).filter((x) => x.kind);
   if (!files.length) { ctx.notify("動画・画像・音声のファイルを入れてください", "error"); return; }
-  // PDF はページを画像にしてから(ページを選ぶ)
+  let pos = null;
+  if (plan.zone === "stage") {
+    const fr = $('[data-c="frame"]').getBoundingClientRect();
+    pos = { x: clamp((e.clientX - fr.left) / Math.max(1, fr.width), 0, 1), y: clamp((e.clientY - fr.top) / Math.max(1, fr.height), 0, 1) };
+  }
+  await insertFiles(files, plan, pos);
+}
+// pasted files (Ctrl+V): the first video starts the movie, sounds go to the sound row, the rest is put over the picture at the play position
+async function pasteFiles(list) {
+  const files = list.map((f) => ({ f, kind: fileKind(f) })).filter((x) => x.kind);
+  if (!files.length || st.busy) return false;
+  const plan = !P().overlays.length && files.some((x) => x.kind === "video") ? { zone: "first" }
+    : files.every((x) => x.kind === "audio") ? { zone: "audio", t: st.t } : { zone: "stage" };
+  await insertFiles(files, plan, null);
+  return true;
+}
+async function insertFiles(files, plan, pos) {
   if (files.some((x) => x.kind === "pdf")) {
     const out = [];
     for (const x of files) {
@@ -3244,22 +3058,16 @@ async function onDrop(zone, e) {
     if (!files.length) return;
   }
   if (plan.zone === "none") { ctx.notify(plan.label, "error"); return; }
-  let pos = null;
-  if (plan.zone === "stage") {
-    const fr = $('[data-c="frame"]').getBoundingClientRect();
-    pos = { x: clamp((e.clientX - fr.left) / Math.max(1, fr.width), 0, 1), y: clamp((e.clientY - fr.top) / Math.max(1, fr.height), 0, 1) };
-  }
-  // 何も入っていないときは動画を先に(画像はその上に重ねる)
   if (plan.zone === "first") files.sort((a, b) => (a.kind === "video" ? 0 : 1) - (b.kind === "video" ? 0 : 1));
   const busyEl = $('[data-c="busy"]');
   st.busy = true;
   busyEl.classList.add("on", "up");
   const before = snapshot();
   st.batch = true;
-  if (plan.zone === "tl" && plan.tg?.bottom) for (const o of P().overlays) o.row = rowOf(o) + 1; // いちばん下の新しい段に置く
+  if (plan.zone === "tl" && plan.tg?.bottom) for (const o of P().overlays) o.row = rowOf(o) + 1;
   const row = plan.zone === "tl" && plan.tg?.mode === "row" ? (plan.tg.bottom ? 0 : plan.tg.newRow ? rowCount() : plan.tg.r) : plan.zone === "first" ? 0 : null;
   const t0 = plan.zone === "tl" ? plan.tg.t : plan.zone === "audio" ? plan.t : plan.zone === "first" ? 0 : st.t;
-  let vt = t0; // 動画は続けて並べる
+  let vt = t0;
   let auT = t0;
   let seekTo = null;
   try {
@@ -3269,7 +3077,6 @@ async function onDrop(zone, e) {
       $('[data-c="busybar"]').style.width = `${Math.round((i / files.length) * 100)}%`;
       const v = await ctx.upload(f);
       if (plan.zone === "audio" || kind === "audio") {
-        // 音声の段へ順に並べる(動画なら音だけ)
         const a = await addAudioItem(v, auT);
         if (seekTo === null) seekTo = a.start;
         auT = r3(a.start + audioLen(a));
@@ -3299,16 +3106,13 @@ async function onDrop(zone, e) {
   }
 }
 
-// ---------------------------------------------------------------- 設定(右側)
 const num = (k, label, v, min, max, step, extra = "") => `<label class="fl">${label}<input type="number" data-k="${k}" value="${v}" min="${min}" max="${max}" step="${step}" ${extra}></label>`;
 const chk = (k, label, v, extra = "") => `<label class="ck"><input type="checkbox" data-k="${k}" ${v ? "checked" : ""} ${extra}><span>${label}</span></label>`;
-// 色分けしたまとまり(開け閉めは覚える)。cls: main 緑 / stk 橙 / bgs 青 / pos 紫 / key 水色 / kf 黄 / tr 桃 / au 黄緑
 const SEC_DEFAULT = { main: true, stk: true, bgs: true, pos: true, crop: true, au: true, key: false, kf: false, tr: false, lp: false, eg: false, mk: false, cl: false, ol: false };
 function sec(cls, title, body, forceOpen = false) {
   const open = forceOpen || (st.secOpen[cls] ?? SEC_DEFAULT[cls] ?? true);
   return `<details class="sec s-${cls}" data-sec="${cls}" ${open ? "open" : ""}><summary>${title}</summary><div class="sb">${body}</div></details>`;
 }
-// 100 倍して % で見せる値
 const PCT = new Set(["x", "y", "s", "w", "h", "size", "opacity", "colorA", "strokeWidth", "strokeGap", "tin.stagger", "tout.stagger", ...["visT", "visB", "visL", "visR", "visF"].flatMap((x) => [`tin.${x}`, `tout.${x}`]), "strokeDx", "strokeDy", "strokeAlpha", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius", "wrap", "volume", "key.tol", "key.soft", "loop.amt", "strokeBlur", "edge.size", "edge.amt", "speed", "block",
   "mask.size", "mask.x", "mask.y", "mask.radius", "mask.feather", "mask.pulseAmt", "mask.pitch", "mask.gap", "mask.odd", "mask.even", "mask.round",
   "mask.rodd", "mask.reven", "ol.w", "ol.t", "ol.b", "ol.l", "ol.r", "ol.blur", "ol.alpha", "ol.iw", "ol.ib", "ol.ia",
@@ -3318,7 +3122,6 @@ const FDEF = { colorA: 1, strokeWidth: 0.08, strokeGap: 0, "tin.stagger": 0.7, "
   bgRadius: 0, wrap: 0, align: "center", "loop.speed": 1, "loop.amt": 1, strokeBlur: 0, "edge.size": 0.15, "edge.amt": 1, block: 0.03, mosaic: "pixel", shape: "rect",
   ...Object.fromEntries(Object.entries(MASK_DEF).map(([k, v]) => [`mask.${k}`, v])), "ol.w": 0.01, "ol.blur": 0, "ol.color": "#ffffff", "ol.alpha": 1, "ol.iw": 0, "ol.ib": 0, "ol.ic": "#ffffff", "ol.ia": 1,
   fill: "#ffffff", fillA: 1, radius: 0.25, points: 5, pitch: 0.25, gap: 0.15, offX: 0, offY: 0, "mask.offX": 0, "mask.offY": 0, odd: 1, even: 1, rodd: 1, reven: 1, round: 0, stagger: false, strokeW: 0.01 };
-// 範囲(書いた値をこの中に収める。% の欄は 0〜1 の値で)
 const FRANGE = { x: [-1, 2], y: [-1, 2], s: [0.01, 8], w: [0.01, 4], h: [0.01, 4], size: [0.005, 1], rot: [-3600, 3600], opacity: [0, 1],
   colorA: [0, 1], strokeWidth: [0, 0.5], strokeGap: [-1, 1], strokeDx: [-1, 1], strokeDy: [-1, 1], strokeAlpha: [0, 1], bgAlpha: [0, 1], bgPadX: [0, 3], bgPadY: [0, 3], bgOffX: [-3, 3], bgOffY: [-3, 3],
   "tin.stagger": [0, 0.95], "tout.stagger": [0, 0.95], ...Object.fromEntries(["visT", "visB", "visL", "visR"].flatMap((x) => [[`tin.${x}`, [-0.5, 5]], [`tout.${x}`, [-0.5, 5]]])), "tin.visF": [0, 1], "tout.visF": [0, 1],
@@ -3335,12 +3138,10 @@ const TRANS_NAMES = { fade: "じんわり", dip_black: "暗転をはさむ", dip
   flicker: "チカッ(点滅しながら)", typing: "カタカタ(一文字ずつ)", blur: "ぼかし ⇄ 鮮明", swing: "くいっ(傾きから戻る)" };
 const TRANS_GROUPS = [["じわっと", ["fade", "dip_black", "dip_white", "blur"]], ["形で見せる", ["wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock"]],
   ["動いて入る・出る", ["slide_h", "slide_v", "drop", "bungee", "rise", "tumble", "drift", "stagger"]], ["大きさ・回転", ["zoom", "spin", "pop", "boing", "swing"]], ["光・文字", ["flicker", "typing"]]];
-// その効果で使えるチェック(左右反転・上下反転・効果反転)。第20版の動きは向き(dir)を選ぶ
 const TRANS_FLAGS = { wipe_h: ["flipH"], wipe_v: ["flipV"], slide_h: ["flipH"], slide_v: ["flipV"], clock: ["flipH"], spin: ["flipH", "rev"], zoom: ["rev"],
   split_h: ["rev"], split_v: ["rev"], iris_circle: ["rev"], iris_box: ["rev"], iris_diamond: ["rev"] };
 const DIR_TYPES = ["drop", "bungee", "rise", "tumble", "drift", "stagger"];
 const DIR_NAMES = { top: "上", bottom: "下", left: "左", right: "右" };
-// ずっと続ける動き(ループ)
 const LOOP_NAMES = { sway: "ゆらゆら", pendulum: "ふりこ", jiggle: "ぷるぷる", spin: "ぐるぐる", breeze: "なびく", hop: "ぴょこぴょこ", float: "ふわふわ", wave: "うねうね", shake: "ガタガタ",
   beat: "ドキドキ", breathe: "すーはー", blink: "ぴかぴか", flicker: "チカチカ", focus: "ぼんやり ⇄ くっきり" };
 const LOOP_GROUPS = [["回る・ゆれる", ["sway", "pendulum", "jiggle", "spin", "breeze"]], ["上下・左右に動く", ["hop", "float", "wave", "shake"]], ["大きさが変わる", ["beat", "breathe"]], ["光り方・ぼかし", ["blink", "flicker", "focus"]]];
@@ -3362,9 +3163,7 @@ function showVal(k, v) {
   if (typeof v === "boolean" || typeof v === "string" || v == null) return v ?? "";
   return PCT.has(k) ? r3(v * 100) : k === "rot" ? r3(v) : r3(v);
 }
-// 一文字ずつ動かす順番(同時 = 全部の文字が一緒に、それぞれの文字で動く)
 const ORDER_OPTS = [["fwd", "順番(前から)"], ["rev", "順番(後ろから)"], ["rand", "順番(ばらばら)"], ["sync", "同時"]];
-// 種類ごとの欄
 function transBox(s, which, title) {
   const tr = s[which];
   const flags = TRANS_FLAGS[tr?.type] || [];
@@ -3382,7 +3181,6 @@ function transBox(s, which, title) {
     } else if (!MOTION_IN.includes(tr.type) && tr.type !== "blur") {
       h += `<div class="row ckrow">${chk(`${which}.flipH`, "左右反転", tr.flipH, flags.includes("flipH") ? "" : "disabled")}${chk(`${which}.flipV`, "上下反転", tr.flipV, flags.includes("flipV") ? "" : "disabled")}${chk(`${which}.rev`, "効果反転(中から外 ⇄ 外から中)", tr.rev, flags.includes("rev") ? "" : "disabled")}</div>`;
     }
-    // 文字: 一文字ずつ動かす(ずらす割合・順番)
     if (isText && PER_CHAR.includes(tr.type)) {
       h += chk(`${which}.perChar`, "一文字ずつ動かす", tr.perChar, `title="${esc(T("文字を 1 文字ずつ、少しずつずらして動かします"))}"`);
       if (tr.perChar) {
@@ -3391,7 +3189,6 @@ function transBox(s, which, title) {
         if (ord !== "sync") h += num(`${which}.stagger`, "ずらす(%)", r3((tr.stagger ?? 0.7) * 100), 0, 95, 5, `title="${esc(T("長さのうち、文字ごとにずらすのに使う割合。大きいほど 1 文字ずつ順に動きます(0 = 全部の文字が同時)"))}"`);
       }
     }
-    // 見える範囲(レイヤーだけ): 止まる位置の枠を基準に、その範囲の中だけ見せる
     if (s.kind) {
       h += chk(`${which}.vis`, "見える範囲を決める", tr.vis, `title="${esc(T("止まる位置の枠を基準にした範囲の中だけを見せます(遠くから見えてしまうのを防ぎます)"))}"`);
       if (tr.vis) {
@@ -3401,12 +3198,10 @@ function transBox(s, which, title) {
           + num(`${which}.visF`, "見える範囲のぼかし(%)", r3((tr.visF ?? 0) * 100), 0, 100, 5, `title="${esc(T("範囲のふちから内側へ、だんだん透明にする幅(枠の短い辺に対しての %)"))}"`);
       }
     }
-    // ぼかしを重ねる(ワイプ + ぼかし など)
     if (tr.type !== "blur") h += chk(`${which}.blur`, "ぼかしも重ねる(入るときは ぼかし → 鮮明、出るときは 鮮明 → ぼかし)", tr.blur);
   }
   return `${h}</div>`;
 }
-// ふちのぼかし(止まっている間もずっと。画像・動画・つなげる動画)
 function edgeSec(s) {
   const e = s.edge || {};
   let h = `<label class="fl">方法<select data-k="edge.mode"><option value="">使わない</option>
@@ -3419,7 +3214,6 @@ function edgeSec(s) {
   h += `<div class="note">幅は短い辺に対しての %。「ふちを透明に」はまわりの段や背景になじみ、「外側だけぼかす」は外側をぼかして真ん中はくっきりのままです。</div>`;
   return sec("eg", `ふちのぼかし${e.mode ? " ●" : ""}`, h, !!e.mode && st.secOpen.eg !== false);
 }
-// 図形マスク: レイヤーの中を、選んだ形だけ見せる。形は回る / 揺れる・伸び縮みできる
 function maskSec(s) {
   const mk = s.mask || {};
   const on = SHAPE_KEYS.has(mk.shape) || mk.shape === "path";
@@ -3443,11 +3237,8 @@ function maskSec(s) {
     回す・大きさの動きは、表示している間ずっとくり返します(速さは 1 秒に何回か。回る速さをマイナスにすると左回り)。</div>`;
   return sec("mk", `図形マスク${on ? " ●" : ""}`, h, on && st.secOpen.mk !== false);
 }
-// タイル・水玉の並べ方
-// タイル・水玉の並べ方(pre: 欄のキーの前に付ける。図形マスクは "mask."、図形のレイヤーは "")
 function patFields(v, mk, pre = "mask.") {
   const [sz, sp, spy] = patSizeSpace(mk), r2 = (x) => Math.round(x * 100) / 100;
-  // 値のバー付きの欄(バーは使う所だけの範囲。数の欄はもっと広く打てる)
   const prow = (k, label, val, min, max, step, smin = min, smax = max) => `<label class="adjrow"><span>${esc(T(label))}</span><input type="range" data-k="${k}" min="${smin}" max="${smax}" step="${step}" value="${val}"><input type="number" data-k="${k}" value="${val}" min="${min}" max="${max}" step="${step}"></label>`;
   return `${prow(`${pre}psize`, "大きさ(%)", r2(sz * 100), 0.1, 100, 0.01, 0.1, 30)}${prow(`${pre}pspace`, "横の間隔(%)", r2(sp * 100), -50, 500, 0.01, -50, 100)}${prow(`${pre}pspacey`, "縦の間隔(%)", r2(spy * 100), -50, 500, 0.01, -50, 100)}
     ${prow(`${pre}offX`, "横にずらす(%)", r3((mk.offX ?? 0) * 100), -100, 100, 1)}${prow(`${pre}offY`, "縦にずらす(%)", r3((mk.offY ?? 0) * 100), -100, 100, 1)}
@@ -3457,7 +3248,6 @@ function patFields(v, mk, pre = "mask.") {
     ${chk(`${pre}stagger`, "一行おきに半分ずらす", !!mk.stagger)}
     <div class="note">大きさ・間隔は形の短い辺に対しての %。間隔をマイナスにすると、となりと重なります(斜めのすき間も埋まります)。「大きさを変える条件」は、上から w 番目の段から x 段おき、その段の左から y 番目から z つおきの物の大きさを変えます(0 おきは毎回。0% で無し)。条件はいくつでも足せて、後の条件が優先です。図形マスクの「回す」「大きさの動き」は、並べた 1 つずつが動きます。</div>`;
 }
-// 図形のレイヤーの形・色
 function shapeMainHtml(s) {
   const v = (k) => showVal(k, fieldVal(s, k));
   const opts = [...SHAPES, ["path", "パス"]];
@@ -3473,9 +3263,6 @@ function shapeMainHtml(s) {
   h += `<div class="note">マスクに使うときは、見せたい動画・画像をこの図形のすぐ上の段に置き、その動画・画像の「下のレイヤーで切り抜く」を使います(「下のレイヤーはマスクにだけ使う」で図形は表示しない)。線の太さは画面の高さに対しての %。</div>`;
   return h;
 }
-// ふち取り(画像・動画): 不透明な所のまわりに縁を付ける
-// 時刻 tl(始まりからの秒)の補正。補正の入ったキーフレームがあれば、その間をなめらかにつなぐ(書き出し adjust.adj_at と同じ)
-// 補正を使わない(adjOff)ときは null(値は残す)。欄に出す値は adjRaw
 function adjAt(it, tl) { return it?.adjOff ? null : adjRaw(it, tl); }
 function adjRaw(it, tl) {
   const ks = (it.kf || []).filter((k) => k.adj).sort((a, b) => a.t - b.t);
@@ -3488,17 +3275,14 @@ function adjRaw(it, tl) {
   return lerpAdj(a.adj, b.adj, easeF((tl - a.t) / Math.max(1e-6, b.t - a.t), it.kfEase || "smooth"));
 }
 const adjKfOn = (it) => !!it?.kf?.some((k) => k.adj);
-// 欄に出す補正: キーフレームがあれば再生位置の値(変えるとそのキーフレームに入る)
 function adjView(s, type = st.sel?.type) {
   if (!s?.kf?.length) return s;
   return { adj: adjRaw(s, clamp(st.t - selStart(s, type), 0, selLen(s, type))), adjBase: s.adjBase, adjName: s.adjName, adjK: s.adjK, adjOff: s.adjOff, asel: s.asel };
 }
-// 色・明るさの補正(ワンボタンの自動補正と、閉じてある詳細設定)
 function adjSec(s) {
   const kfn = s.kf?.length ? `<div class="note kfnote">${T("◆ キーフレームがあります。補正を変えると再生位置({0})のキーフレームに入り、キーフレームの間でなめらかに変わります。", fmt(st.t))}</div>` : "";
   return sec("adj", `色・明るさの補正${adjOn(s.adj) || adjKfOn(s) ? " ●" : ""}`, kfn + adjPanelHtml(adjView(s), { open: !!st.adjOpen }), st.secOpen.adj !== false);
 }
-// 補正を掛けるもの(選んでいる、つなげる動画・画像・動画のレイヤー)
 const adjSel = () => { const s = st.sel?.type === "clip" || (st.sel?.type === "ov" && ["image", "video"].includes(findSel()?.kind)) ? findSel() : null; return s || null; };
 function olSec(s) {
   const ol = s.ol || {}, on = !!ol.on;
@@ -3515,7 +3299,6 @@ function olSec(s) {
   h += `<div class="note">レイヤーの不透明な部分(色で抜いた・図形マスクの後の形)のまわりに縁を付けます。上下左右で太さを変えられます。内側は、ふちから内側へ付けます(絵の上に重なります。0 で無し)。太さ・ぼかしは画面の高さに対しての %。</div>`;
   return sec("ol", `ふち取り${on ? " ●" : ""}`, h, on && st.secOpen.ol !== false);
 }
-// 下のレイヤーで切り抜く(画像・動画)。その時刻に見えている、すぐ下のレイヤーの透明でない所を使う
 function clipSec(s) {
   const on = s.clip === "in" || s.clip === "out";
   const opt = (v, n) => `<option value="${v}" ${(s.clip || "") === v ? "selected" : ""}>${n}</option>`;
@@ -3525,7 +3308,6 @@ function clipSec(s) {
     <div class="note">その時刻に見えている、すぐ下のレイヤー(画像・動画・文字。下のレイヤーも「下のレイヤーで切り抜く」なら、さらに下)の透明でない所を使います。下のレイヤーを動かすと、抜く形も動きます。</div>`;
   return sec("cl", `下のレイヤーで切り抜く${on ? " ●" : ""}`, h, on && st.secOpen.cl !== false);
 }
-// ずっと続ける動き(表示している間くり返す)
 function loopSec(s) {
   const lp = s.loop || {};
   const groups = LOOP_GROUPS.map(([g, ts]) => `<optgroup label="${esc(T(g))}">${ts.map((t) => `<option value="${t}" ${lp.type === t ? "selected" : ""}>${esc(T(LOOP_NAMES[t]))}</option>`).join("")}</optgroup>`).join("");
@@ -3551,7 +3333,6 @@ function transSec(s) {
   return sec("tr", `トランジション(入る・出る)${used ? " ●" : ""}`, `${transBox(s, "tin", "入るとき")}${transBox(s, "tout", "出るとき")}
     <div class="note">左右反転・上下反転は、ワイプ・すべり込みなどの向きを逆にします。効果反転は、アイリス・スプリット・ズームの「中から外」と「外から中」を入れ替えます(その効果で使えないチェックは押せません)。</div>`, false);
 }
-// キーフレームの一覧(入力中でも、ここだけ書き換える)
 function kfListHtml(s, type) {
   const kf = s.kf || [];
   const keys = AKEYS[kindKey(type, s)];
@@ -3607,7 +3388,6 @@ function posSec(s, type, extra = "") {
   else h += `${num("w", "幅(%)", r3(a.w * 100), 1, 400, 0.5)}${num("h", "高さ(%)", r3(a.h * 100), 1, 400, 0.5)}${s.kind === "mosaic" || s.kind === "shape" ? "" : chk("keepAspect", "縦横比を保つ", s.keepAspect !== false)}`;
   h += `${num("rot", "回転(度)", r3(a.rot), -3600, 3600, 1)}${num("opacity", "不透明度(%)", r3(a.opacity * 100), 0, 100, 1)}`;
   if (type === "ov") h += `<label class="fl" title="${esc(T("下のレイヤー・動画との重ね方(乗算・スクリーンなど)"))}">${esc(T("合成"))}<select data-k="blend">${blendOptions(blendOf(s))}</select></label>`;
-  // 動画・画像のレイヤーも、真ん中・画面に収まる大きさに戻せる(第19版の「つなげる動画」と同じ。第27版でレイヤーにも)
   if (type === "ov" && ["video", "image"].includes(s.kind)) h += `<div class="row" style="margin-top:6px"><button data-a="resetpos" title="真ん中・画面に収まる大きさ・回転なし・不透明に戻します(キーフレームも消えます)">↺ 元に戻す</button></div>`;
   if (type === "clip") h += `<div class="row" style="margin-top:6px"><button data-a="resetpos" title="真ん中・元の大きさ・回転なし・不透明に戻します(キーフレームも消えます)">↺ 元に戻す</button></div>
     <div class="note">プレビューの上でドラッグして動かし、右下の■で大きさを変えられます。小さくすると、書き出しの背景(黒・白・透明)が見えます。</div>`;
@@ -3633,7 +3413,7 @@ function renderInspector() {
   markTools();
   const pl = st.pathDraw ? pathLayer() : null;
   if (st.pathDraw && !pl) { box.innerHTML = pathPanelHtml(); delete box.dataset.for; return; }
-  const ph = st.pathDraw ? pathPanelHtml() : ""; // パスの欄の下に、選んだ画像・動画の欄も出す(色・明るさの補正など)
+  const ph = st.pathDraw ? pathPanelHtml() : "";
   const s = findSel();
   if (!s) {
     box.innerHTML = `<h4>選んだもの</h4><div class="note">タイムラインの動画・文字・画像・音声を押すと、ここで細かく変えられます。</div>`;
@@ -3643,7 +3423,6 @@ function renderInspector() {
   }
   const type = st.sel.type;
   if (box.contains(document.activeElement) && box.dataset.for === `${type}${s.id}${ph ? "p" : ""}`) {
-    // 入力中は書き換えない(値だけ合わせる)。色・明るさの補正の欄も、値・ボタン・強さを今の状態に合わせる(元に戻したときも表示がずれないように)
     for (const el of box.querySelectorAll("[data-k]")) if (el !== document.activeElement) setField(el, s);
     const as = box.querySelector('[data-sec="adj"]');
     if (as && adjSel() === s) syncAdjAll(as, adjView(s), !st.adjBefore);
@@ -3676,7 +3455,6 @@ function renderInspector() {
       ${chk("mute", "無音にする(ミュート)", s.mute)}
       <div class="note">音声が全部無音(またはミュート)なら、音の無いファイルで書き出します。</div>
       ${num("fadeIn", "フェードイン(秒)", r3(s.fadeIn || 0), 0, 600, 0.1)}${num("fadeOut", "フェードアウト(秒)", r3(s.fadeOut || 0), 0, 600, 0.1)}`);
-    // 音量の動き(キーフレーム): 画像・文字の「動き(キーフレーム)」と同じ形
     h += sec("kf", `音量の動き(キーフレーム)<span data-kfn>${vk.length ? ` ◆${vk.length}` : ""}</span>`, `<div class="note">再生位置に、今の音量を「◆ 記録」します。時刻を変えてもう一つ記録すると、その間で音量が変わります。
       キーフレームがあるときは、上の「音量」を変えると、再生位置のキーフレームに入ります(無ければ作ります)。タイムラインの音声の段に、黄色い線で出ます。</div>
       <div class="row" style="margin-top:4px"><button data-a="vkadd">◆ 再生位置に記録</button><button data-a="vkclear" ${vk.length ? "" : "disabled"}>すべて消す</button></div>
@@ -3731,16 +3509,16 @@ function renderInspector() {
     }
     h += posSec(s, type, timeRows(s)) + adjSec(s) + edgeSec(s) + maskSec(s) + clipSec(s) + olSec(s) + keySec(s, type) + kfSec(s, type) + transSec(s) + loopSec(s);
   }
-  if (type === "ov" && s.gid) h = h.replace("</h4>", `</h4>${grpSec(s)}`); // グループの動き
+  if (type === "ov" && s.gid) h = h.replace("</h4>", `</h4>${grpSec(s)}`);
   box.innerHTML = ph + h;
   for (const d of box.querySelectorAll("details.sec")) d.addEventListener("toggle", () => { st.secOpen[d.dataset.sec] = d.open; });
-  st.secs?.side.apply(); // 見出しを作り直したので、折りたたみのつまみを付け直す
+  st.secs?.side.apply();
   st.secs?.insp.rerendered();
   updateMeter();
 }
 function setField(el, s) {
   const k = el.dataset.k;
-  if (el.dataset.f !== undefined) return; // 大きさを変える条件の欄は、作り直すときだけ
+  if (el.dataset.f !== undefined) return;
   if (/^crop\d$/.test(k)) el.value = (s.crop || (st.sel?.type === "ov" ? [0, 0, s.vw || 16, s.vh || 9] : [0, 0, s.w, s.h]))[Number(k[4])];
   else if (k === "font") el.value = s.font || "";
   else if (k.startsWith("grp.")) { const [, which, f] = k.split("."), x = P().groups?.[s.gid]?.[which] || { order: "fwd", stagger: 0.7 }; el.value = f === "order" ? x.order || "fwd" : r3((x.stagger ?? 0.7) * 100); }
@@ -3752,10 +3530,8 @@ function setField(el, s) {
     else el.value = showVal(k, v);
   }
 }
-// 値を入れる(a.b は入れ子)。入れたら true
 function applyField(s, type, k, el) {
   if (k === "vkEase") { s.vkEase = el.value === "linear" ? "linear" : "smooth"; return true; }
-  // グループの動き(入る・出るときの順番・ずらす)
   if (k.startsWith("grp.")) {
     if (!s.gid) return false;
     const [, which, f] = k.split("."), g = ((P().groups ||= {})[s.gid] ||= {}), x = (g[which] = { order: "fwd", stagger: 0.7, ...(g[which] || {}) });
@@ -3763,7 +3539,6 @@ function applyField(s, type, k, el) {
     else { const n = Number(el.value); if (el.value === "" || Number.isNaN(n)) return false; x.stagger = clamp(n, 0, 95) / 100; }
     return true;
   }
-  // 並べる形の大きさ・間隔(保存は pitch・gap)
   if (/^(mask\.)?p(size|space|spacey)$/.test(k)) {
     const n = Number(el.value);
     if (el.value === "" || Number.isNaN(n)) return false;
@@ -3781,10 +3556,10 @@ function applyField(s, type, k, el) {
     cr[0] = clamp(cr[0], 0, IW - 16); cr[1] = clamp(cr[1], 0, IH - 16);
     cr[2] = clamp(cr[2], 16, IW - cr[0]); cr[3] = clamp(cr[3], 16, IH - cr[1]);
     s.crop = cr;
-    if (type === "ov" && !st.cropMode) { // 指定中は「✂ この範囲で切り取る」で合わせる
+    if (type === "ov" && !st.cropMode) {
       const full = Math.abs((s.w || 0) - 1) < 0.02 && Math.abs((s.h || 0) - 1) < 0.02;
       cropAspect(s);
-      if (full) fitFirst(s); // 画面いっぱいの動画なら、書き出す大きさも合わせる
+      if (full) fitFirst(s);
     }
     return true;
   }
@@ -3807,18 +3582,18 @@ function applyField(s, type, k, el) {
   if (k === "mask.shape") {
     const was = s.mask?.shape;
     s.mask = SHAPE_KEYS.has(el.value) || (el.value === "path" && s.mask?.pts?.length) ? { ...MASK_DEF, ...(s.mask || {}), shape: el.value } : null;
-    if (s.mask && PATTERNS.has(el.value) && !PATTERNS.has(was)) s.mask.fit = "fill"; // 並べる形はレイヤーいっぱいに
+    if (s.mask && PATTERNS.has(el.value) && !PATTERNS.has(was)) s.mask.fit = "fill";
     if (s.mask) st.secOpen.mk = true;
     return true;
   }
-  if (k === "rules" || k === "mask.rules") { // 大きさを変える条件の 1 つの値
+  if (k === "rules" || k === "mask.rules") {
     if (el.value === "") return false;
     const tgt = k === "rules" ? s : s.mask || {};
     const rules = setRule(tgt.rules, Number(el.dataset.i), Number(el.dataset.f), el.value);
     if (k === "rules") s.rules = rules; else s.mask = { ...(s.mask || {}), rules };
     return true;
   }
-  if (/^ol\.[wtblr]$/.test(k)) { // ふち取りの太さ: まとめて / 上下左右
+  if (/^ol\.[wtblr]$/.test(k)) {
     let n = Number(el.value);
     if (el.value === "" || Number.isNaN(n)) return false;
     n = r3(clamp(n / 100, 0, 0.2));
@@ -3828,7 +3603,7 @@ function applyField(s, type, k, el) {
     delete s.ol.w;
     return true;
   }
-  if (k === "shape" && s.kind === "shape") { // 図形の形(パスにしたとき、まだ点が無ければ描き始める)
+  if (k === "shape" && s.kind === "shape") {
     s.shape = el.value;
     if (el.value === "path" && !s.pts?.length) setTimeout(() => startPathDraw(s.id), 0);
     return true;
@@ -3868,7 +3643,7 @@ function applyField(s, type, k, el) {
     return true;
   }
   if (type === "au") {
-    if (k === "volume" && s.vkf?.length) { setVolKey(s, n); return true; } // キーフレームがあれば、再生位置のキーフレームに入れる
+    if (k === "volume" && s.vkf?.length) { setVolKey(s, n); return true; }
     if (k === "start") s.start = r3(Math.max(0, n));
     else if (k === "in") s.in = r3(clamp(n, 0, s.out - MIN_LEN * spd(s)));
     else if (k === "out") s.out = r3(clamp(n, s.in + MIN_LEN * spd(s), s.dur || n));
@@ -3879,12 +3654,10 @@ function applyField(s, type, k, el) {
   else if (k === "end") s.end = r3(Math.max(s.start + MIN_LEN, n));
   else if (k === "in") s.in = r3(clamp(n, 0, Math.max(0, (s.dur || 0) - MIN_LEN)));
   else if (k === "speed" && s.kind === "video") {
-    // 速さを変えても、元の動画の同じ所を使う(遅くすると長く・速くすると短く。つなげる動画・音声と同じ)
     const src = (s.end - s.start) * spd(s);
     s.speed = n;
     s.end = r3(s.start + Math.max(MIN_LEN, src / spd(s)));
   } else put(n);
-  // 重ねる動画: 速さ・始めを変えたら、元の動画の終わりを超えないように
   if (s.kind === "video" && (k === "speed" || k === "in") && s.dur) {
     const maxLen = (s.dur - (s.in || 0)) / spd(s);
     if (s.end - s.start > maxLen) s.end = r3(s.start + Math.max(MIN_LEN, maxLen));
@@ -3901,18 +3674,15 @@ function onInspectorInput(e) {
   const type = st.sel.type;
   const before = snapshot();
   if (!applyField(s, type, k, el)) return;
-  // グループ: 入る・出る動きを変えたら、仲間も同じ動きに
   if (type === "ov" && s.gid && /^(tin|tout)\./.test(k)) { const w = k.split(".")[0]; for (const m of P().overlays) if (m !== s && m.gid === s.gid) { if (s[w]) m[w] = deep(s[w]); else delete m[w]; } }
   commit(before);
   if (type === "clip") st.cur = -1;
-  // 選ぶもの(効果・方法)を変えたら欄が増減するので作り直す
   const rebuild = (el.tagName === "SELECT" && (k === "key.mode" || k === "edge.mode" || k === "mosaic" || k === "shape" || k === "alt" || k === "mask.alt" || /\.type$/.test(k) || k === "mask.shape" || k === "mask.spin" || k === "mask.pulse")) || k === "ol.on" || /^(tin|tout|loop)\.(perChar|order|vis)$/.test(k) || /^grp\.(tin|tout)\.order$/.test(k);
   if (rebuild) delete $('[data-c="insp"]').dataset.for;
   refresh(!rebuild);
   if (!rebuild) syncKfList(s, type);
   if (type === "clip") seek(st.t);
 }
-// キーフレーム: 再生位置で記録・消す・移る
 function kfAction(a, s, i) {
   const type = st.sel.type;
   const s0 = selStart(s, type), len = selLen(s, type);
@@ -3922,7 +3692,7 @@ function kfAction(a, s, i) {
     const tl = r3(clamp(st.t - s0, 0, len));
     change(() => {
       const cur = curAnim(s, type);
-      const ad = (type === "clip" || ["image", "video"].includes(s.kind)) ? adjRaw(s, tl) : null; // 色・明るさの補正も記録する(使わない設定でも値は記録)
+      const ad = (type === "clip" || ["image", "video"].includes(s.kind)) ? adjRaw(s, tl) : null;
       s.kf = (s.kf || []).filter((k) => Math.abs(k.t - tl) >= 0.03);
       s.kf.push({ t: tl, ...cur, ...(adjOn(ad) || adjKfOn(s) ? { adj: { ...(ad || {}) } } : {}) });
       s.kf.sort((x, y) => x.t - y.t);
@@ -3933,7 +3703,6 @@ function kfAction(a, s, i) {
   if (a === "kfdel") {
     change(() => {
       const k = s.kf.splice(i, 1)[0];
-      // 最後の 1 つを消したら、その値をそのまま残す(レイヤーが飛ばないように)
       if (!s.kf.length && k) for (const x of AKEYS[kindKey(type, s)]) if (k[x] != null) s[x] = k[x];
     });
     return;
@@ -3943,7 +3712,6 @@ function kfAction(a, s, i) {
     change(() => { Object.assign(s, curAnim(s, type)); s.kf = []; });
   }
 }
-// ---- 文字のテンプレート(おすすめ ★ 12 と保存したもの)
 const STYLE_KEYS = ["font", "size", "color", "stroke", "strokeWidth", "strokeDx", "strokeDy", "strokeAlpha", "strokeBlur", "bg", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius"];
 let stylesLoading = null;
 function loadStyles(force = false) {
@@ -3952,7 +3720,7 @@ function loadStyles(force = false) {
     try {
       const r = await api.fetchApi("/cca_generator/videoedit/styles", { cache: "no-store" });
       if (r.ok) st.styles = await r.json();
-    } catch { /* 読めなくても文字は書ける */ }
+    } catch { }
     if (!st.styles) st.styles = { builtin: [], user: [], hidden: [] };
     if (ui?.classList.contains("open")) { delete $('[data-c="insp"]').dataset.for; renderInspector(); }
   })();
@@ -3977,7 +3745,6 @@ function applyTemplate(v) {
   if (!s || s.kind !== "text" || !it) { renderInspector(); return; }
   change(() => {
     const style = { ...it.style };
-    // テンプレートに無いものはふつうの値に戻す(前のテンプレートの影や帯が残らないように)
     Object.assign(s, STYLE_RESET, style);
     if (style.size != null && s.kf?.length) for (const k of s.kf) k.size = style.size;
   });
@@ -4018,7 +3785,6 @@ async function templateAction(a, btn) {
   delete $('[data-c="insp"]').dataset.for;
   renderInspector();
 }
-// スポイト: プレビューを押した所の色を、抜く色にする
 function eyedropAt(e) {
   const s = findSel();
   st.eyedrop = false;
@@ -4070,7 +3836,7 @@ function onInspectorAction(e) {
   });
   else if (a === "fitcrop") change(() => { fitFirst(s); });
   else if (a === "redrawpath") startPathDraw(s.id);
-  else if (a === "ruleadd" || a === "ruledel") { // 大きさを変える条件を足す / 消す
+  else if (a === "ruleadd" || a === "ruledel") {
     const pre = btn.dataset.pre || "", i = Number(btn.dataset.i ?? -1);
     change(() => {
       const tgt = pre ? s.mask || {} : s;
@@ -4099,7 +3865,6 @@ function onInspectorAction(e) {
   refresh();
   if (type === "clip") seek(st.t);
 }
-// 切り取りの指定: その動画の所へ移る
 function seekToSel() {
   if (st.sel?.type === "ov") {
     const o = findSel();
@@ -4113,10 +3878,9 @@ function seekToSel() {
   else placeMain();
 }
 
-// ---------------------------------------------------------------- 表示を合わせる
 function refresh(keepInspector = false) {
   const vids = P().overlays.filter((o) => o.kind === "video").sort((a, b) => a.start - b.start);
-  const has = P().overlays.length > 0; // 動画が無くても、文字・画像だけ(透明な WebP・GIF など)を書き出せる
+  const has = P().overlays.length > 0;
   $('[data-c="empty"]').style.display = has ? "none" : "";
   $('[data-c="name"]').textContent = has ? `${vids.length ? `${vids[0].name}${vids.length > 1 ? ` + ${vids.length - 1}` : ""}` : T("文字・画像だけ")}${st.dirty ? " *" : ""}` : "";
   $('[data-c="undo"]').disabled = !st.undo.length;
@@ -4128,7 +3892,7 @@ function refresh(keepInspector = false) {
   $('[data-c="split"]').disabled = !has && !(P().audios || []).length;
   $('[data-c="del"]').disabled = !st.sel;
   $('[data-c="dup"]').disabled = !st.sel;
-  { // ロック: 選んでいるものが全部ロック中なら「ロック解除」
+  {
     const ls = selItems(), on = ls.length > 0 && ls.every((x) => x.locked), lk = $('[data-c="lock"]');
     lk.disabled = !ls.length;
     lk.textContent = T(on ? "ロック解除" : "ロック");
@@ -4149,18 +3913,15 @@ function refresh(keepInspector = false) {
   renderOverlays();
 }
 
-// ---------------------------------------------------------------- フォント(文字ごとに選ぶ・Google Fonts から入れる)
 let fontsLoading = null;
-// 画像編集からも同じフォントを使う(fontApi)。読み込めた・入れたときに知らせる
 const fontListeners = new Set();
 let fontCtx = null;
 const fontNote = (...a) => (ctx || fontCtx)?.notify?.(...a);
 const vopen = () => !!ui?.classList.contains("open");
 function fontChanged(info) {
   if (vopen()) renderOverlays();
-  for (const fn of fontListeners) { try { fn(info || {}); } catch { /* 知らせる先の失敗は無視 */ } }
+  for (const fn of fontListeners) { try { fn(info || {}); } catch { } }
 }
-// 読み込み中・読み込み済みならそれを使う(st.fonts は空にしない。空にすると読み込みを待つ描き直しが止まらなくなる)
 function loadFonts(refresh = false) {
   if (fontsLoading && !refresh) return fontsLoading;
   fontsLoading = (async () => {
@@ -4198,7 +3959,6 @@ function fontOptions(cur) {
   h += grp("この PC のフォント(英数字など)", fs.filter((f) => f.source === "system" && !f.ja));
   return h;
 }
-// プレビューの文字に、書き出しと同じフォントを使う(.ttf・.otf はファイルを読み込む。.ttc は名前で指定)
 function fontCss(key) {
   const f = key && st.fonts?.find((x) => x.key === key);
   if (!f) return { fontFamily: "", fontWeight: "", fontStyle: "" };
@@ -4214,7 +3974,6 @@ function fontCss(key) {
   }
   return { fontFamily: `"${f.family}", sans-serif`, fontWeight: String(f.weight || 400), fontStyle: f.italic ? "italic" : "normal" };
 }
-// フォントを選ぶ欄の見本: el にそのフォントを付ける(ファイルのフォントは読み込みが終わったら付け直す)。値が空なら標準のフォント
 function fontPreview(key, el) {
   const k = key || st.fontDefault?.key || "";
   const put = () => { const c = fontCss(k); Object.assign(el.style, { fontFamily: c.fontFamily || "", fontWeight: c.fontWeight || "", fontStyle: c.fontStyle || "" }); };
@@ -4223,9 +3982,8 @@ function fontPreview(key, el) {
   if (face && !face.ok && face.p) face.p.then(put);
 }
 setFontPreview(fontPreview);
-// Google Fonts から入れる(一覧はサーバーが fonts.google.com から読む。見本はブラウザが必要な文字だけ読む)
 async function openGoogleFonts() {
-  css(); // 画像編集から開いたとき(動画編集をまだ開いていないとき)も、この画面の見た目を読み込む
+  css();
   let m = document.getElementById("cca-gfont");
   if (!m) { m = document.createElement("div"); m.id = "cca-gfont"; document.body.appendChild(m); }
   m.innerHTML = `<div class="pb"><div class="ph2"><b>Google Fonts から追加</b><input data-f placeholder="絞り込み(名前)">
@@ -4281,8 +4039,7 @@ async function openGoogleFonts() {
       const j = await r.json().catch(() => ({}));
       if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
       await loadFonts(true);
-      await loadMedia(); // 日本語のフォントが無かったときは、これが標準になる
-      // 選んでいる文字に使う(太字があれば太字)
+      await loadMedia();
       const got = j.fonts || [];
       const pickF = got.find((f) => f.weight === 700) || got[0];
       if (vopen()) {
@@ -4304,7 +4061,6 @@ async function openGoogleFonts() {
   m.querySelector("[data-f]").focus();
 }
 
-// 文字を重ねるのに日本語のフォントが無いときの案内(生成パネルの「見つかりません」と同じ箱)
 const FONT_LINKS = [
   { kind: "source", label: "Noto Sans JP(Google Fonts)", url: "https://fonts.google.com/noto/specimen/Noto+Sans+JP" },
   { kind: "search", label: "Google", url: `https://www.google.com/search?q=${encodeURIComponent("日本語 フォント ttf 無料")}` },
@@ -4314,7 +4070,7 @@ function renderFontGuide() {
   const needFont = P().overlays.some((o) => o.kind === "text" && !o.font);
   fw.hidden = !needFont || !!st.media.font;
   if (fw.hidden) { fw._key = null; return; }
-  if (fw._key === st.media.font_dir) return; // 開いた・閉じたをそのままにする
+  if (fw._key === st.media.font_dir) return;
   fw._key = st.media.font_dir;
   const why = "字幕などの文字を書き出すのに使います。Windows(メイリオ・游ゴシック)や Mac(ヒラギノ)には最初から入っているので、見つからないときだけ入れてください。";
   if (!ctx.guideBox) {
@@ -4340,14 +4096,13 @@ function renderFontGuide() {
   };
 }
 
-// ---------------------------------------------------------------- 選ぶ(動画・画像)
-let mediaBusy = 0, mediaLoaded = false; // 一覧を読み込んでいる間は「読み込み中です」を出す
+let mediaBusy = 0, mediaLoaded = false;
 async function loadMedia() {
   mediaBusy++;
   try {
     const r = await api.fetchApi("/cca_generator/videoedit/media", { cache: "no-store" });
     if (r.ok) { st.media = await r.json(); mediaLoaded = true; }
-  } catch { /* 一覧が取れなくてもアップロードはできる */ }
+  } catch { }
   finally { mediaBusy--; }
 }
 function pick(kind) {
@@ -4366,7 +4121,6 @@ function pick(kind) {
       <div class="ls" data-ls></div></div>`;
     const ls = m.querySelector("[data-ls]");
     let loading = false;
-    // カーソルを乗せた項目の絵を、カーソルの横に重ねて出す(画像・動画。音声は出さない)
     hoverPreview(ls, ".it", (it) => (kind === "audio" ? "" : it.dataset.v));
     const fill = (q) => {
       if (loading) { ls.innerHTML = `<div class="note" style="padding:8px">${esc(T("読み込み中です"))}</div>`; return; }
@@ -4374,7 +4128,7 @@ function pick(kind) {
       ls.innerHTML = items.length ? items.map((v) => `<div class="it" data-v="${esc(v)}">${esc(v)}</div>`).join("")
         : `<div class="note" style="padding:8px">一致するものがありません</div>`;
     };
-    const reload = async () => { // 一覧を読み直す間は「読み込み中です」を出す
+    const reload = async () => {
       loading = true; fill("");
       try { await loadMedia(); } finally { loading = false; }
       list = listOf(); fill(m.querySelector("[data-f]").value);
@@ -4383,7 +4137,7 @@ function pick(kind) {
     const done = (v) => { hidePreview(); m.classList.remove("open"); resolve(v); };
     m.querySelector("[data-f]").oninput = (e) => fill(e.target.value);
     m.querySelector("[data-x]").onclick = () => done(null);
-    m.querySelector("[data-rf]").onclick = async (e) => { // 最新の一覧に
+    m.querySelector("[data-rf]").onclick = async (e) => {
       const b = e.currentTarget;
       b.disabled = true;
       try { await reload(); } finally { b.disabled = false; }
@@ -4397,7 +4151,7 @@ function pick(kind) {
         let f = input.files?.[0];
         if (!f) return;
         try {
-          if (kind === "image" && isPdf(f)) { f = (await pdfToImages(f, { single: true }))[0]; if (!f) return; } // PDF は 1 ページ選んで画像に
+          if (kind === "image" && isPdf(f)) { f = (await pdfToImages(f, { single: true }))[0]; if (!f) return; }
           const v = await ctx.upload(f); await loadMedia(); done(v);
         }
         catch (err) { ctx.notify(`挿入できませんでした: ${err.message}`, "error"); }
@@ -4410,26 +4164,23 @@ function pick(kind) {
   });
 }
 
-// ---------------------------------------------------------------- 書き出し
 function projectJson() {
   const p = P(), gm = groupMap();
   const ex = p.export || {};
   const pre = ctx?.outPrefix?.();
   return JSON.stringify({
     size: p.size, fps: p.fps, bg: p.bg || "black", format: p.format || "mp4",
-    out_prefix: pre ?? undefined, // 生成パネルの「動画の保存先」のフォルダに書き出す
+    out_prefix: pre ?? undefined,
     export: { fps: Number(ex.fps) || 0, loop: Number(ex.loop) || 0, quality: Number(ex.quality) || 85, lossless: !!ex.lossless },
     clips: p.clips.map((c) => ({ src: c.src, in: c.in, out: c.out, crop: c.crop, speed: spd(c), x: c.x, y: c.y, s: c.s, rot: c.rot, opacity: c.opacity,
       kf: c.kf?.length ? c.kf : undefined, kfEase: c.kfEase, tin: c.tin || undefined, tout: c.tout || undefined, key: c.key || undefined, loop: c.loop?.type ? c.loop : undefined,
       edge: c.edge?.mode ? c.edge : undefined, adj: c.adj || undefined, adjOff: c.adjOff || undefined, asel: c.asel || undefined })),
     overlays: orderedOverlays().map((x) => effOv(x, gm)).map(({ id, name, aspect, dur, fps, vw, vh, hasAudio, keepAspect, wm, gid, gi, ...o }) => {
       const out = { ...o, kf: o.kf?.length ? o.kf : undefined, loop: o.loop?.type ? o.loop : undefined };
-      // 折り返しは、画面で折り返したとおりの行を渡す(見たとおりに書き出す)
       const fil = o.kind === "text" && Number(o.wrap) > 0 ? st.ovEls.get(id)?.querySelector(".tfil") : null;
       if (fil) out.wrapped = textLinesOf(o, fil, frameRect()).join("\n");
       return out;
     }),
-    // 音声の段(つながっている音声は、動画の今の置く所・使う所・速さで)
     audios: (p.audios || []).map((a) => {
       const v = audioView(a);
       return { src: a.src, start: r3(v.start), in: r3(v.in), out: r3(v.out), speed: v.speed, volume: a.volume ?? 1, mute: !!a.mute,
@@ -4438,7 +4189,6 @@ function projectJson() {
   });
 }
 const FMT_LABEL = { mp4: "MP4", webm: "WebM", webp: "WebP", gif: "GIF" };
-// 形式ごとの設定(画質・ロスレス・ループ・書き出す fps)と注意書き
 function renderExportOpts() {
   const p = P(), f = p.format || "mp4", ex = p.export || {};
   const box = $('[data-c="expopts"]');
@@ -4460,7 +4210,6 @@ function renderExportOpts() {
   if (f !== "mp4" && p.bg !== "transparent") notes.push("背景を「透明」にすると、動画を小さくした所や、背景を透明にした所が透けます。");
   $('[data-c="fmtnote"]').innerHTML = notes.map((n) => esc(T(n))).join("<br>");
 }
-// 透かし: 登録した画像を、最初から最後まで、いちばん手前に重ねる
 async function openWatermarkVideo(btn) {
   if (st.busy) return;
   pause();
@@ -4510,7 +4259,7 @@ async function exportVideo(btn) {
     if (!info) throw new Error("結果の動画が返ってきませんでした");
     if (!info.format) info.format = P().format || "mp4";
     st.dirty = false;
-    histSave(true); // 書き出した編集も、あとで直せるように残す
+    histSave(true);
     ctx.onSaved?.(info);
     ctx.notify(`書き出しました: ${info.path}`, "info", btn, { sticky: true, file: { filename: info.filename, subfolder: info.subfolder || "", type: info.type || "output" } });
   } catch (e) {
@@ -4530,8 +4279,6 @@ function onProgress(e) {
   $('[data-c="busytext"]').textContent = `書き出しています… ${d.value} / ${d.max} コマ(${Math.round(p * 100)}%)`;
 }
 
-// ---------------------------------------------------------------- 操作
-// 右の欄などに入ったままタイムラインを触ったら、欄から離れる(Ctrl+C / V などがタイムラインのレイヤーに効くように)
 function leaveField() {
   const a = document.activeElement;
   if (a && a !== ui && ui.contains(a)) a.blur();
@@ -4552,7 +4299,7 @@ function bind() {
   $('[data-c="add-image"]').onclick = guard(async () => { const v = await pick("image"); if (v) await addOverlay("image", v); });
   $('[data-c="add-video"]').onclick = guard(async () => { const v = await pick("video"); if (!v) return; if (P().overlays.length) await addOverlay("video", v); else await addClip(v); });
   $('[data-c="tool-sel"]').onclick = () => toSelectTool();
-  $('[data-c="tl"]').addEventListener("pointerdown", (e) => { // パスの間にタイムラインを押すと選択に変わる(画像・動画のレイヤーを押したときは、パスのまま、使う相手だけ切り替える)
+  $('[data-c="tl"]').addEventListener("pointerdown", (e) => {
     const pd = st.pathDraw, b = e.target.closest?.(".blk"), o = pd && b?.dataset.type === "ov" ? P().overlays.find((x) => x.id === Number(b.dataset.id)) : null;
     if (o && (o.kind === "image" || o.kind === "video")) { pd.target = o.id; setTimeout(() => { if (st.pathDraw) renderInspector(); }, 0); } else toSelectTool();
   }, true);
@@ -4566,7 +4313,6 @@ function bind() {
   $('[data-c="split"]').onclick = () => splitSel();
   $('[data-c="del"]').onclick = () => deleteSel();
   $('[data-c="lock"]').onclick = () => toggleLockSel();
-  // 透明の表示(画像編集と同じ設定)
   {
     const sel = $('[data-c="vbg"]'), col = $('[data-c="vbgc"]');
     const sync = () => { const v = viewBg(); sel.value = v.mode; col.value = v.color; col.hidden = v.mode !== "color"; };
@@ -4574,17 +4320,15 @@ function bind() {
     const put = () => { setViewBg({ mode: sel.value, color: col.value }); sync(); placeMain(); };
     sel.onchange = put; col.oninput = put;
   }
-  // スポイト: 色の欄の横に。EyeDropper が使えないブラウザでは、プレビューを押してその所の色を取る
   attachDroppers(ui, (put) => {
     if (st.playing) pause();
-    // 今の画面(動画・レイヤー)を 1 枚描いておき、そこから色を取る
     const r = frameRect(), frame = $('[data-c="frame"]');
     const snap = document.createElement("canvas");
     snap.width = Math.max(1, Math.round(r.fw)); snap.height = Math.max(1, Math.round(r.fh));
     const sg = snap.getContext("2d", { willReadFrequently: true });
     const bg = P().bg || "black";
     sg.fillStyle = bg === "white" ? "#fff" : "#000"; sg.fillRect(0, 0, snap.width, snap.height);
-    try { drawScene(sg, $('[data-c="ovl"]').children.length); } catch { /* 描けない物は飛ばす */ }
+    try { drawScene(sg, $('[data-c="ovl"]').children.length); } catch { }
     ctx.notify(T("プレビューの色を取りたい所を押してください(Esc でやめる)"), "info");
     pickColor(frame, (cx, cy, n) => {
       const fr = frame.getBoundingClientRect();
@@ -4592,7 +4336,6 @@ function bind() {
       try { return sg.getImageData(x - (n >> 1), y - (n >> 1), n, n).data; } catch { return null; }
     }, put);
   });
-  // プレビューとタイムラインの境目(上下にドラッグ。高さはこのブラウザに覚える)
   {
     const sp = $('[data-c="tlsplit"]'), tl = $('[data-c="tl"]'), KEY = "cca_generator.vedit.tlh";
     const apply = (h) => {
@@ -4601,7 +4344,7 @@ function bind() {
       tl.style.height = h == null ? "" : `${Math.round(clamp(h, 80, max))}px`;
       placeMain(); renderOverlays(); renderTimeline();
     };
-    try { const h = Number(localStorage.getItem(KEY)); if (h > 0) tl.style.height = `${h}px`; } catch { /* 覚えていなくても使える */ }
+    try { const h = Number(localStorage.getItem(KEY)); if (h > 0) tl.style.height = `${h}px`; } catch { }
     sp.addEventListener("pointerdown", (e) => {
       if (e.button !== 0) return;
       e.preventDefault();
@@ -4612,11 +4355,11 @@ function bind() {
       const up = () => {
         sp.removeEventListener("pointermove", move); sp.removeEventListener("pointerup", up); sp.removeEventListener("pointercancel", up);
         sp.classList.remove("on");
-        try { localStorage.setItem(KEY, String(tl.offsetHeight)); } catch { /* 覚えられなくても使える */ }
+        try { localStorage.setItem(KEY, String(tl.offsetHeight)); } catch { }
       };
       sp.addEventListener("pointermove", move); sp.addEventListener("pointerup", up); sp.addEventListener("pointercancel", up);
     });
-    sp.addEventListener("dblclick", () => { try { localStorage.removeItem(KEY); } catch { /* なくてもよい */ } apply(null); });
+    sp.addEventListener("dblclick", () => { try { localStorage.removeItem(KEY); } catch { } apply(null); });
   }
   $('[data-c="hide"]').onclick = () => toggleHideSel();
   $('[data-c="group"]').onclick = () => groupSelV(true);
@@ -4625,13 +4368,13 @@ function bind() {
   $('[data-c="snap"]').onclick = (e) => {
     st.snap = !st.snap;
     e.currentTarget.classList.toggle("on", st.snap);
-    try { localStorage.setItem("cca_generator.vedit.snap", st.snap ? "1" : "0"); } catch { /* 覚えられなくても使える */ }
+    try { localStorage.setItem("cca_generator.vedit.snap", st.snap ? "1" : "0"); } catch { }
   };
   try { st.snap = localStorage.getItem("cca_generator.vedit.snap") !== "0"; } catch { st.snap = true; }
   $('[data-c="stretch"]').onclick = (e) => {
     st.stretch = !st.stretch;
     e.currentTarget.classList.toggle("on", st.stretch);
-    try { localStorage.setItem("cca_generator.vedit.stretch", st.stretch ? "1" : "0"); } catch { /* 覚えられなくても使える */ }
+    try { localStorage.setItem("cca_generator.vedit.stretch", st.stretch ? "1" : "0"); } catch { }
   };
   try { st.stretch = localStorage.getItem("cca_generator.vedit.stretch") === "1"; } catch { st.stretch = false; }
   $('[data-c="stretch"]').classList.toggle("on", st.stretch);
@@ -4639,12 +4382,10 @@ function bind() {
   $('[data-c="fitfirst"]').onclick = () => change(() => fitFirst());
   bindFrameHl($('[data-sec="export"]'), "cca_generator.vedit.frame", (v) => {
     st.fhl = v;
-    // 強調表示: 書き出す範囲(.frame)の外側に線(中の絵には掛けない)
     $('[data-c="frame"]').style.boxShadow = v.on ? `0 0 0 ${v.w}px ${v.color}` : "";
     if (ui?.classList.contains("open") && P()) { placeMain(); renderOverlays(); }
   });
-  // 右の項目と、選んだレイヤーの欄の中の項目: 折りたたみ(いつでも)・並べ替え(「⇅ 並べ替え」のときだけ)
-  sideSplitter($(".main"), "vedit", $(".side")); // 右の欄の幅をドラッグで変える
+  sideSplitter($(".main"), "vedit", $(".side"));
   st.secs = { side: setupSections($(".side"), { name: "vedit" }), insp: setupSections($('[data-c="insp"]'), { name: "vedit.insp" }) };
   sectionEditBar($('[data-c="secbar"]'), [st.secs.side, st.secs.insp]);
   for (const k of ["w", "h", "fps"]) {
@@ -4672,7 +4413,6 @@ function bind() {
   expo.addEventListener("input", onExp);
   expo.addEventListener("change", (e) => { if (e.target.type === "checkbox") onExp(e); });
   const insp = $('[data-c="insp"]');
-  // 色・明るさの補正の欄(元に戻すは、ボタン 1 回・つまみを動かし終えるまでで 1 回)
   bindAdjPanel(insp, {
     get: () => { const s = adjSel(); return s ? adjView(s) : null; },
     apply: (fn, ph) => {
@@ -4681,7 +4421,6 @@ function bind() {
       if (s.locked) { lockedNotifyV(); return; }
       if (ph.start && !st.adjBefore) st.adjBefore = snapshot();
       if (s.kf?.length && !ph.item) {
-        // キーフレームがあるとき: 再生位置のキーフレーム(無ければ作る)の補正を変える(補正を使う / 使わないは、全体の設定)
         const type = st.sel.type, s0 = selStart(s, type), len = selLen(s, type), tl = r3(clamp(st.t - s0, 0, len));
         const v = adjView(s, type);
         fn(v);
@@ -4710,7 +4449,7 @@ function bind() {
   const ruler = $('[data-c="ruler"]');
   const seekAt = (e) => { const r = $('[data-c="tlin"]').getBoundingClientRect(); seek((e.clientX - r.left - GUT) / st.pxs); };
   ruler.addEventListener("pointerdown", (e) => {
-    e.preventDefault(); // ドラッグ中に文字が範囲選択されないように
+    e.preventDefault();
     window.getSelection?.()?.removeAllRanges();
     leaveField();
     if (st.playing) pause();
@@ -4720,27 +4459,24 @@ function bind() {
     window.addEventListener("pointermove", mv);
     window.addEventListener("pointerup", up);
   });
-  // ファイルのドラッグ&ドロップ。編集の画面のほかの所に落としても、ブラウザがファイルを開かないようにする
   for (const [zone, el] of [["stage", $('[data-c="stage"]')], ["tl", $('[data-c="tl"]')], ["other", ui]]) {
     el.addEventListener("dragover", (e) => onDragOver(zone, e));
     el.addEventListener("drop", (e) => onDrop(zone, e));
   }
   ui.addEventListener("dragleave", (e) => { if (!e.relatedTarget || !ui.contains(e.relatedTarget)) clearDrop(); });
   $('[data-c="rows"]').addEventListener("pointerdown", (e) => {
-    e.preventDefault(); // 段の上のドラッグでも文字を範囲選択しない
+    e.preventDefault();
     window.getSelection?.()?.removeAllRanges();
     leaveField();
     if (e.target.closest(".blk")) startBlockDrag(e);
     else { st.sel = null; st.cropMode = false; refresh(); }
   });
-  // スポイト中は、プレビューを押した所の色を取る(動かす・選ぶより先に)
   $('[data-c="stage"]').addEventListener("pointerdown", (e) => {
     if (!st.eyedrop) return;
     e.stopPropagation();
     e.preventDefault();
     eyedropAt(e);
   }, true);
-  // プレビューの拡大・移動
   const stage = $('[data-c="stage"]');
   stage.addEventListener("wheel", (e) => {
     if (!P().overlays.length) return;
@@ -4748,7 +4484,6 @@ function bind() {
     setZoom(st.vz.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY);
   }, { passive: false });
   stage.addEventListener("pointerdown", (e) => {
-    // 右ボタン・中ボタンのドラッグ(画像編集と同じ)、または拡大しているときに画面の外側(灰色の所)をドラッグで動かす。Alt は「吸い付かない」に使うので使わない
     const onBg = e.button === 0 && st.vz.z > 1.001 && !e.target.closest('[data-c="frame"], .ov, .crop, .wbox, button, input, select');
     if (!(e.button === 1 || e.button === 2 || onBg)) return;
     e.preventDefault();
@@ -4760,7 +4495,7 @@ function bind() {
     window.addEventListener("pointermove", move);
     window.addEventListener("pointerup", up);
   }, true);
-  stage.addEventListener("contextmenu", (e) => e.preventDefault()); // 右ボタンのドラッグで動かすので、メニューは出さない
+  stage.addEventListener("contextmenu", (e) => e.preventDefault());
   $('[data-c="zin"]').onclick = () => setZoom(st.vz.z * 1.25);
   $('[data-c="zout"]').onclick = () => setZoom(st.vz.z / 1.25);
   $('[data-c="zfit"]').onclick = () => setZoom(1);
@@ -4768,24 +4503,21 @@ function bind() {
     if (e.target.closest(".ov, .crop, .wbox")) return;
     if (st.sel?.type === "ov" || st.msel.length) { st.sel = null; st.msel = []; refresh(); }
   });
-  // この画面でコピーした印をクリップボードの文字に入れる(他でコピーした文字と区別するため)
   window.addEventListener("copy", (e) => {
     if (!ui?.classList.contains("open") || !clipMarkV || isField(e.target)) return;
     e.clipboardData.setData("text/plain", clipMarkV);
     e.preventDefault();
   }, true);
   window.addEventListener("cut", (e) => { if (ui?.classList.contains("open") && clipMarkV && !isField(e.target)) { e.clipboardData.setData("text/plain", clipMarkV); e.preventDefault(); } }, true);
-  // 貼り付け: クリップボードに(この画面の印でない)文字があれば、その内容の文字を置く。無ければこの画面でコピーしたものを貼る
   window.addEventListener("paste", (e) => {
     if (!ui?.classList.contains("open") || document.getElementById("cca-vpick")?.classList.contains("open") || isField(e.target)) return;
     clearTimeout(pasteTimer);
     e.preventDefault();
     e.stopPropagation();
     const txt = (e.clipboardData?.getData("text/plain") || "").replace(/\r\n?/g, "\n");
-    // クリップボードの画像は、重ねる画像として置く(この画面でコピーしたものが優先。画像編集と同じ)
-    const f = /^cca-(vedit|imgedit):/.test(txt) ? null : [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type));
-    if (f) {
-      (async () => { await addOverlay("image", await ctx.upload(f)); })().catch((err) => ctx.notify(`入れられませんでした: ${err.message}`, "error")).finally(refresh);
+    const fs = /^cca-(vedit|imgedit):/.test(txt) ? [] : [...(e.clipboardData?.files || [])].filter((x) => fileKind(x));
+    if (fs.length) {
+      pasteFiles(fs).catch((err) => ctx.notify(`入れられませんでした: ${err.message}`, "error"));
       return;
     }
     if (txt.trim() && !clipMarkV.startsWith("!") && !/^cca-(vedit|imgedit):/.test(txt)) { addOverlay("text", null, { text: txt.slice(0, 2000) }).catch((err) => ctx.notify(err.message, "error")); return; }
@@ -4793,20 +4525,19 @@ function bind() {
   }, true);
   window.addEventListener("keydown", (e) => {
     if (!ui?.classList.contains("open") || pdfKey(e) || document.getElementById("cca-vpick")?.classList.contains("open") || watermarkKey(e) || historyKey(e)) return;
-    if (selectKey(e)) return; // プルダウンを選んでいるときの上下キーなどは、プルダウンに渡す
+    if (selectKey(e)) return;
     e.stopPropagation();
     const t = e.target;
     const inField = t && ui.contains(t) && isField(t);
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
-    // パスを描いている間: Enter で閉じて完了・Backspace で最後の点を削除・Esc でやめる
     if (st.pathDraw && !inField && mod && (k === "z" || k === "y") && pathUndoRedoV(!(k === "z" && !e.shiftKey))) { e.preventDefault(); return; }
     if (st.pathDraw && !inField && ["Enter", "Escape", "Backspace", "Delete"].includes(e.key)) {
       e.preventDefault();
       const pd = st.pathDraw;
       if (e.key === "Enter") { if (pd.pts.length >= 3 && !pd.closed) { pathSnapV(); pd.closed = true; } }
       else if (e.key === "Escape") {
-        if (pd.pts.length || pd.extra?.length) { pathSnapV(); pd.pts = []; pd.closed = false; pd.extra = []; } // 点があればクリア、無ければやめる
+        if (pd.pts.length || pd.extra?.length) { pathSnapV(); pd.pts = []; pd.closed = false; pd.extra = []; }
         else endPathDraw();
       } else { pathSnapV(); pd.pts.pop(); if (!pd.pts.length) pd.closed = false; }
       renderPathCv();
@@ -4818,10 +4549,7 @@ function bind() {
       else close();
       return;
     }
-    // 一時保存(Ctrl+S。欄の中でも。ブラウザの「ページを保存」は出さない)
     if (mod && k === "s" && !e.shiftKey && !e.altKey) { e.preventDefault(); histSave(false, $('[data-c="hsave"]')); return; }
-    // 元に戻す・やり直す(Ctrl+Z / Ctrl+Y / Shift+Ctrl+Z。⌘ も)。文字を打つ欄で打った分があれば、まずその欄の中を戻す。
-    // 打っていない(または打った分を全部戻した)ときは、画面の「元に戻す」(数や選ぶ欄からも)
     const typed = inField && isTextField(t) && t.value !== (t._ccaStart ?? t.value);
     if (mod && (k === "z" || k === "y") && !typed) {
       e.preventDefault();
@@ -4834,10 +4562,10 @@ function bind() {
     if (mod && k === "c") { if (copySel()) { markClip(); e.preventDefault(); } }
     else if (mod && k === "x") { if (copySel(true)) { markClip(); e.preventDefault(); } }
     else if (mod && k === "g") { e.preventDefault(); groupSelV(!e.shiftKey); }
-    else if (mod && k === "v") { pasteTimer = setTimeout(pasteClip, 250); } // 貼り付けは paste イベントで(コピーした文字があれば文字を置く)。来なければこれで貼る
+    else if (mod && k === "v") { pasteTimer = setTimeout(pasteClip, 250); }
     else if (e.key === " ") { e.preventDefault(); st.playing ? pause() : play(); }
     else if (st.pathDraw?.sel?.some((j) => st.pathDraw.pts[j]) && ["ArrowLeft", "ArrowRight", "ArrowUp", "ArrowDown"].includes(e.key) && !mod) {
-      e.preventDefault(); // パスの選んだ点を動かす
+      e.preventDefault();
       pathSnapV();
       const n = e.shiftKey ? 10 : 1, dx = e.key === "ArrowLeft" ? -n : e.key === "ArrowRight" ? n : 0, dy = e.key === "ArrowUp" ? -n : e.key === "ArrowDown" ? n : 0;
       for (const j of st.pathDraw.sel) { const q = st.pathDraw.pts[j]; if (q) { q.x += dx; q.y += dy; } }
@@ -4855,7 +4583,6 @@ function bind() {
     else if (k === "s" && !e.ctrlKey && !e.metaKey) splitSel();
   }, true);
   window.addEventListener("keyup", (e) => { if (ui?.classList.contains("open")) e.stopPropagation(); }, true);
-  // 文字を打つ欄に入ったときの中身(打っていなければ Ctrl+Z を画面の「元に戻す」に回す)
   ui.addEventListener("focusin", (e) => { if (isTextField(e.target)) e.target._ccaStart = e.target.value; });
   window.addEventListener("resize", () => { if (ui?.classList.contains("open")) { placeMain(); renderOverlays(); renderTimeline(); } });
   vmain().addEventListener("loadeddata", () => placeMain());
@@ -4865,7 +4592,6 @@ function bind() {
   $('[data-c="wbox"]').addEventListener("pointerdown", (e) => { if (e.target.dataset?.h) startClipDrag(e); });
 }
 
-// ---------------------------------------------------------------- 一時保存(💾・自動保存・🕘 履歴)
 const histHas = () => P().clips.length > 0 || P().overlays.length > 0 || (P().audios || []).length > 0;
 function histTitle() {
   const p = P();
@@ -4874,7 +4600,6 @@ function histTitle() {
   const o = p.overlays.find((x) => x.name) || p.overlays.find((x) => x.kind === "text");
   return o ? (o.name || String(o.text || "").split("\n")[0].slice(0, 40)) : "";
 }
-// 一覧に出す小さな絵: 今の時刻の画面(動画・画像・動画をレイヤーと、文字)
 function histThumb() {
   const r = frameRect();
   const fr = $('[data-c="frame"]').getBoundingClientRect();
@@ -4904,8 +4629,6 @@ function histThumb() {
     }
   }, bg === "transparent");
 }
-// 保存する。auto: 自動保存(この作業の項目を上書き。変わっていなければ何もしない)
-// 戻り値: 保存した項目 / null(保存するものが無い) / false(失敗)。保存は 1 つずつ順に行う
 function histSave(auto = false, btn = null) {
   const run = async () => {
     if (!histHas()) { if (!auto) ctx.notify(T("まだ何も入っていません"), "info", btn); return null; }
@@ -4919,7 +4642,7 @@ function histSave(auto = false, btn = null) {
         info: { size: p.size, dur: r3(total()), clips: p.overlays.filter((o) => o.kind === "video").length, overlays: p.overlays.length, audios: (p.audios || []).length },
         thumb: await histThumb(),
       });
-      if (auto) st.hist.sid = item.id; // 名前を付けて残した項目は上書きしないので、新しい id になることがある
+      if (auto) st.hist.sid = item.id;
       st.hist.sig = snap;
       if (!auto) ctx.notify(T("一時保存しました({0})。🕘 履歴から開き直せます", fmtTime(item.updated)), "info", btn);
       return item;
@@ -4945,7 +4668,6 @@ async function histList() {
   });
   ui.focus({ preventScroll: true });
 }
-// 一時保存した編集を開く(今の作業は、変わっていれば先に自動保存する)
 async function histOpen(entry) {
   const p = entry?.data;
   if (!p || !Array.isArray(p.overlays)) throw new Error(T("一時保存の中身を読めませんでした"));
@@ -4957,8 +4679,7 @@ async function histOpen(entry) {
   p.export = { fps: 0, loop: 0, quality: 85, lossless: false, ...(p.export || {}) };
   p.size = Array.isArray(p.size) ? p.size : [1280, 720];
   p.fps = Number(p.fps) || 24;
-  migrateProject(p); // 前の版の形(つなげる動画)は、いちばん下の段のレイヤーに直す
-  // 前の作業の id と重ならないように、これから付ける番号を進める
+  migrateProject(p);
   for (const x of [...p.clips, ...p.overlays, ...p.audios]) if (Number(x.id) >= uid) uid = Number(x.id) + 1;
   for (const el of st.ovEls.values()) el.remove();
   st.ovEls.clear();
@@ -4969,7 +4690,6 @@ async function histOpen(entry) {
   st.proj = p;
   st.sel = null; st.t = 0; st.undo = []; st.redo = []; st.dirty = false; st.cropMode = false; st.cur = -1;
   afterLoad();
-  // 開いた編集は、変えたら新しい自動保存になる(開いた項目は残る)
   st.hist.sid = newSid();
   st.hist.sig = snapshot();
   const miss = entry.missing || [];
@@ -4987,7 +4707,6 @@ async function close(force = false) {
     if (a === "back") return;
     keep = a === "keep";
   }
-  // 一時保存: 🕘 履歴に残す(変わっていたときだけ。保存できなかったら確かめる)
   const saved = keep ? await histSave(true) : null;
   if (!force && keep && saved === false && !confirm("一時保存できませんでした。それでも閉じますか?")) return;
   if (saved) ctx.notify(T("編集の内容を一時保存しました(🕘 履歴から開き直せます)"), "info");
@@ -4996,7 +4715,6 @@ async function close(force = false) {
   ui.classList.remove("open");
 }
 
-// opts: { value(開く動画。空なら何もない状態), upload(file) → value, notify, onSaved(info), ignore(promptId) }
 export async function openVideoEditor(opts) {
   ctx = opts;
   if (!ui) build();
@@ -5016,15 +4734,16 @@ export async function openVideoEditor(opts) {
   await loadMedia();
   refresh();
   if (opts.value) {
-    try { await addClip(opts.value); st.undo = []; st.dirty = false; refresh(); }
-    catch (e) { ctx.notify(`動画を開けませんでした: ${e.message}`, "error"); }
+    try {
+      const info = await probe(opts.value);
+      if (info.video === false && info.audio) await addAudioItem(opts.value, 0); else await addClip(opts.value);
+      st.undo = []; st.dirty = false; refresh();
+    } catch (e) { ctx.notify(`動画を開けませんでした: ${e.message}`, "error"); }
   }
-  // 新しい作業として自動保存する(開いただけでは保存しない)
   st.hist.sid = newSid();
   st.hist.sig = snapshot();
   histTimer(true);
 }
-// 画像編集から使うフォント(一覧・選ぶ欄・プレビュー用の CSS・Google Fonts)
 export const fontApi = {
   use: (c) => { fontCtx = c; },
   load: (refresh = false) => loadFonts(refresh),
@@ -5034,6 +4753,6 @@ export const fontApi = {
   onChange: (fn) => { fontListeners.add(fn); return () => fontListeners.delete(fn); },
   fontDir: async () => { if (!st.media.font_dir) await loadMedia(); return st.media.font_dir; },
   defaultKey: () => st.fontDefault?.key || "",
+  faceKey: (name) => { for (const [k, v] of st.fontFaces) if (v.name === name) return k; return ""; },
 };
-// テスト用
 window.CCA_VEDIT = { state: st, seek: (t) => seek(t), total: () => total(), refresh: () => refresh(), GUT, histSave: (auto) => histSave(auto), snapshot: () => snapshot(), migrate: (p) => migrateProject(p) };

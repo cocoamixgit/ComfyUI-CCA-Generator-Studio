@@ -1,16 +1,5 @@
-"""第9版で追加したモデルの処理ノード。
-
-ComfyUI 公式テンプレート(と配布元のワークフロー)と同じ手順を、コアノード(と追加ノード)を順に呼んで実行する。
-処理サブグラフの中では 1 モデル = 1 ノードで、パネルの値(モデル・プロンプト・サイズ・参照画像)を受け取る。
-
-- CCAFlux2Klein  : FLUX.2 Klein(image_flux2_klein_*)。参照画像は最大 4 枚(ReferenceLatent)
-- CCAFlux3Klein  : FLUX.3 Klein(image_flux3_klein_*)。参照画像は最大 10 枚(Set Reference Multi Latent)
-- CCALTX25       : LTX-2.5(video_ltx2_5_t2v / i2v / flf2v)。音声付き
-- CCAKandinsky6  : Kandinsky 6(kandinskylab/kandinsky-6 の ComfyUI 版。追加ノード kandinsky6 が必要)。音声付き
-- CCASenseNova   : SenseNova-U1.6(追加ノード ComfyUI-SenseNova-U1 が必要)。参照画像は最大 10 枚
-"""
-# NOTICE (Apache-2.0 §4): このファイルの SenseNova-U1.6 の部分(_sn_self_correct など)は、OpenSenseNova/ComfyUI-SenseNova-U1 と
-# OpenSenseNova/SenseNova-U1(どちらも Apache-2.0。ライセンスの文は LICENSE-SenseNova-U1)の手順に合わせて、このパネル用に書き直したものです(変更あり)。
+# NOTICE (Apache-2.0 §4): The SenseNova-U1.6 parts of this file (such as _sn_self_correct) were rewritten for this panel
+# following OpenSenseNova/ComfyUI-SenseNova-U1 and OpenSenseNova/SenseNova-U1 (both Apache-2.0, see LICENSE-SenseNova-U1). Modified.
 import re
 
 import nodes as comfy_nodes
@@ -19,9 +8,26 @@ from .i18n import tr
 from .panel import CATEGORY, SAMPLERS, SCHEDULERS, NODE_INSTALL_HELP, _call, node_installed
 
 
+def _prism_oom_guide(err, gpu):
+    """When the Turbo worker ran out of GPU memory, say what to change (the worker writes the details to its log)."""
+    text = str(err)
+    m = re.search(r"log:\s*(.+?worker\.log)", text)
+    if m:
+        try:
+            with open(m.group(1).strip(), encoding="utf-8", errors="replace") as f:
+                text += f.read()[-20000:]
+        except OSError:
+            pass
+    if "OutOfMemoryError" not in text and "out of memory" not in text:
+        return None
+    if "memory fraction" in text:
+        # the limit the worker set from "GPU limit" was reached while the GPU itself still had room
+        return tr('[Prism-T8 Turbo] GPU のメモリが「GPU の上限」({gpu} GB)に達して止まりました(GPU 自体にはまだ空きがあります)。「GPU の上限(GB・0 で自動)」を大きくするか(例: GPU 全体が 16 GB なら 13〜14)、幅・高さやフレーム数を小さくしてください。ほかのアプリが GPU を使っているときは、閉じてから試してください。', gpu=gpu)
+    return tr('[Prism-T8 Turbo] GPU のメモリが足りなくなって止まりました。幅・高さやフレーム数を小さくするか、「GPU の上限」を小さくして、入りきらない分をパソコンのメモリに置いてください。ほかのアプリが GPU を使っているときは、閉じてから試してください。')
+
+
 def _exec(node_name, **kwargs):
-    """V3 ノードを入力の形そのままで実行する(ResizeImageMaskNode など選択肢で入力が変わるもの)"""
-    from .panel import find_node  # 登録に無くても、読み込まれた追加ノードにあれば使う
+    from .panel import find_node
     r = (comfy_nodes.NODE_CLASS_MAPPINGS.get(node_name) or find_node(node_name)).execute(**kwargs)
     return r.result if hasattr(r, "result") else r
 
@@ -31,7 +37,6 @@ def _encode(clip, text):
 
 
 def _negative(clip, pos, negative, cfg):
-    """CFG 1(蒸留版)はテンプレートと同じく ConditioningZeroOut、それ以外はネガティブを文字にする"""
     if abs(float(cfg) - 1.0) < 1e-6:
         return _call("ConditioningZeroOut", conditioning=pos)[0]
     return _encode(clip, negative)
@@ -75,8 +80,6 @@ class CCAFlux2Klein:
         neg = _negative(clip, pos, negative, cfg)
         refs = _refs(ref_images)[:4]
         if refs:
-            # テンプレート: ImageScaleToTotalPixels(nearest-exact, 1MP, 1) → VAEEncode → ReferenceLatent(両方の条件)
-            # 出力の大きさは 1 枚目(1MP にしたもの)。倍率指定・サイズ指定のときはパネルで変えた画像1の大きさ
             for i, img in enumerate(refs):
                 if not (i == 0 and size_by_scale):
                     img = _call("ImageScaleToTotalPixels", image=img, upscale_method="nearest-exact",
@@ -120,7 +123,7 @@ class CCAFlux3Klein:
             images = {f"image{i}": img[:, :, :, :3] for i, img in enumerate(refs)}
             pos, neg, latent = _exec("ReferenceMultiLatent", positive=pos, negative=neg, vae=vae,
                                      resolution={"resolution": "resize", "megapixels": 1.0}, images=images)
-            if size_by_scale:  # 倍率指定・サイズ指定: パネルで変えた画像1の大きさで出す
+            if size_by_scale:
                 latent = _call("EmptyFlux2LatentImage", width=int(refs[0].shape[2]),
                                height=int(refs[0].shape[1]), batch_size=1)[0]
         else:
@@ -139,7 +142,6 @@ LTX_SIGMAS_2 = "0.85, 0.7250, 0.4219, 0.0"
 
 
 def ltx_frames(length):
-    """LTX は 8n+1 フレーム"""
     return max(1, (int(length) - 1) // 8 * 8 + 1)
 
 
@@ -174,7 +176,6 @@ class CCALTX25:
         noise = _call("RandomNoise", noise_seed=int(seed))[0]
 
         if len(refs) >= 2:
-            # 最初と最後の画像(video_ltx2_5_flf2v): 指定の大きさに切り抜いて合わせ、1 段で生成
             first, last = (_exec("ResizeImageMaskNode", input=img[:, :, :, :3], scale_method="nearest-exact",
                                  resize_type={"resize_type": "scale dimensions", "width": int(width),
                                               "height": int(height), "crop": "center"})[0] for img in refs)
@@ -192,7 +193,6 @@ class CCALTX25:
             v, a = _call("LTXVSeparateAVLatent", av_latent=out)
             pos, neg, v = _call("LTXVCropGuides", positive=pos, negative=neg, latent=v)
         else:
-            # テキスト→動画 / 画像→動画(video_ltx2_5_t2v・i2v): 半分の大きさ → 2 倍 → 仕上げ
             latent = _call("EmptyLTXVLatentVideo", width=int(width) // 2, height=int(height) // 2, length=frames,
                            batch_size=1)[0]
             pre = None
@@ -223,7 +223,6 @@ class CCALTX25:
 # ---------------------------------------------------------------------------
 # Kandinsky 6
 # ---------------------------------------------------------------------------
-# プロンプトの「Audio:」(または「音:」「音声:」)の行から下を音の説明にする(Kandinsky 6 は映像と音の説明を分けて渡す)
 AUDIO_MARK = re.compile(r"^\s*(?:audio|音声|音)\s*[:：]\s*", re.IGNORECASE | re.MULTILINE)
 
 
@@ -236,7 +235,6 @@ def split_audio(text):
 
 
 def k6_frames(length):
-    """Kandinsky 6 は 4n+1 フレーム"""
     return max(1, (int(length) - 1) // 4 * 4 + 1)
 
 
@@ -286,14 +284,71 @@ class CCAKandinsky6:
         return (_call("CreateVideo", images=images, fps=float(fps), audio=sound)[0],)
 
 
-# ---------------------------------------------------------------------------
-# SenseNova-U1.6(追加ノード ComfyUI-SenseNova-U1 の Local Text to Image / Local Image Edit を呼ぶ)
-# ---------------------------------------------------------------------------
-SN_EDIT_PIXELS = 2048 * 2048  # 編集の出力の大きさ(追加ノードのおすすめ: 4MP。縦横比は画像1に合わせる)
+def prism_frames(length):
+    return max(5, (int(length) - 1) // 4 * 4 + 1)
+
+
+class CCAPrism:
+    CATEGORY = CATEGORY
+    FUNCTION = "run"
+    DESCRIPTION = ("Prism-T8(テキスト→動画 / 画像→動画、音声付き)。追加ノード Comfyui-Prism-T8 の部品で作り、保存は CCA で行います"
+                   "(ffmpeg は使いません)。音は <sfx>…</sfx>・<speech>…</speech>・<music>…</music> でプロンプトに書きます。"
+                   "「Audio:」の行から下は、音だけに使う説明になります。")
+    RETURN_TYPES = ("VIDEO",)
+    RETURN_NAMES = ("video",)
+
+    @classmethod
+    def INPUT_TYPES(cls):
+        return {"required": {
+            "model": ("MODEL",), "positive": _req("STRING"), "negative": _req("STRING"),
+            "seed": _req("INT"), "steps": _req("INT"), "cfg": _req("FLOAT"),
+            "width": _req("INT"), "height": _req("INT"), "video_length": _req("INT"), "video_fps": _req("FLOAT"),
+            "video_shift": _req("FLOAT"),
+        }, "optional": {"ref_images": ("CCA_IMAGES",)}}
+
+    def run(self, model, positive, negative, seed, steps, cfg, width, height, video_length, video_fps, video_shift,
+            ref_images=None):
+        if not node_installed("PrismNativeSampler"):
+            raise ValueError("[Prism-T8] " + NODE_INSTALL_HELP["PrismNativeSampler"])
+        pipe = getattr(model, "pipeline", model)
+        refs = _refs(ref_images)[:1]
+        video_cap, audio_cap = split_audio(positive)
+        w, h = max(16, int(width) // 16 * 16), max(16, int(height) // 16 * 16)
+        acc = getattr(model, "accel", None)
+        if acc:
+            # Turbo (FreeVideo). Max can make a video from text alone; High / Standard / Light need a first frame,
+            # so text -> video uses a white picture (the same way as the native text -> video)
+            ref = refs[0][:1, :, :, :3] if refs else None
+            if ref is None and acc["quality"] != "Max":
+                import torch
+                ref = torch.ones((1, h, w, 3), dtype=torch.float32)
+            try:
+                frames, sound, fps = _call(
+                    "PrismAcceleratedSampler", pipeline=pipe, quality=acc["quality"], reference_image=ref,
+                    distill_loras=acc["loras"], vram_gib=float(acc["gpu"]), ram_gib=float(acc["cpu"]),
+                    prompt=video_cap, audio_prompt=audio_cap, negative_prompt=str(negative or ""), width=w, height=h,
+                    num_frames=prism_frames(video_length), fps=float(video_fps), seed=int(seed) % (2 ** 64))
+            except Exception as e:  # noqa: BLE001
+                guide = _prism_oom_guide(e, acc["gpu"])
+                if guide:
+                    raise ValueError(guide) from e
+                raise
+            return (_call("CreateVideo", images=frames, fps=float(fps), audio=sound)[0],)
+        frames, sound, fps = _call(
+            "PrismNativeSampler", pipeline=pipe, reference_image=refs[0][:1, :, :, :3] if refs else None,
+            mode="i2va" if refs else "t2va_white_reference", prompt=video_cap, audio_prompt=audio_cap,
+            negative_prompt=str(negative or ""), width=w, height=h, num_frames=prism_frames(video_length),
+            fps=float(video_fps), steps=int(steps), cfg=float(cfg), seed=int(seed) % (2 ** 64),
+            visual_shift=max(0.01, float(video_shift)), audio_shift=7.0,
+            offload=getattr(model, "offload", "block"), attention="sdpa", int8_backend="portable",
+            vae_tiling=bool(getattr(model, "tiling", False)), tile_size=256, tile_stride=192, frame_policy="strict")
+        return (_call("CreateVideo", images=frames, fps=float(fps), audio=sound)[0],)
+
+
+SN_EDIT_PIXELS = 2048 * 2048
 
 
 def _sn_find_ensure(node):
-    """追加ノードの _ensure_local_model_loaded を探す(モジュール名での検索に頼らず、ノードの関数の持ち主から取る)"""
     import sys
     for f in (getattr(node, "execute", None), getattr(node, "run", None)):
         fn = getattr(f, "__func__", f)
@@ -311,8 +366,6 @@ def _sn_find_ensure(node):
 
 
 def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passes):
-    """SenseNova-U1.6 の自己修正(配布元の examples/interleave/self_correction.py と同じ: 画像生成用のシステムメッセージ・
-    think なし)。作った画像をプロンプトと見比べて作り直すのを、最大 passes 回まで行い、最後の画像を返す"""
     import inspect
     import sys
     import traceback
@@ -325,9 +378,9 @@ def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passe
     ensure = _sn_find_ensure(node) if node else None
     if ensure:
         loaded = ensure(model)
-        if loaded is not None:  # 戻り値が無い版では、渡したモデルをそのまま使う(その場で読み込まれる)
+        if loaded is not None:
             model = loaded
-    pipe = sys.modules[type(model).__module__]  # 追加ノードの local_pipeline(画像の変換に使う)
+    pipe = sys.modules[type(model).__module__]
     if getattr(model, "model", None) is None or getattr(model, "tokenizer", None) is None:
         raise ValueError("[SenseNova-U1.6] 自己修正: モデルがまだ読み込まれていません(追加ノードの読み込み関数が見つかりませんでした)。"
                          "追加ノード ComfyUI-SenseNova-U1 を最新にして、もう一度試してください。")
@@ -347,11 +400,11 @@ def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passe
             kw = {**base, **extra}
             if "system_message" in extra and extra["system_message"] is None:
                 kw.pop("system_message", None)
-            if not any(v.kind is v.VAR_KEYWORD for v in ps.values()):  # 版で無い引数は渡さない
+            if not any(v.kind is v.VAR_KEYWORD for v in ps.values()):
                 kw = {k: v for k, v in kw.items() if k in ps}
             return fn(model.tokenizer, prompt, **kw)
 
-    def describe(e):  # どの行の何が None だったかまで出す
+    def describe(e):
         import linecache
         out = []
         for fr, ln in traceback.walk_tb(e.__traceback__):
@@ -362,9 +415,6 @@ def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passe
                 out.append(f"{name}:{ln} `{src}` None={nones}")
         return " / ".join(out)
 
-    # 1) 公式の自己修正と同じ: 画像の最大枚数を渡して、作り直しながら進める。2) それが使えない版・状態では、追加ノードの
-    #    Interleave と同じ呼び出し(枚数を渡さない)に切り替える(その場合は作り直しなしで 1 回分)
-    # 3) 4) システムメッセージを渡さない(interleave_gen の既定。追加ノードの Interleave と同じ)呼び出しも試す
     text_last = ""
     attempts = [{"max_images": int(passes) + 1}, {}, {"max_images": int(passes) + 1, "system_message": None}, {"system_message": None}]
     err, outs, text = None, [], ""
@@ -372,7 +422,7 @@ def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passe
         try:
             text, outs = run_gen(extra)
             outs = [o for o in (outs or []) if o is not None]
-            if not outs:  # 例外にはならなかったが、画像が出なかった(文字だけ): 次の呼び出し方を試す
+            if not outs:
                 print(f"[CCA Generator] SenseNova-U1.6 自己修正(試行 {i + 1}/{len(attempts)}: {sorted(extra)})は画像なし。モデルの文字: {str(text)[:300]!r}")
                 err, text_last = None, text
                 continue
@@ -397,7 +447,7 @@ def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passe
             ver, consts, ps = "?", [], []
         print(f"[CCA Generator] sensenova-u1 {ver} / {consts} / interleave_gen{ps}")
         raise ValueError(f"[SenseNova-U1.6] 自己修正で失敗しました: {type(err).__name__}: {err}({where}) {describe(err)} [sensenova-u1 {ver}; {consts}; interleave_gen{ps}]") from err
-    if not outs:  # どの呼び出し方でも画像が出ない: None を返し、呼び出し側が普通の生成に切り替える
+    if not outs:
         print("[CCA Generator] SenseNova-U1.6 自己修正では画像が出なかったため、普通の生成に切り替えます。")
         return None
     print(f"[CCA Generator] SenseNova-U1.6 自己修正: {len(outs)} 枚作り、最後の画像を使います。\n{text}")
@@ -405,8 +455,6 @@ def _sn_self_correct(model, prompt, refs, width, height, steps, cfg, seed, passe
 
 
 def _exec_filled(node_name, **kwargs):
-    """_exec に、ノードの必須入力のうち渡していないもの(max_tokens など、ComfyUI の版で増えた入力)を、
-    ノード自身の既定値で補って渡す"""
     import inspect
     from .panel import find_node
     cls = comfy_nodes.NODE_CLASS_MAPPINGS.get(node_name) or find_node(node_name)
@@ -432,8 +480,6 @@ def _exec_filled(node_name, **kwargs):
 
 
 def _sn_task_kwargs(node_name, combo_id, key, **given):
-    """V3 の DynamicCombo(SenseNovaConditioning の task)に渡す辞書を、ノード自身の定義から組み立てる。
-    定義の取得に失敗したときは given だけで渡す"""
     from .panel import find_node
     out = {combo_id: key}
     ids = None
@@ -458,9 +504,6 @@ def _sn_task_kwargs(node_name, combo_id, key, **given):
 
 
 def _sn_last_image(images):
-    """SenseNovaInterleaveDecode の画像は、1 枚ごとに [1, H, W, 3] の「画像のリスト」(1 枚も無いときは ExecutionBlocker 入りのリスト)。
-    そのまま保存ノードに渡すと 4 次元の画像として扱われて保存に失敗するので、自己修正の結果である最後の 1 枚を [1, H, W, 3] にして返す。
-    画像が無ければ None"""
     if isinstance(images, (list, tuple)):
         images = next((x for x in reversed(images) if hasattr(x, "shape")), None)
     if images is None:
@@ -471,10 +514,6 @@ def _sn_last_image(images):
 
 
 def _sn_core_generate(core, positive, refs, width, height, size_by_scale, seed, steps, cfg, passes):
-    """ComfyUI 本体のノードで動かす SenseNova-U1.6。公式ワークフロー(image_sensenova_u16_t2i)と同じ:
-    自己修正なし = CLIPTextEncode → KSampler → VAEDecode。
-    自己修正あり = HiDreamO1ReferenceImages → [SenseNovaConditioning(self-correction) → KSampler] を回し(回数 = 最大回数 + 1、
-    Seed は 1 回ごとに +1、画像を作り直さないと決めたら止める)→ SenseNovaInterleaveDecode"""
     import math
     clip, vae, model = core.clip, core.vae, core.model
     pos = _encode(clip, positive)
@@ -508,19 +547,18 @@ def _sn_core_generate(core, positive, refs, width, height, size_by_scale, seed, 
     M = comfy_nodes.NODE_CLASS_MAPPINGS
     found = [k for k in M if "sensenova" in k.lower() or "interleave" in k.lower()]
     for want, key in (("SenseNovaConditioning", "conditioning"), ("SenseNovaInterleaveDecode", "interleave")):
-        if want not in M:  # 名前の大文字小文字・接頭辞が違って登録されているとき
+        if want not in M:
             alt = next((k for k in found if key in k.lower() and ("decode" in k.lower() or key == "conditioning")), None)
             if alt:
                 M[want] = M[alt]
     if passes > 0 and not (comfy_nodes.NODE_CLASS_MAPPINGS.get("SenseNovaConditioning") or find_node("SenseNovaConditioning")):
-        # ComfyUI 本体が古くてノードが無い: 自己修正は飛ばして、普通に生成する(ComfyUI を更新すると自己修正も使える)
         import os
         import folder_paths
         _base = os.path.abspath(folder_paths.base_path)
         _bat = os.path.join(os.path.dirname(_base), "update", "update_comfyui.bat")
         _msg = tr("[SenseNova-U1.6] 自己修正に使う ComfyUI 本体のノード(SenseNovaConditioning)が見つかりません。自己修正なしで生成します。\nComfyUI を nightly(最新の開発版)にすると使えます。\n・ポータブル版: update フォルダの update_comfyui.bat を実行します(stable ではなく最新の開発版になります)。\n・git で入れた場合: ComfyUI フォルダで「git checkout master」「git pull」を実行し、「pip install -r requirements.txt」を実行して再起動します。\n・ComfyUI Manager: 「Switch ComfyUI」で nightly を選んで更新し、再起動します。\n・デスクトップ版は stable にしか更新されないため、ポータブル版か git 版を使ってください。\n\n起動中の ComfyUI の場所: {path}\nポータブル版の更新ファイル: {bat}", path=_base, bat=("[ComfyUI に入っている SenseNova 系ノード: " + (", ".join(found) or "なし") + "] ") + _bat + ("" if os.path.isfile(_bat) else tr("(この場所には見つかりません。ポータブル版ではありません)")))
         print("[CCA Generator] " + _msg)
-        try:  # 画面にも出す
+        try:
             from server import PromptServer
             PromptServer.instance.send_sync("cca_generator.notice", {"text": _msg})
         except Exception:  # noqa: BLE001
@@ -546,7 +584,7 @@ def _sn_core_generate(core, positive, refs, width, height, size_by_scale, seed, 
         print(f"[CCA Generator] SenseNova-U1.6 自己修正 {it + 1}/{int(passes) + 1}: 画像を作る={bool(requested)} 文字={str(text)[:200]!r}")
         if requested or lat is None:
             lat = sample(int(seed) + it, cond, negc)
-        else:  # 作り直さない = これで仕上がり
+        else:
             break
     if lat is None:
         raise ValueError("[SenseNova-U1.6] 自己修正で画像が作られませんでした。プロンプトを変えるか、自己修正を 0 にしてください。")
@@ -561,8 +599,6 @@ _SN_PE_CLIPS = {}
 
 
 def _sn_pe_rewrite(clip_name, prompt, refs, seed):
-    """PE: テキストエンコーダー(Qwen3.5 9B PE)にシステムプロンプトと指示を渡して、画像モデル向けのプロンプトに書き直す(TextGenerateV2)。
-    参照画像があれば画像編集用(画像も一緒に渡す)、無ければテキスト→画像用(短い指示を細かい描写にする)"""
     import os
     clip = _SN_PE_CLIPS.get(clip_name)
     if clip is None:
@@ -600,9 +636,9 @@ class CCASenseNova:
     def run(self, model, positive, seed, steps, cfg, width, height, size_by_scale, ref_images=None):
         from .panel import SNCore
         pe = getattr(model, "_cca_sn_pe", None)
-        if pe:  # PE が ON のとき、プロンプトを書き直す(参照画像があれば画像編集用)
+        if pe:
             positive = _sn_pe_rewrite(pe, positive, [r[:, :, :, :3] for r in _refs(ref_images)[:10]], seed)
-        if isinstance(model, SNCore):  # 「Core | …」: ComfyUI 本体のノード(公式ワークフローと同じ)
+        if isinstance(model, SNCore):
             refs = [r[:, :, :, :3] for r in _refs(ref_images)[:10]]
             return (_sn_core_generate(model, str(positive or ""), refs, width, height, size_by_scale, int(seed) % (2 ** 31),
                                       steps, cfg, int(getattr(model, "_cca_sn_passes", 0) or 0)),)
@@ -612,7 +648,6 @@ class CCASenseNova:
         refs = [r[:, :, :, :3] for r in _refs(ref_images)[:10]]
         passes = int(getattr(model, "_cca_sn_passes", 0) or 0)
         if passes > 0:
-            # 追加ノード方式の自己修正(interleave_gen)はライブラリの不具合で画像を作れない。公式ワークフローと同じ方式(ComfyUI 本体のノード)で行う
             from .panel import sn_core_from_handle
             core = sn_core_from_handle(model)
             if core is None:
@@ -625,11 +660,10 @@ class CCASenseNova:
                       seed=int(seed) % (2 ** 31), think_mode=False)
         if refs:
             if find_node("SenseNovaU1ModelLoader") is not None:
-                # 倍率指定・サイズ指定: パネルで変えた画像1の大きさのまま。それ以外は 4MP(縦横比は画像1)
                 size = {"mode": "match_input"} if size_by_scale else {"mode": "auto", "target_pixels": SN_EDIT_PIXELS}
                 out = call_node("SenseNovaU1LocalImageEdit", image=refs[0], reference_images={f"image{i + 2}": r for i, r in enumerate(refs[1:])},
                                 output_size=size, img_cfg_scale=1.0, **common)
-            else:  # 追加ノード 0.2.0 まで: 画像は 1 枚だけ
+            else:
                 if len(refs) > 1:
                     raise ValueError(tr('[{model_type}] {what}は、追加ノード ComfyUI-SenseNova-U1 の 0.3.0 以降で使えます(今入っているのは古い版です)。ComfyUI Manager などで追加ノードを更新して、ComfyUI を起動し直してください。', model_type="SenseNova-U1.6", what=tr("入力画像 2 枚目以降")))
                 w, h = max(32, int(refs[0].shape[2]) // 32 * 32), max(32, int(refs[0].shape[1]) // 32 * 32)
@@ -646,5 +680,6 @@ EXTRA_NODES = {
     "CCAFlux3Klein": (CCAFlux3Klein, "CCA FLUX.3 Klein"),
     "CCALTX25": (CCALTX25, "CCA LTX-2.5"),
     "CCAKandinsky6": (CCAKandinsky6, "CCA Kandinsky 6"),
+    "CCAPrism": (CCAPrism, "CCA Prism-T8"),
     "CCASenseNova": (CCASenseNova, "CCA SenseNova-U1.6"),
 }

@@ -1,7 +1,4 @@
-// CCA Generator: 透かし(画像編集・動画編集で共通)
-// - 透かしの画像を登録する(user/default/cca_generator/watermarks に PNG で保存)・消す
-// - 位置(左上・右上・真ん中・左下・右下)・大きさ(%)・大きさの基準(短い辺 / 幅 / 高さ)・余白(%)・不透明度(%)
-// - 「透かし追加」で、呼び出し元に置く所(画素)を返す(onApply)。設定はこのブラウザに覚える
+import "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm } from "./cca_i18n.js";
 
@@ -12,7 +9,6 @@ const POS = [["tl", "左上", "↖"], ["tr", "右上", "↗"], ["c", "真ん中"
 export const WM_DEFAULT = { pos: "br", size: 20, basis: "short", margin: 3, opacity: 70, name: "" };
 
 const numOr = (v, d) => (Number.isFinite(Number(v)) && v !== "" && v != null ? Number(v) : d);
-// 置く所(画素)。W・H は画像(動画)の大きさ、nw・nh は透かしの画像の大きさ
 export function watermarkRect(o, W, H, nw, nh) {
   const sz = clamp(numOr(o.size, 20), 1, 100) / 100;
   nw = Math.max(1, nw); nh = Math.max(1, nh);
@@ -20,7 +16,6 @@ export function watermarkRect(o, W, H, nw, nh) {
   if (o.basis === "w") { w = W * sz; h = (w * nh) / nw; }
   else if (o.basis === "h") { h = H * sz; w = (h * nw) / nh; }
   else {
-    // 短い辺: 透かしの長い方の辺 = 短い辺 × 大きさ(縦長・横長どちらの画像でも同じくらいの大きさになる)
     const L = Math.min(W, H) * sz;
     if (nw >= nh) { w = L; h = (L * nh) / nw; } else { h = L; w = (L * nw) / nh; }
   }
@@ -33,7 +28,7 @@ export function watermarkRect(o, W, H, nw, nh) {
 export function loadSettings() {
   try { return { ...WM_DEFAULT, ...(JSON.parse(localStorage.getItem(LS) || "{}") || {}) }; } catch { return { ...WM_DEFAULT }; }
 }
-function saveSettings(o) { try { localStorage.setItem(LS, JSON.stringify(o)); } catch { /* 覚えられなくても使える */ } }
+function saveSettings(o) { try { localStorage.setItem(LS, JSON.stringify(o)); } catch { } }
 function viewUrl(it) {
   return api.apiURL(`/cca_generator/watermarks/file?${new URLSearchParams({ name: it.name })}`);
 }
@@ -215,7 +210,6 @@ function sync() {
   box.querySelector("[data-apply]").disabled = !cur.img;
   draw();
 }
-// 見本: 編集中の画像(または灰色)の上に透かしを置いて見せる
 function draw() {
   const cv = box.querySelector("[data-pv]");
   const [W, H] = cur.opts.size;
@@ -225,7 +219,7 @@ function draw() {
   const g = cv.getContext("2d");
   g.clearRect(0, 0, cv.width, cv.height);
   let based = false;
-  if (cur.opts.base) { try { g.drawImage(cur.opts.base, 0, 0, cv.width, cv.height); based = true; } catch { /* 見本なしで続ける */ } }
+  if (cur.opts.base) { try { g.drawImage(cur.opts.base, 0, 0, cv.width, cv.height); based = true; } catch { } }
   if (!based) {
     for (let y = 0; y < cv.height; y += 10) for (let x = 0; x < cv.width; x += 10) { g.fillStyle = (x + y) / 10 % 2 ? "#3a3f48" : "#2a2e35"; g.fillRect(x, y, 10, 10); }
   }
@@ -258,7 +252,6 @@ function done(v) {
   cur = null;
   r(v);
 }
-// opts: { size: [幅, 高さ], base(見本に描く画像・canvas・video。省略可), notify(msg, kind, el), onApply({ item, img, rect, settings }) }
 export function openWatermark(opts) {
   if (!box) build();
   if (cur) done(null);
@@ -277,12 +270,10 @@ export function openWatermark(opts) {
   });
 }
 export const isWatermarkOpen = () => !!box?.classList.contains("open");
-// 編集の画面のキー操作より先に呼ぶ(開いているときはここで受ける。Esc で透かしの画面だけ閉じる)
 export function watermarkKey(e) {
   if (!isWatermarkOpen()) return false;
   e.stopPropagation();
   if (e.key === "Escape") { e.preventDefault(); done(null); }
   return true;
 }
-// テスト用
 window.CCA_WM = { rect: watermarkRect, isOpen: isWatermarkOpen };

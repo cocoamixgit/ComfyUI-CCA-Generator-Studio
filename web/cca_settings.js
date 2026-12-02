@@ -1,17 +1,11 @@
-// 全設定の書き出し / 読み込み(第25版)。
-// サーバーに置いている物(プリセット・前回の設定・テンプレート・フォルダ)は /cca_generator/settings/*、
-// ブラウザに覚えている物は下の BROWSER_ITEMS の一覧で決める(設定を足したら、ここに書くだけで書き出しの対象になる)。
-// 一時保存の履歴・結果の一覧・処理時間の覚え書きは入れない。
-// 第28版: Stable Diffusion WebUI Forge / A1111 のスタイル(styles.csv)も選べる。サーバーがプロンプトのプリセットだけの
-// 設定の形にして返すので、そのあとは設定ファイルと同じ(足す / 置き換える)。
+import { storageKeys } from "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm } from "./cca_i18n.js";
 import { reloadAllSections } from "./cca_sections.js";
 
 const FORMAT = "cca_generator.settings";
-// 種類 → キー(末尾が "." のものは、その名前で始まるキーすべて)
 export const BROWSER_ITEMS = {
-  panel: ["cca_generator.autoopen"], // 複数画像タイル生成の設定は第31版からサーバー側(tile_settings.json)
+  panel: ["cca_generator.autoopen"],
   imgedit: ["cca_generator.imgedit.out", "cca_generator.imgedit.rmopts", "cca_generator.imgedit.rmmethod", "cca_generator.imgedit.snap",
     "cca_generator.imgedit.frame", "cca_generator.maskcolor"],
   vedit: ["cca_generator.vedit.snap", "cca_generator.vedit.stretch", "cca_generator.vedit.frame"],
@@ -19,8 +13,8 @@ export const BROWSER_ITEMS = {
   layout: ["cca_generator.layout.", "cca_generator.details", "cca_generator.layoutpreset.", "cca_generator.layoutcustom."],
   blockopt: ["cca_generator.blockopt."],
   splits: ["cca_generator.sidew.", "cca_generator.areah.", "cca_generator.narrowtop"],
+  text: ["cca_ms_prefs"],
 };
-// 前の版のファイルの種類(editor・layout)は、今の種類に分けて読む
 const OLD_CATS = { editor: ["imgedit", "vedit", "watermark"], layout: ["layout", "blockopt", "splits"] };
 function splitOld(data) {
   const b = data?.browser;
@@ -37,7 +31,6 @@ function splitOld(data) {
   }
   return data;
 };
-// 画面に出す種類(並び順)。server: サーバー側にもあるか
 const CATS = [
   ["panel", "生成パネルの設定(種別・タスクごとの前回の設定・複数画像タイル生成と生成回数)"],
   ["presets", "プロンプトのプリセット(消したおすすめも)"],
@@ -49,6 +42,7 @@ const CATS = [
   ["layout", "項目の並び・開け閉め"],
   ["blockopt", "項目の表示(シンプル・画像の大きさ・横幅)"],
   ["splits", "境目の位置・枠の高さ"],
+  ["text", "文章編集の設定(組み方・著者名)"],
   ["folders", "モデルフォルダ設定"],
 ];
 
@@ -56,18 +50,17 @@ function keysOf(cat) {
   const out = [];
   const want = BROWSER_ITEMS[cat] || [];
   try {
-    for (let i = 0; i < localStorage.length; i++) {
-      const k = localStorage.key(i);
+    for (const k of storageKeys()) {
       if (want.some((w) => (w.endsWith(".") ? k.startsWith(w) : k === w))) out.push(k);
     }
-  } catch { /* 使えなければ空 */ }
+  } catch { }
   return out;
 }
 function browserPart() {
   const b = {};
   for (const cat of Object.keys(BROWSER_ITEMS)) {
     const o = {};
-    for (const k of keysOf(cat)) { try { o[k] = localStorage.getItem(k); } catch { /* 読めなければ飛ばす */ } }
+    for (const k of keysOf(cat)) { try { o[k] = localStorage.getItem(k); } catch { } }
     b[cat] = o;
   }
   return b;
@@ -76,7 +69,7 @@ async function exportSettings(cats) {
   const r = await api.fetchApi("/cca_generator/settings/export");
   const j = await r.json();
   if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
-  const pick = (o) => Object.fromEntries(Object.entries(o || {}).filter(([c]) => cats.includes(c))); // 選んだ種類だけ
+  const pick = (o) => Object.fromEntries(Object.entries(o || {}).filter(([c]) => cats.includes(c)));
   const data = { ...j.data, server: pick(j.data.server), browser: pick(browserPart()) };
   const d = new Date();
   const pad = (n) => String(n).padStart(2, "0");
@@ -89,7 +82,6 @@ async function exportSettings(cats) {
   setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
   return name;
 }
-// ブラウザ側の読み込み(知らないキーは入れない)
 function importBrowser(data, mode, cats) {
   const b = data.browser && typeof data.browser === "object" ? data.browser : {};
   const done = [];
@@ -101,10 +93,10 @@ function importBrowser(data, mode, cats) {
       if (mode === "replace") for (const k of keysOf(cat)) localStorage.removeItem(k);
       for (const [k, v] of Object.entries(b[cat])) {
         if (!ok(k) || typeof v !== "string") continue;
-        if (mode === "merge" && localStorage.getItem(k) !== null) continue; // 足す: 今ある物はそのまま
+        if (mode === "merge" && localStorage.getItem(k) !== null) continue;
         localStorage.setItem(k, v);
       }
-    } catch { /* 入れられなければ飛ばす */ }
+    } catch { }
     done.push(cat);
   }
   return done;
@@ -139,7 +131,7 @@ const CSS = `
 `;
 let ui = null;
 const paintSecs = () => ui && ui.querySelectorAll(".sec").forEach((el, i) => { el.dataset.alt = String(i % 2); });
-let loaded = null; // 読み込もうとしている設定ファイル
+let loaded = null;
 function build() {
   const st = document.createElement("style");
   st.textContent = CSS;
@@ -188,11 +180,9 @@ function build() {
     </div></div>
     <div class="msg" data-msg hidden></div></div>`;
   document.body.appendChild(ui);
-  // 欄(.sec)ごとに交互の色(data-alt 0 / 1)。中身が変わるたびに付け直す
   new MutationObserver(paintSecs).observe(ui, { childList: true, subtree: true });
   const $ = (s) => ui.querySelector(s);
   const msg = (t, err = false) => { const m = $("[data-msg]"); m.hidden = !t; m.textContent = t || ""; m.classList.toggle("err", err); };
-  // ---- 外部 API のキー
   const akStatus = async () => {
     try {
       const j = await (await api.fetchApi("/cca_generator/settings/api_key")).json();
@@ -232,7 +222,6 @@ function build() {
     try {
       let data, styleInfo = null;
       if (/\.csv$/i.test(f.name) || f.type === "text/csv") {
-        // Forge / A1111 のスタイル: 中身はサーバーで読む(改行・, の入った欄、BOM、Shift_JIS も)
         const r = await api.fetchApi("/cca_generator/settings/styles_csv", { method: "POST", headers: { "Content-Type": "application/octet-stream" }, body: await f.arrayBuffer() });
         const j = await r.json();
         if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
@@ -289,19 +278,16 @@ function build() {
     } catch (err) { msg(`${T("読み込めませんでした")}: ${err.message}`, true); } finally { btn.disabled = false; }
   };
 }
-// prefs: 生成パネルの 自動で表示・言語・テーマカラー の欄(題名のすぐ下に入れる)
-// extra: テーマの欄・画像と動画を読み込む場所の欄など(1 つか配列。prefs の下に入れる。開くたびに _render() で読み直す)
 export function openSettingsIO(prefs = null, extra = null) {
   if (!ui) build();
   if (prefs && prefs.parentElement !== ui.querySelector("[data-prefs]")) ui.querySelector("[data-prefs]").appendChild(prefs);
-  for (const x of [extra].flat().filter(Boolean)) { // 言語の欄と、書き出しの欄の間(渡した順)
+  for (const x of [extra].flat().filter(Boolean)) {
     if (x.parentElement !== ui.querySelector(".bx")) ui.querySelector("[data-export]").before(x);
-    try { x._render?.(); } catch { /* 無視 */ }
+    try { x._render?.(); } catch { }
   }
   paintSecs();
   ui._akStatus?.();
-  ui.querySelector("[data-akshow]").hidden = true; // 作ったキーは、開き直したら隠す
+  ui.querySelector("[data-akshow]").hidden = true;
   ui.classList.add("open");
 }
-// テスト用
 window.CCA_SETTINGS = { BROWSER_ITEMS, browserPart, importBrowser };

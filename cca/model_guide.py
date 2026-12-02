@@ -1,21 +1,7 @@
-"""モデルの選び方(どのファイルを使うか)とライセンスの案内。パネルの「📋 モデルの選び方・ライセンス」で表示する。
-
-出典(2026-11-18 に確認):
-  - ファイルの一覧・大きさ・ライセンスの種類: Hugging Face の各リポジトリ(API の cardData.license と siblings)
-  - ライセンスの要点: 各ライセンスの本文
-      LTX-2.x Community License(github.com/Lightricks/LTX-2 の LICENSE-2_x)
-      FLUX Non-Commercial License v2.1 / FLUX Kommunity License v1.0(Hugging Face 上の写し。BFL の公式ページはこの環境から読めなかった)
-      Krea 2 Community License(krea/Krea-2-Turbo の LICENSE.pdf)
-      CircleStone Labs Non-Commercial License v1.2(circlestone-labs/Anima の LICENSE.md)
-      Tencent Hunyuan Community License(tencent/HunyuanVideo の LICENSE)
-ライセンスは変わることがある。要約は目安で、正確な条件は配布元の本文で確認する(画面にもそう書く)。
-"""
 
 HF = "https://huggingface.co/"
 CHECKED = "2026-11-18"
 
-# commercial: ok = 商用可 / cond = 条件付きで商用可 / out = 生成物だけ商用可 / no = 非商用のみ / unknown = 不明
-# OpenRAIL-M / OpenRAIL++-M の「使用制限」(ライセンスの最後にある一覧。SD1.5 と SDXL で同じ 11 項目)
 RAIL_LIMITS = (
     "モデルも生成物も商用で使えます。ただし、次の使い方は禁止です(ライセンスの最後にある「使用制限」の一覧):\n"
     "・国や地域の法律・規則に反する使い方\n"
@@ -32,6 +18,19 @@ RAIL_LIMITS = (
     "モデルを配布するときは、この使用制限をそのまま引き継いで渡す必要があります。")
 
 LICENSES = {
+    "agpl3": dict(
+        name="AGPL-3.0", commercial="cond", short="商用可かどうかは、読み込むモデルで決まります(下のモデルの行を見てください)",
+        detail="LLM Party のライセンス(AGPL-3.0)は、作った文章には及びません。作った文章を商用で使えるかどうかは、LLM Party で読み込むモデルのライセンスで決まります。"
+               "主なモデルは、一覧の下の行に書いてあります。",
+        url="https://www.gnu.org/licenses/agpl-3.0.html"),
+    "llama3": dict(
+        name="Llama Community License", commercial="cond", short="商用可(月間の利用者が 7 億人を超える会社は、Meta の許可が必要)",
+        detail="作った文章は、商用で使えます。月間の利用者が 7 億人を超える会社だけ、Meta の許可が必要です。",
+        url="https://www.llama.com/llama3_1/license/"),
+    "gemma": dict(
+        name="Gemma Terms of Use", commercial="cond", short="商用可(禁止された使い方があります)",
+        detail="作った文章の権利を Google は主張しません。商用で使えます。ただし、違法なことや人を害することなど、Google が決めた「禁止された使い方」には使えません。Gemma 4 は別のライセンスです。配布元で確かめてください。",
+        url="https://ai.google.dev/gemma/terms"),
     "apache": dict(
         name="Apache-2.0", commercial="ok", short="商用可",
         detail="モデルも生成物も、商用を含めて自由に使えます(配布するときは著作権表示などを残す)。",
@@ -57,13 +56,13 @@ LICENSES = {
         name="Krea 2 Community License", commercial="cond", short="年商 100 万ドル未満なら商用可",
         detail="グループ全体の年商(直近 12 か月)が 100 万米ドル未満なら、モデルも生成物も商用に使えます。それ以上は Krea の Enterprise License が必要です。"
                "モデルを配布・サービスにするときは、名前の先頭に「Krea」を付ける・不適切な内容のフィルターを入れるなどの条件があります。",
-        url="https://github.com/krea-ai/krea-2"),
+        url="https://cdn.jsdelivr.net/gh/krea-ai/krea-2@db3984fbc6e13b34c0064990fc2d95ac64d00058/assets/hf_samples/LICENSE.pdf"),
     "flux_nc": dict(
         name="FLUX Non-Commercial License v2.1", commercial="no", short="非商用のみ",
         detail="モデルは非商用(個人の研究・趣味、会社の評価・テスト)でだけ使えます。仕事や収益に使うには Black Forest Labs の商用ライセンスが必要です。"
                "生成物については条文に「商用も可」とある一方、別の条項(モデルが作ったデータを商用に使わない)と食い違いがあり、はっきりしません。"
                "仕事で使うなら FLUX.2 Klein 4B(Apache-2.0)を選ぶか、Black Forest Labs に確認してください。",
-        url="https://bfl.ai/legal/non-commercial-license-terms"),
+        url=HF + "black-forest-labs/FLUX.2-klein-9B/blob/main/LICENSE.md"),
     "flux_kommunity": dict(
         name="FLUX Kommunity License v1.0", commercial="cond", short="年商 500 万ドル未満なら生成物を商用可",
         detail="非商用なら誰でも使えます。関連会社を含めた年商が 500 万米ドル未満なら、生成した画像を商用に使えます(そのためにモデルを本番で動かすのも可)。"
@@ -79,12 +78,29 @@ LICENSES = {
         name="Tencent Hunyuan Community License", commercial="cond", short="EU・英国・韓国では使用不可",
         detail="EU・英国・韓国の外でだけ使えます(生成物も同じ)。月間利用者が 1 億人を超えるサービスは Tencent の許可が必要です。",
         url=HF + "tencent/HunyuanVideo/blob/main/LICENSE"),
+    "minimax_image": dict(
+        name="MiniMax-H3-Image Community License", commercial="cond", short="年商 100 万ドル以下なら商用可(EU・英国・韓国・米国では使用不可)",
+        detail="EU・英国・韓国・米国の外でだけ使えます(生成物も同じ)。自分と関連会社の年商が 100 万米ドルを超える場合と、ほかの人が使えるサービスにする場合は、"
+               "MiniMax の書面の許可が必要です。商用の製品・サービスでは、画面に「MiniMax-H3-Image」と表示します。"
+               "生成物の権利を MiniMax は主張しませんが、生成物をほかの AI の改良に使うことは禁止です。禁止された使い方の一覧(Exhibit A)にも従います。",
+        url=HF + "MiniMaxAI/MiniMax-H3-Image/blob/main/LICENSE"),
+    "minimax_h3": dict(
+        name="MiniMax H3 Community License", commercial="cond", short="年商 2,000 万ドル以下なら商用可(EU・英国・韓国・米国では使用不可)",
+        detail="EU・英国・韓国・米国の外でだけ使えます(生成物も同じ)。商用の製品・サービスの年商が 2,000 万米ドルを超える場合は、MiniMax の書面の許可が必要です。"
+               "商用の製品・サービスでは、画面に「MiniMax H3」と表示します。生成物をほかの AI の改良に使うことは禁止です。禁止された使い方の一覧(Exhibit A)にも従います。",
+        url=HF + "MiniMaxAI/MiniMax-H3/blob/main/LICENSE"),
+    "dinov3": dict(
+        name="DINOv3 License", commercial="cond", short="商用可(禁止された使い方があります)",
+        detail="Meta の DINOv3 License です。無料で使え、商用も禁止されていません。ただし、法律と輸出入の規制に従うこと、"
+               "軍事・核・諜報・武器に関わる用途に使わないこと、中身を解析(リバースエンジニアリング)しないことが条件です。"
+               "配布するときはライセンスの文を一緒に渡し、研究の結果を発表するときは DINOv3 を使ったことを書きます。"
+               "Comfy-Org の配布ページの表示は MIT ですが、元の重みのこの条件が引き継がれます。",
+        url=HF + "facebook/dinov3-vitl16-pretrain-lvd1689m/blob/main/LICENSE.md"),
     "unknown": dict(
         name="記載なし", commercial="unknown", short="不明",
         detail="配布ページにライセンスの記載がありません。仕事で使う前に配布元に確認してください。", url=""),
 }
 
-# 用語(画面の上に出す)
 GLOSSARY = [
     ("bf16 / fp16", "元の精度。いちばんきれいだが、ファイルも VRAM もいちばん大きい。学習(LoRA 作り)にも使う"),
     ("fp8 / int8(convrot など)", "半分くらいに軽くした形。見た目の差はわずかで、普段使いのおすすめ"),
@@ -94,11 +110,6 @@ GLOSSARY = [
     ("Turbo LoRA", "元のモデルに足して、少ないステップで作れるようにする LoRA"),
 ]
 
-# 種別ごと(基礎モデル / family)の案内。rows の各行:
-# 公式に配布されているファイルだけを載せる(派生モデル・マージモデルは載せない)
-#   field: パネルの欄 / file: ファイル名 / tag: 種類 / use: 向いている使い方 / size: GB / types: 使う種別(省略 = この案内の全種別)
-#   task: 使うタスク(省略 = 全部) / star: おすすめ / ok: このパネルで使えるか(False は理由を use に書く)
-#   license: 行ごとのライセンス(省略 = 案内の license) / src: 入手先(省略 = 案内の source)
 GUIDES = {
     "MOSS": dict(license="apache", source=HF + "Comfy-Org/MOSS-Image/tree/main", rows=[
         dict(field="unet_name", file="moss_image_sft_int8_convrot.safetensors", tag="SFT・int8", size=5.41, star=True,
@@ -251,8 +262,6 @@ GUIDES = {
     ]),
 }
 
-# ---- 第42版: 声・音楽(2026-11-20 に Hugging Face / GitHub で確認)----
-# Qwen3-TTS・LatentSync・HeartMuLa のモデルは、追加ノードが初めて使うときに自動でダウンロードする(行はリポジトリ名)
 GUIDES.update({
     "Qwen3-TTS": dict(license="apache", source=HF + "collections/Qwen/qwen3-tts", note=(
         "モデルは追加ノード ComfyUI-QwenTTS が初めて使うときに自動でダウンロードします(models/TTS/Qwen3-TTS)。"
@@ -269,6 +278,31 @@ GUIDES.update({
              use="軽い・速い", src=HF + "Qwen/Qwen3-TTS-12Hz-0.6B-Base"),
         dict(field="tts_model", file="Qwen/Qwen3-TTS-Tokenizer-12Hz", tag="共通", size=None,
              use="音にする部分(どのモデルでも使う)", src=HF + "Qwen/Qwen3-TTS-Tokenizer-12Hz"),
+    ]),
+    "Prism-T8": dict(license="mit", source=HF + "t8star/Prism-Comfy/tree/main", short_note="一部は Apache-2.0", note=(
+        "Prism-T8 は、Tencent の Prism を T8mars さんの追加ノード(Comfyui-Prism-T8)で動かすものです(Tencent 公式の ComfyUI ノードではありません)。"
+        "Prism(Tencent)は MIT で、もとにしている MOVA-360p など一部の部品は Apache-2.0 です。どちらも商用で使えます。"
+        "7 つのファイルは同じ組(alpha など)でそろえて使います。NVIDIA の GPU(CUDA・BF16 対応)が必要です。"), rows=[
+        dict(field="unet_name", file="prism_alpha_video_dit_int8_convrot.safetensors", tag="映像 High-Noise・int8", size=13.54, star=True,
+             use="映像を作るモデル(最初の段階)", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="wan_low_unet", file="prism_alpha_video_dit_2_int8_convrot.safetensors", tag="映像 Low-Noise・int8", size=13.54, star=True,
+             use="映像を仕上げるモデル(後の段階)", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="prism_audio_unet", file="prism_alpha_audio_dit_int8_convrot.safetensors", tag="音声・int8", size=1.35, star=True,
+             use="音を作るモデル", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="prism_bridge_unet", file="prism_alpha_dual_tower_bridge_int8_convrot.safetensors", tag="つなぎ・int8", size=2.48, star=True,
+             use="映像と音声を合わせるモデル", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="clip_name", file="prism_alpha_text_encoder_int8_convrot.safetensors", tag="UMT5・int8", size=6.29, star=True,
+             use="標準", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="vae_name", file="prism_alpha_video_vae_bf16.safetensors", tag="映像 VAE", size=0.24, star=True,
+             use="Prism-T8 で使う映像の VAE", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="audio_vae_name", file="prism_alpha_audio_vae_bf16.safetensors", tag="音声 VAE", size=0.69, star=True,
+             use="Prism-T8 で使う音声の VAE", src=HF + "t8star/Prism-Comfy/tree/main"),
+        dict(field="turbo_lora_name", file="Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_260412_rank_256_fp16.safetensors",
+             tag="蒸留 LoRA(High)", size=2.33, star=True, types=["Prism-T8 Turbo"], license="apache",
+             use="Turbo の High / Standard / Light で使う(Max では使わない)", src=HF + "Kijai/WanVideo_comfy/tree/main/LoRAs/Wan22_Lightx2v"),
+        dict(field="turbo_lora_low_name", file="Wan_2_2_I2V_A14B_LOW_lightx2v_4step_lora_260412_rank_256_fp16.safetensors",
+             tag="蒸留 LoRA(Low)", size=2.33, star=True, types=["Prism-T8 Turbo"], license="apache",
+             use="Turbo の High / Standard / Light で使う(Max では使わない)", src=HF + "Kijai/WanVideo_comfy/tree/main/LoRAs/Wan22_Lightx2v"),
     ]),
     "RVC": dict(license="mit", source=HF + "lj1995/VoiceConversionWebUI", short_note="変換の部分を同梱", note=(
         "RVC(RVC-Project/Retrieval-based-Voice-Conversion-WebUI)の変換の部分を MIT License のまま同梱しています(rvc/LICENSE)。"
@@ -319,27 +353,27 @@ GUIDES.update({
              use="音にする部分", src=HF + "Comfy-Org/ace_step_1.5_ComfyUI_files/tree/main/split_files/vae"),
     ]),
     "SenseNova-U1.6": dict(license="apache", source=HF + "sensenova/SenseNova-U1.6-8B-MoT", note=(
-        "モデルは追加ノード ComfyUI-SenseNova-U1 が初めて使うときに Hugging Face から自動でダウンロードします。"
+        "モデルは、この一覧の「ダウンロードする」を押すと入ります。"
         "手元に置くときは models/sensenova に入れ、「Local | …」を選びます。追加ノード自体のライセンスは Apache-2.0 です。"
         "Turbo の LoRA は、名前に ComfyUI が付かないもの(SenseNova-U1 Python 用)を models/loras に入れます。"
         "名前に ComfyUI が付くものと Comfy-Org/SenseNova-U1 のファイルは ComfyUI 本体のノード用で、追加ノードでは使いません。"
         "ただし「自己修正」は公式ワークフローと同じ方式で動かすため、下の「Core | …」のファイル(Comfy-Org/SenseNova-U1 の checkpoints)を models/checkpoints に入れてください。"
         "Turbo で使うときは、Comfy-Org/SenseNova-U1 の loras にある sensenova_u1.6_8b_mot_8step_lora_bf16 を Turbo LoRA に選びます。"), rows=[
-        dict(field="unet_name", file="HF | sensenova/SenseNova-U1.6-8B-MoT", tag="自動で入手", size=35.07, star=True,
+        dict(field="unet_name", file="HF | sensenova/SenseNova-U1.6-8B-MoT", tag="ダウンロードで入手", size=35.07, star=True,
              use="標準(50 ステップ・CFG 4)", src=HF + "sensenova/SenseNova-U1.6-8B-MoT",
-             how='ダウンロードは要りません。この名前を選んで生成すると、初めての 1 回だけ自動でダウンロードします(約 35 GB。進み具合は生成ボタンの下に出ます)。'),
+             how='「ダウンロードする」を押すと入ります(約 35 GB)。進み具合は生成ボタンの下に出ます。'),
         dict(field="unet_name", file="Local | SenseNova-U1.6-8B-MoT", tag="手で入れる", size=35.07,
              use="自動のダウンロードが使えないとき(中身は上と同じ)", src=HF + "sensenova/SenseNova-U1.6-8B-MoT/tree/main",
              how='ファイルが分かれているので、LICENSE・README・.gitattributes 以外を全部ダウンロードします:\n・model-00001-of-00008.safetensors 〜 model-00008-of-00008.safetensors(8 個)\n・model.safetensors.index.json・config.json\n・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json\n全部を models/sensenova/SenseNova-U1.6-8B-MoT フォルダに入れ、🔄 を押して「Local | SenseNova-U1.6-8B-MoT」を選びます。'),
         dict(field="unet_name", file="HF | sensenova/SenseNova-U1.6-8B-MoT-GGUF/SenseNova-U1.6-8B-MoT-Q8_0.gguf", tag="軽い版 GGUF Q8_0", size=20.7,
              use="軽い版(3 つの中では元に近い)。LoRA・Turbo とは一緒に使えません(追加ノードの制限)", src=HF + "sensenova/SenseNova-U1.6-8B-MoT-GGUF/tree/main",
-             how='選んで生成すると、この 1 ファイルと設定の小さいファイルだけを models/sensenova/SenseNova-U1.6-8B-MoT-GGUF に自動でダウンロードします。パッケージ gguf と diffusers が必要です(無ければ、生成したときに入れるコマンドを出します)。\n手で入れるときは、この .gguf と同じ名前の .conversion.json、config.json・manifest.json・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json を一緒にそのフォルダに入れます。'),
+             how='「ダウンロードする」を押すと、この 1 ファイルと設定の小さいファイルだけを models/sensenova/SenseNova-U1.6-8B-MoT-GGUF に入れます。パッケージ gguf と diffusers が必要です(無ければ、生成したときに入れるコマンドを出します)。\n手で入れるときは、この .gguf と同じ名前の .conversion.json、config.json・manifest.json・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json を一緒にそのフォルダに入れます。'),
         dict(field="unet_name", file="HF | sensenova/SenseNova-U1.6-8B-MoT-GGUF/SenseNova-U1.6-8B-MoT-Q6_K.gguf", tag="軽い版 GGUF Q6_K", size=16.62,
              use="軽い版。LoRA・Turbo とは一緒に使えません(追加ノードの制限)", src=HF + "sensenova/SenseNova-U1.6-8B-MoT-GGUF/tree/main",
-             how='選んで生成すると、この 1 ファイルと設定の小さいファイルだけを models/sensenova/SenseNova-U1.6-8B-MoT-GGUF に自動でダウンロードします。パッケージ gguf と diffusers が必要です(無ければ、生成したときに入れるコマンドを出します)。\n手で入れるときは、この .gguf と同じ名前の .conversion.json、config.json・manifest.json・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json を一緒にそのフォルダに入れます。'),
+             how='「ダウンロードする」を押すと、この 1 ファイルと設定の小さいファイルだけを models/sensenova/SenseNova-U1.6-8B-MoT-GGUF に入れます。パッケージ gguf と diffusers が必要です(無ければ、生成したときに入れるコマンドを出します)。\n手で入れるときは、この .gguf と同じ名前の .conversion.json、config.json・manifest.json・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json を一緒にそのフォルダに入れます。'),
         dict(field="unet_name", file="HF | sensenova/SenseNova-U1.6-8B-MoT-GGUF/SenseNova-U1.6-8B-MoT-Q4_0.gguf", tag="軽い版 GGUF Q4_0", size=12.28,
              use="いちばん軽い版(3 つの中では粗くなりやすい)。LoRA・Turbo とは一緒に使えません(追加ノードの制限)", src=HF + "sensenova/SenseNova-U1.6-8B-MoT-GGUF/tree/main",
-             how='選んで生成すると、この 1 ファイルと設定の小さいファイルだけを models/sensenova/SenseNova-U1.6-8B-MoT-GGUF に自動でダウンロードします。パッケージ gguf と diffusers が必要です(無ければ、生成したときに入れるコマンドを出します)。\n手で入れるときは、この .gguf と同じ名前の .conversion.json、config.json・manifest.json・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json を一緒にそのフォルダに入れます。'),
+             how='「ダウンロードする」を押すと、この 1 ファイルと設定の小さいファイルだけを models/sensenova/SenseNova-U1.6-8B-MoT-GGUF に入れます。パッケージ gguf と diffusers が必要です(無ければ、生成したときに入れるコマンドを出します)。\n手で入れるときは、この .gguf と同じ名前の .conversion.json、config.json・manifest.json・added_tokens.json・merges.txt・special_tokens_map.json・tokenizer_config.json・vocab.json を一緒にそのフォルダに入れます。'),
         dict(field="unet_name", file="Core | sensenova_u1.6_8b_mot_int8_convrot.safetensors", tag="自己修正用 int8", size=17.6, star=True,
              use="自己修正を使うとき(公式ワークフローと同じ方式)。Turbo でも使えます(Comfy-Org 版の 8 ステップ LoRA と組み合わせます)", src=HF + "Comfy-Org/SenseNova-U1/tree/main/checkpoints",
              how="入手先から 1 ファイルだけダウンロードして models/checkpoints に入れ、🔄 を押して「Core | sensenova_u1.6_8b_mot_int8_convrot.safetensors」を選びます。"),
@@ -370,16 +404,46 @@ GUIDES.update({
              use="形を作る部分", src=HF + "Comfy-Org/Pixal3D/tree/main/vae"),
         dict(field="audio_vae_name", file="trellis_2_texture_vae_bf16.safetensors", tag="色の VAE", size=0.9, star=True,
              use="色を作る部分", src=HF + "Comfy-Org/Pixal3D/tree/main/vae"),
-        dict(field="clip_name", file="dino_v3_L_naf_fp32.safetensors", tag="DINOv3", size=1.13, star=True, license="unknown",
+        dict(field="clip_name", file="dino_v3_L_naf_fp32.safetensors", tag="DINOv3", size=1.13, star=True, license="dinov3",
              use="画像を読む部分(models/clip_vision)", src=HF + "Comfy-Org/Pixal3D/tree/main/clip_vision"),
-        dict(field="clip_name_2", file="birefnet.safetensors", tag="BiRefNet", size=0.42, star=True, license="unknown",
+        dict(field="clip_name_2", file="birefnet.safetensors", tag="BiRefNet", size=0.42, star=True, license="mit",
              use="背景を外す部分(models/background_removal)", src=HF + "Comfy-Org/BiRefNet/tree/main/background_removal"),
+    ]),
+    "Unlimited-SVG": dict(license="mit", source=HF + "baidu/Unlimited-SVG", note=(
+        "Unlimited-SVG(baidu/Unlimited-SVG)のモデルは MIT です。追加ノード ComfyUI-UnlimitedSVG は Apache-2.0 です。"
+        "下のファイルは、追加ノードの作者が ComfyUI 用に 1 つにまとめたものです。"), rows=[
+        dict(field="clip_name", file="unlimited_svg_bf16.safetensors", tag="BF16", size=6.21, star=True,
+             use="SVG にする本体(models/text_encoders)", src=HF + "nynxz/Unlimited-SVG/tree/main/text_encoders"),
     ]),
 })
 
-# 種別 → (案内のキー, ライセンス)。Turbo は元の種別と同じモデルに LoRA を足すだけ
+TEXT_GUIDES = [
+    dict(name="Qwen3.5-9B", license="Apache-2.0", use="物語を書く・文章を直す(校正に向く)", vram="標準的な PC で使えます",
+         get="文章の画面の「ダウンロードする」を押すと、Hugging Face からダウンロードします。手で入れるときは、models/LLM にフォルダごと入れます。",
+         note="校正のときは、考え込まない設定・温度 0.5・top_p 0.8・top_k 20 を自動で使います(温度を 0.1 のように下げすぎると、かえって悪くなる報告があります)。意味を変えない・修正した所だけを出す、という指示も自動で付けます。値は、校正の「文章の出し方(任意)」で変えられます。処理が遅いと感じるときは、任意で、flash-linear-attention(pip install flash-linear-attention)を入れると、速くなる場合があります。causal-conv1d も同じ目的ですが、Windows では自分でコンパイルが必要で、入らないことがあります。どちらも入れなくても動きます。自動では入れません。",
+         src=HF + "Qwen/Qwen3.5-9B"),
+    dict(name="Qwen3 Swallow(32B RL / 30B-A3B)", license="Apache-2.0", use="校正の精度を重く見たいとき", vram="高スペック PC 向け(足りないときは、「VRAM の分け方」を低スペック PC 用にすると使えます。そのぶん遅くなります)",
+         get="文章の画面の「ダウンロードする」を押すと、Hugging Face(公式)からダウンロードします。大きさは約 60GB 以上です。GGUF で使いたいときは、有志が変換したファイルを models/LLM に入れます。",
+         note="重いので、足りないときは「VRAM の分け方」を低スペック PC 用にします。解釈を足して、直さなくてよい所まで直すことがあります。考え込む設定を切れないので、時間がかかります。", src=HF + "tokyotech-llm/Qwen3-Swallow-32B-RL-v0.2"),
+    # LLM Party: taken out for now (to bring back, remove the "# " of the lines below)
+    # dict(name="LLM Party", license="AGPL-3.0", lic="agpl3", use="ComfyUI に入れた LLM Party の部品で文章を作る", vram="読み込むモデルによります",
+    #      get="ComfyUI Manager などで入れてください。入れ方は、文章の画面の「入れ方を見る」に出ます。",
+    #      note="向こうが更新すると、ノードの名前や入力が変わって動かなくなることがあります。うまく動いた版を覚えて、変わったときにお知らせしますので、使う版を固定してください。",
+    #      src="https://github.com/heshengtao/comfyui_LLM_party"),
+    # dict(name="Llama 3.x(LLM Party で読み込む)", license="Llama Community License", lic="llama3", use="汎用の文章モデル(LLM Party で読み込んで使う)", src=HF + "meta-llama"),
+    # dict(name="Gemma 3(LLM Party で読み込む)", license="Gemma Terms of Use", lic="gemma", use="汎用の文章モデル(LLM Party で読み込んで使う)", src=HF + "google"),
+    # dict(name="Mistral 7B / Nemo / Small(LLM Party で読み込む)", license="Apache-2.0", lic="apache", use="汎用の文章モデル(LLM Party で読み込んで使う)", src=HF + "mistralai"),
+    # dict(name="Phi-4(LLM Party で読み込む)", license="MIT", lic="mit", use="汎用の文章モデル(LLM Party で読み込んで使う)", src=HF + "microsoft"),
+    dict(name="textlint", license="MIT", use="校正専用(日本語の文章ルールで調べる)", vram="使いません",
+         get="Node.js(npm)があれば、文章編集の「校正」の「ダウンロードする」を押すと入ります。入れなくても、組み込みのルールで調べます。",
+         note="助詞の重なり・ら抜きなどを調べます。この拡張には含めていません。", src="https://textlint.org/"),
+]
+
+
 TYPE_LICENSE = {
     "FLUX.2 Klein 9B": "flux_nc", "FLUX.2 Klein 9B Base": "flux_nc",
+    "MiniMax-H3-Image": "minimax_image", "MiniMax-H3-Image Turbo": "minimax_image",
+    "MiniMax H3": "minimax_h3", "MiniMax H3 Turbo": "minimax_h3",
 }
 
 
@@ -397,7 +461,6 @@ def type_license(name, info):
 
 
 def missing_help(model_type, info, field, tr=lambda x: x):
-    """ファイルが見つからないときのエラー文に足す、そのモデルの案内(どのファイルを使うか・配布元)。無ければ空文字"""
     key = guide_key(info) if info else None
     if not key or not field:
         return ""

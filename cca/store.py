@@ -1,10 +1,3 @@
-"""前回設定とプロンプトプリセットをサーバー側の JSON に保存する。
-
-保存先: <ComfyUI>/user/default/cca_generator/
-  state_v2.json        種別ごとの前回設定(旧版の state.json は読まない)
-  prompt_presets.json  プロンプトプリセット(Positive / Negative のセット)
-  prompt_presets_hidden.json  一覧から消したおすすめプリセット(★)の記録 {"hidden": ["<基礎モデル>|<タスク>|<名前>", ...]}
-"""
 import hashlib
 import hmac
 import json
@@ -14,13 +7,14 @@ import threading
 
 import folder_paths
 
+from . import debugmode
 from .i18n import tr
 from .specs import MODEL_TYPES, TASK_KEYS, TASKS_ALL, TYPE_KEYS
 
 _lock = threading.Lock()
 STATE_FILE = "state_v2.json"
 PRESET_FILE = "prompt_presets.json"
-AUDIO_PRESET_FILE = "audio_presets.json"  # 第42版: 声・音楽のプリセット(画像・動画とは別)
+AUDIO_PRESET_FILE = "audio_presets.json"
 HIDDEN_FILE = "prompt_presets_hidden.json"
 MAX_PRESET_NAME = 80
 MAX_PRESETS = 500
@@ -32,7 +26,7 @@ def _base_dir():
         base = folder_paths.get_user_directory()
     except Exception:
         base = os.path.join(getattr(folder_paths, "base_path", os.getcwd()), "user")
-    d = os.path.join(base, "default", "cca_generator")
+    d = debugmode.user_dir(base)
     os.makedirs(d, exist_ok=True)
     return d
 
@@ -47,7 +41,7 @@ def _read(name, default):
         return default
     except Exception:
         try:
-            os.replace(path, path + ".broken")  # 壊れたファイルは退避して空から始める
+            os.replace(path, path + ".broken")
         except Exception:
             pass
         return default
@@ -85,7 +79,6 @@ def _hidden():
 
 
 def hide_builtin(preset_id):
-    """おすすめプリセット(★)を一覧から消す。preset_id は「基礎モデル|タスク|名前」"""
     preset_id = str(preset_id or "").strip()
     if preset_id.count("|") < 2:
         raise ValueError(tr('プリセットの指定が不正です'))
@@ -97,7 +90,6 @@ def hide_builtin(preset_id):
 
 
 def unhide_builtin(base, task):
-    """その基礎モデル・タスクで消したおすすめプリセットを元に戻す。戻した件数を返す"""
     prefix = f"{base}|{task}|"
     with _lock:
         hidden = _hidden()
@@ -144,7 +136,6 @@ def _preset_file(group):
 
 
 def save_preset(name, positive, negative, group=""):
-    """group = "audio" なら声・音楽のプリセット(別のファイル)"""
     name = (name or "").strip()[:MAX_PRESET_NAME]
     if not name:
         raise ValueError(tr('プリセット名が空です'))
@@ -166,7 +157,6 @@ def delete_preset(name, group=""):
     return existed
 
 
-# ---------------------------------------------------------------- 第31版: 複数画像タイル生成の前回の設定(生成回数も)
 TILE_FILE = "tile_settings.json"
 TILE_MAX_TEXT = 4000
 
@@ -189,9 +179,61 @@ def _clean_prefs(values, nest):
     return out
 
 
+MS_PREFS_FILE = "ms_prefs.json"
+MS_PRESET_FILE = "ms_presets.json"
+MS_IGNORED_FILE = "ms_ignored.json"
+MS_MAX_IGNORED = 300
+
+
+MS_MAX_LOGOS = 24
+MS_MAX_LOGO_BYTES = 12_000_000
+
+
+def ms_data(prefs_only=False):
+    out = {"prefs": _read(MS_PREFS_FILE, {})}
+    if not prefs_only:
+        out["presets"] = _read(MS_PRESET_FILE, {})
+        out["ignored"] = [x for x in _read(MS_IGNORED_FILE, {}).get("hidden", []) if isinstance(x, str)]
+    return out
+
+
+def _clean_logos(values):
+    out = []
+    for o in (values if isinstance(values, list) else [])[:MS_MAX_LOGOS]:
+        src = o.get("src") if isinstance(o, dict) else None
+        if not (isinstance(src, str) and src.startswith("data:image/") and len(src) <= MS_MAX_LOGO_BYTES):
+            continue
+        item = {"src": src, "tone": o.get("tone") if o.get("tone") in ("gray", "bw") else ""}
+        for k in ("id", "x", "y", "w", "thr"):
+            try:
+                item[k] = float(o.get(k))
+            except (TypeError, ValueError):
+                pass
+        out.append(item)
+    return out
+
+
+def save_ms_data(data):
+    if not isinstance(data, dict):
+        raise ValueError(tr('設定の形が不正です'))
+    with _lock:
+        if isinstance(data.get("prefs"), dict):
+            _write(MS_PREFS_FILE, _clean_prefs(data["prefs"], True))
+        if isinstance(data.get("presets"), dict):
+            out = {}
+            for k, v in list(data["presets"].items())[:MAX_PRESETS]:
+                if isinstance(k, str) and k.split("::", 1)[0] in ("fmt", "colo") and 0 < len(k) <= MAX_PRESET_NAME + 6 and isinstance(v, dict):
+                    body = dict(v)
+                    logos = body.pop("logos", None)
+                    out[k] = _clean_prefs(body, True)
+                    if logos is not None:
+                        out[k]["logos"] = _clean_logos(logos)
+            _write(MS_PRESET_FILE, out)
+        if isinstance(data.get("ignored"), list):
+            _write(MS_IGNORED_FILE, {"hidden": [str(x)[:400] for x in data["ignored"] if isinstance(x, str)][-MS_MAX_IGNORED:]})
+
+
 def save_tile_settings(values):
-    """画面の設定をそのまま覚える(文字・数・真偽だけ。長い文字は切る)。
-    第34版: 画像用の設定の中に、動画用の設定を video として 1 段だけ入れられる"""
     if not isinstance(values, dict):
         raise ValueError(tr('設定の形が不正です'))
     out = _clean_prefs(values, True)
@@ -200,7 +242,6 @@ def save_tile_settings(values):
     return out
 
 
-# ---------------------------------------------------------------- 文字の書式のテンプレート(動画編集)
 STYLE_FILE = "text_styles.json"
 STYLE_KEYS = ("font", "size", "color", "stroke", "strokeWidth", "strokeDx", "strokeDy", "strokeAlpha",
               "bg", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius", "strokeBlur")
@@ -255,7 +296,6 @@ def delete_text_style(name):
 
 
 def hide_text_style(name, hide=True):
-    """おすすめ(★)を隠す / 全部戻す(name なし)"""
     with _lock:
         data = _read(STYLE_FILE, {})
         hidden = [x for x in data.get("hidden", []) if isinstance(x, str)]
@@ -268,9 +308,8 @@ def hide_text_style(name, hide=True):
     return hidden
 
 
-# ---- 外部 API の認証キー(平文では保存せず、ハッシュだけを api_auth.json に置く)
 API_AUTH_FILE = "api_auth.json"
-API_KEY_ENV = "CCA_API_KEY"  # 環境変数があれば、そちらを優先する
+API_KEY_ENV = "CCA_API_KEY"
 
 
 def _key_hash(key):
@@ -278,7 +317,6 @@ def _key_hash(key):
 
 
 def api_key_status():
-    """{"state": "closed"(すべて断る・初期状態) / "key"(キーのある依頼だけ) / "open"(誰でも), "enabled": キーが設定されているか, "env": 環境変数の設定か}"""
     env = bool(os.environ.get(API_KEY_ENV, "").strip())
     with _lock:
         saved = _read(API_AUTH_FILE, {})
@@ -287,7 +325,6 @@ def api_key_status():
 
 
 def api_key_check(candidate):
-    """送られてきたキーが合っているか。True = 通す / False = キーが違う / None = キーなしで誰でも通す設定 / "closed" = すべて断る設定"""
     env = os.environ.get(API_KEY_ENV, "").strip()
     with _lock:
         saved = _read(API_AUTH_FILE, {})
@@ -303,8 +340,6 @@ def api_key_check(candidate):
 
 
 def set_api_key(key=None):
-    """キーを設定する。key を省くと、ランダムなキーを作る。空欄("")で設定すると、キーなしで誰でも使える設定にする(None を返す)。
-    設定したキーを返す(保存するのはハッシュだけ)"""
     if key is not None and not str(key).strip():
         with _lock:
             _write(API_AUTH_FILE, {"open": True})
@@ -320,6 +355,5 @@ def set_api_key(key=None):
 
 
 def clear_api_key():
-    """キーを外す = すべての依頼を断る初期状態に戻す"""
     with _lock:
         _write(API_AUTH_FILE, {})

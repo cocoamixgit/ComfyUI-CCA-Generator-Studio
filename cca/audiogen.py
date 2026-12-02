@@ -1,19 +1,3 @@
-"""第42版: 声・音楽を作る(生成パネルの「音声・音楽」の種別)。
-
-画像・動画のような大きなワークフローは使わず、パネルの値から ComfyUI に送る小さな処理(prompt)を作る。
-手順と既定値は、それぞれの配布元の手順(ノードの既定値・公式のテンプレート)に合わせる。
-
-- Qwen3-TTS(追加ノード ComfyUI-QwenTTS / 1038lab)
-    決まった声(CustomVoice)・声を文で作る(VoiceDesign)・ボイスクローン(VoiceClone)。
-    参照音声は、参照音声(+その文)か、保存した声(Load Voice)。参照音声を保存(Voices Library)・文を書き起こす(Whisper)もできる
-- LatentSync 1.6(追加ノード ComfyUI-LatentSyncWrapper / ShmuelRonen)
-    リップシンク(動画 + 音声)を合わせた動画。動画の長さは Video Length Adjuster で声に合わせる
-- HeartMuLa(追加ノード ComfyUI_FL-HeartMuLa / filliptm)
-    スタイル(タグ)+ 歌詞 → 曲。Model Loader → Conditioning → Sampler → Decode
-- ACE-Step 1.5(ComfyUI 本体のノード。テンプレート「Text to Audio (ACE-Step 1.5)」と同じ手順)
-    UNETLoader → ModelSamplingAuraFlow → KSampler(TextEncodeAceStepAudio1.5 / ConditioningZeroOut / EmptyAceStep1.5LatentAudio)
-    → VAEDecodeAudio。テキストエンコーダーは DualCLIPLoader(種類 ace)
-"""
 import json
 import os
 import random
@@ -22,7 +6,6 @@ import folder_paths
 
 from .specs import NONE, TYPE_INFO
 
-# 種別ごとの、音音楽・音声の設定(パネルの audio_opts。JSON)の既定値と選べる値
 QWEN_LANGS = ["Auto", "Chinese", "English", "Japanese", "Korean", "French", "German", "Spanish", "Portuguese", "Russian", "Italian"]
 QWEN_SPEAKERS = ["Aiden", "Dylan", "Eric", "Ono_Anna", "Ryan", "Serena", "Sohee", "Uncle_Fu", "Vivian"]
 QWEN_ATTN = ["auto", "sage_attn", "flash_attn", "sdpa", "eager"]
@@ -37,47 +20,39 @@ FORMATS = ["mp3", "flac", "opus"]
 MP3_QUALITY = ["V0", "128k", "320k"]
 
 COMMON = {"format": "mp3", "mp3q": "V0"}
-# 第43版: RVC の設定(RVC の種別と、Qwen3-TTS の「RVC で声を変える」で共通)。index: 空 = 同じ名前の .index、(none) = 使わない
 RVC_DEF = dict(rvc_model="", rvc_index="", rvc_pitch=0, rvc_index_rate=0.75, rvc_protect=0.33, rvc_rms=0.25, rvc_speaker=0,
                rvc_unload=False)
 DEFAULTS = {
-    # ComfyUI-QwenTTS の Advanced ノードの既定値
     "Qwen3-TTS": dict(COMMON, language="Auto", speaker="Ryan", model_size="1.7B", device="auto", precision="bf16", attention="auto",
                       max_new_tokens=2048, do_sample=False, top_p=0.9, top_k=50, temperature=0.9, repetition_penalty=1.0,
                       unload_models=True, ref_audio="", ref_text="", x_vector_only=False, voice="", save_voice="",
                       stt_model="small", stt_lang="auto", inst_char="", inst_style="", rvc_on=False, **RVC_DEF),
     "RVC": dict(COMMON, audio="", **RVC_DEF),
-    # ComfyUI-LatentSyncWrapper の既定値(Video Length Adjuster: normal・無音 0.5 秒)
     "LatentSync 1.6": dict(video="", audio="", length_mode="normal", silent_padding=0.5),
-    # ComfyUI_FL-HeartMuLa の既定値(長さ 60 秒・温度 1.0・top_k 50・3B・メモリ auto)
     "HeartMuLa": dict(COMMON, duration=60, temperature=1.0, top_k=50, model_version="3B", memory_mode="auto", precision="auto",
                       use_4bit=False),
-    # テンプレート「Text to Audio (ACE-Step 1.5)」の値(長さ 120 秒・シフト 3・LM の CFG 2 / 温度 0.85 / top_p 0.9)。
-    # BPM・キー・拍子・言語はノードの既定値(120・C major・4・en)
     "ACE-Step 1.5": dict(COMMON, duration=120, bpm=120, keyscale="C major", timesig="4", language="en", instrumental=False,
                          think=True, lm_cfg=2.0, lm_temp=0.85, lm_top_p=0.9, lm_top_k=0, lm_min_p=0.0, shift=3.0),
-    # TRELLIS.2: ComfyUI 同梱テンプレート「画像 → 3D」の値(骨組み 12 ステップ・形 20 ステップ・色 12 ステップ・CFG 7.5 / 色は 1.0・面 70 万・テクスチャ 4096)
     "TRELLIS.2": dict(faces=700000, texture=4096, ss_steps=12, ss_cfg=7.5, shape_steps=20, shape_cfg=7.5, tex_steps=12, tex_cfg=1.0,
                       metal_mode="fixed", metallic=0.0, rough_mode="model", roughness=0.5, up_steps=12, ss_shift=5.0, ss_rescale=0.7, shape_rescale=0.5,
                       crop_pad=1.1, crop_bg="black", remesh_res=768, remesh_smooth=20, remesh_small=0.01, crease=180.0, uv_pad=1, uv_weld=0.0002,
                       normal_res=2048, cage=0.05, ao_res=1024, ao_samples=64, ao_dist=0.71, ao_strength=1.0, ao_bias=0.01),
 }
-# 種別 → どの手順で作るか
-GEN = {"Qwen3-TTS": "qwen_tts", "RVC": "rvc", "LatentSync 1.6": "latentsync", "HeartMuLa": "heartmula", "ACE-Step 1.5": "ace", "TRELLIS.2": "trellis2"}
-LIP_FPS = 25.0  # LatentSync のコマの速さ
-# 歌なし(インストゥルメンタル)のときの歌詞(ACE-Step の書き方)
+DEFAULTS["Unlimited-SVG"] = dict(temperature=0.0, max_tokens=30000, image_size=2048, crop_to_aspect=False, top_p=1.0, top_k=0,
+                                 repetition_penalty=1.0, no_repeat_ngram_size=0, auto_close_svg=True, prompt="")
+GEN = {"Unlimited-SVG": "usvg", "Qwen3-TTS": "qwen_tts", "RVC": "rvc", "LatentSync 1.6": "latentsync", "HeartMuLa": "heartmula", "ACE-Step 1.5": "ace", "TRELLIS.2": "trellis2"}
+LIP_FPS = 25.0
 INSTRUMENTAL = "[Instrumental]"
 
 
 def spec():
-    """パネルに渡す: 種別ごとの既定値と、選べる値"""
     return {"defaults": DEFAULTS, "gen": GEN, "choices": {
         "language": QWEN_LANGS, "speaker": QWEN_SPEAKERS, "attention": QWEN_ATTN, "stt_model": WHISPER_MODELS,
         "stt_lang": WHISPER_LANGS, "ace_language": ACE_LANGS, "keyscale": ACE_KEYS, "format": FORMATS, "mp3q": MP3_QUALITY,
         "timesig": ["2", "3", "4", "6"], "length_mode": ["normal", "pingpong", "loop_to_audio"],
         "memory_mode": ["auto", "normal", "low", "ultra"], "hm_precision": ["auto", "fp32", "fp16", "bf16"],
         "precision": ["bf16", "fp16", "fp32"], "model_size": ["0.6B", "1.7B"], "texture": [1024, 2048, 4096],
-        "normal_res": [512, 1024, 2048, 4096], "crop_bg": ["black", "white", "gray"], "metal_mode": ["fixed", "model"], "rough_mode": ["model", "fixed"]}}
+        "normal_res": [512, 1024, 2048, 4096], "crop_bg": ["black", "white", "gray"], "metal_mode": ["fixed", "model"], "rough_mode": ["model", "fixed"], "image_size": [2048, 1280, 1024]}}
 
 
 def _opts(model_type, raw):
@@ -108,7 +83,6 @@ def _pick(v, options, d):
 
 
 def _file(value, label):
-    """input / output の音声・動画("名前 [input]" など)。無ければ分かるように止める"""
     v = str(value or "").strip()
     if not v or v == NONE:
         raise ValueError(f"{label}を選んでください")
@@ -143,7 +117,6 @@ def _qwen(p, o, task, text, instruct, seed):
               "seed": _seed(seed, 0xFFFFFFFFFFFFFFFF)}
     if not str(text or "").strip():
         raise ValueError("読み上げるテキストを書いてください")
-    # 話し方のひな形(Voice Instruct)。指示を書いていなければ、選んだひな形を使う
     inst = str(instruct or "")
     if task in ("TTS", "TTD") and not inst.strip() and (o.get("inst_char") or o.get("inst_style")):
         p["inst"] = {"class_type": "AILab_Qwen3TTSVoiceInstruct",
@@ -156,7 +129,7 @@ def _qwen(p, o, task, text, instruct, seed):
         if isinstance(inst, str) and not inst.strip():
             raise ValueError("声の説明を書いてください(どんな声か)")
         p["gen"] = {"class_type": "AILab_Qwen3TTSVoiceDesign_Advanced", "inputs": dict(common, model_size="1.7B", text=text, instruct=inst)}
-    else:  # TTC: ボイスクローン
+    else:
         inputs = dict(common, target_text=text, reference_text=str(o.get("ref_text") or ""), x_vector_only=bool(o.get("x_vector_only")))
         if o.get("voice"):
             p["voice"] = {"class_type": "AILab_Qwen3TTSLoadVoice", "inputs": {"voice_name": str(o["voice"]), "custom_path": ""}}
@@ -171,7 +144,6 @@ def _qwen(p, o, task, text, instruct, seed):
 
 
 def _rvc(p, src, o):
-    """src(AUDIO)を RVC で変える → 変えた AUDIO の参照"""
     from .rvcnode import NONE as RVC_NONE, guess_index
     model = str(o.get("rvc_model") or "").strip()
     if not model or model == RVC_NONE:
@@ -190,7 +162,6 @@ def _latentsync(p, o, v):
     p["vid"] = {"class_type": "LoadVideo", "inputs": {"file": _file(o.get("video"), "リップシンクする動画")}}
     p["parts"] = {"class_type": "GetVideoComponents", "inputs": {"video": ["vid", 0]}}
     p["aud"] = {"class_type": "LoadAudio", "inputs": {"audio": _file(o.get("audio"), "合わせる音声")}}
-    # LatentSync は 25fps のコマで動く(追加ノードの例のワークフローも 25fps で読み込む)。コマを 25fps に並べ直す
     p["rate"] = {"class_type": "CCAFramesAtFps", "inputs": {"images": ["parts", 0], "fps": ["parts", 2], "target": LIP_FPS}}
     p["fit"] = {"class_type": "VideoLengthAdjuster", "inputs": {
         "images": ["rate", 0], "audio": ["aud", 0], "mode": _pick(o.get("length_mode"), ["normal", "pingpong", "loop_to_audio"], "normal"),
@@ -249,11 +220,13 @@ def _ace(p, o, v, tags, lyrics):
 
 
 def build_prompt(v):
-    """パネルの値 v(ウィジェット名 → 値。プレフィックスは %date% などを置き換えたもの)→ (prompt, 結果の種類 "audio" / "video", 記録する設定)"""
     from .wildcards import resolve as resolve_wildcards
     mt, task = v.get("model_type"), v.get("task")
     info = TYPE_INFO.get(mt)
-    if info and info["kind"] == "3d":  # 3D(TRELLIS.2)も同じ流れで作る
+    if info and info.get("gen") == "usvg":
+        from .gensvg import build_prompt as build_svg
+        return build_svg(v)
+    if info and info["kind"] == "3d":
         from .gen3d import build_prompt as build_3d
         return build_3d(v)
     if not info or info["kind"] != "audio":
@@ -263,12 +236,12 @@ def build_prompt(v):
     o = _opts(mt, v.get("audio_opts"))
     pos, neg = str(v.get("positive") or ""), str(v.get("negative") or "")
     template = ""
-    try:  # ワイルドカード(__名前__)は画像・動画と同じく、生成のたびに置き換える
+    try:
         rp, rn = resolve_wildcards(pos, neg, v.get("seed"))
         if (rp, rn) != (pos, neg):
             template = pos
         pos, neg = rp, rn
-    except Exception:  # noqa: BLE001  置き換えられないときは書いたまま
+    except Exception:  # noqa: BLE001
         pass
     gen = GEN[mt]
     p = {}
@@ -279,26 +252,25 @@ def build_prompt(v):
     else:
         if gen == "qwen_tts":
             ref = _qwen(p, o, task, pos, neg, v.get("seed"))
-            if o.get("rvc_on"):  # 第43版: 読み上げた声を RVC で変える
+            if o.get("rvc_on"):
                 ref = _rvc(p, ref, o)
         elif gen == "rvc":
             p["src"] = {"class_type": "LoadAudio", "inputs": {"audio": _file(o.get("audio"), "変換する音声")}}
             ref = _rvc(p, ["src", 0], o)
         elif gen == "heartmula":
             from .compat import fix_heartmula_repos
-            fix_heartmula_repos()  # コーデックの配布元が変わったので、追加ノードの設定を新しい名前に
+            fix_heartmula_repos()
             ref = _heartmula(p, o, v, pos, neg)
         else:
             ref = _ace(p, o, v, pos, neg)
         _save_audio(p, ref, v["_aprefix"], o)
-        # ボイスクローンとき: 参照音声を名前を付けて保存する(Voices Library)
         if gen == "qwen_tts" and task == "TTC" and o.get("save_voice") and not o.get("voice"):
             p["lib"] = {"class_type": "AILab_Qwen3TTSVoicesLibrary", "inputs": {
                 "reference_audio": ["ref", 0], "reference_text": str(o.get("ref_text") or ""), "model_size": p["gen"]["inputs"]["model_size"],
                 "device": p["gen"]["inputs"]["device"], "precision": p["gen"]["inputs"]["precision"], "x_vector_only": bool(o.get("x_vector_only")),
                 "voice_name": str(o["save_voice"]), "save_path": "", "unload_models": True}}
             p["libout"] = {"class_type": "PreviewAny", "inputs": {"source": ["lib", 0]}}
-    if gen in ("latentsync", "rvc"):  # 文の欄は使わない(情報にも出さない)
+    if gen in ("latentsync", "rvc"):
         pos = neg = template = ""
     used = {"model_type": mt, "task": task, "positive": pos, "negative": neg, "template": template, "seed": v.get("seed"),
             "steps": v.get("steps"), "cfg": v.get("cfg"), "opts": o}
@@ -308,7 +280,6 @@ def build_prompt(v):
 
 
 def transcribe_prompt(value, model, lang):
-    """参照音声を文にする(Whisper)。結果は PreviewAny の text で返る"""
     return {"ref": {"class_type": "LoadAudio", "inputs": {"audio": _file(value, "書き起こす声")}},
             "stt": {"class_type": "AILab_Qwen3TTSWhisperSTT", "inputs": {"audio": ["ref", 0], "model_size": _pick(model, WHISPER_MODELS, "small"),
                                                                         "language": _pick(lang, WHISPER_LANGS, "auto"), "unload_models": True}},
@@ -320,7 +291,6 @@ def random_seed():
 
 
 class CCAFramesAtFps:
-    """コマ(IMAGE)を、fps から target の速さに並べ直す(近いコマを選ぶ。長さ(秒)は変わらない)"""
     CATEGORY = "CCA Generator"
     FUNCTION = "run"
     RETURN_TYPES = ("IMAGE",)
@@ -342,7 +312,6 @@ class CCAFramesAtFps:
 
 
 class CCASaveVideoFile:
-    """LatentSync の結果(VIDEO)を output に MP4 で保存する(保存先は生成パネルの「動画の保存先」)"""
     CATEGORY = "CCA Generator"
     FUNCTION = "save"
     OUTPUT_NODE = True

@@ -1,13 +1,3 @@
-"""枠(バウンディングボックス)で指定した配置を、プロンプトに組み込む。
-
-パネルの layout_boxes(JSON)= {"boxes": [{"x", "y", "w", "h"(0〜1 の割合), "type": "obj" / "text",
-"desc": 説明, "text": 書く文字(type が text のとき), "character": 人物か(MOSS のみ), "shape": rect / circle / tri1 / tri2 / tri3(範囲別指定の形。三角は fx / fy で反転)}]}
-
-ComfyUI 本体と同じ組み立て方にする:
-  枠 → Create Bounding Boxes の elements(build_elements)→ FLUX 3 Image Layout Prompt / MOSS-Image Layout Prompt
-キュー投入時(split.py)にプロンプトの文字列へ組み込むので、枠が無いときはプロンプトの文字列も
-キャッシュの効き方も今まで通り。
-"""
 import json
 import math
 
@@ -17,8 +7,6 @@ from .specs import layout_kind
 
 
 def parse_boxes(value):
-    """layout_boxes の JSON → 枠の一覧(大きさの無い枠だけ捨てる。説明が空の枠も残すのは、
-    パネルの枠の番号とプロンプトの <obj_N> の番号をずらさないため)"""
     try:
         data = json.loads(value) if isinstance(value, str) else (value or {})
     except (TypeError, ValueError):
@@ -60,13 +48,12 @@ def _grid(v):
 
 
 def build_elements(boxes):
-    """Create Bounding Boxes の elements と同じ形(bbox は 0〜1000 の [y0, x0, y1, x1])"""
     regions = [{"x": b["x"], "y": b["y"], "w": b["w"], "h": b["h"], "type": b["type"], "text": b["text"],
                 "desc": b["desc"], "palette": []} for b in boxes]
     try:
         from comfy_extras.nodes_bounding_boxes import build_elements as core_build
         return core_build(regions)
-    except Exception:  # noqa: BLE001  古い ComfyUI など: 同じ計算をここで行う
+    except Exception:  # noqa: BLE001
         out = []
         for r in regions:
             el = {"type": r["type"], "bbox": [_grid(r["y"]), _grid(r["x"]), _grid(r["y"] + r["h"]), _grid(r["x"] + r["w"])]}
@@ -83,9 +70,8 @@ def _exec(node_name, **kwargs):
 
 
 def apply_layout(model_type, task, positive, layout_boxes, width=1024, height=1024):
-    """枠があれば、その種別のレイアウトの書き方でプロンプトに組み込む。無ければ positive をそのまま返す"""
     kind = layout_kind(model_type, task)
-    if kind == "region":  # 専用の枠の書き方が無いモデル: 枠は 領域プロンプト(regional.py)が領域として使う
+    if kind == "region":
         return positive
     boxes = parse_boxes(layout_boxes) if kind else []
     if not boxes:

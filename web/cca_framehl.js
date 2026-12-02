@@ -1,5 +1,4 @@
-// CCA Generator: 書き出す範囲の枠を強調表示する(画像編集・動画編集で共通の欄)
-// 画面で見やすくするだけで、保存・書き出しには入らない。設定はブラウザに、編集ごとに別の名前で覚える
+import "./cca_dbg.js";
 export const FH_DEF = { on: false, color: "#2ee66b", w: 3 };
 export const FH_MAX = 20;
 
@@ -14,7 +13,6 @@ export function loadFrameHl(key) {
   };
 }
 
-// 強調表示のときに、範囲のまわりに空ける幅(画面の px)
 export const frameHlPad = (v) => (v?.on ? v.w : 0);
 
 export function frameHlHtml() {
@@ -34,7 +32,6 @@ ${scope} .fhl-opt input[type=number]{width:4.5em}
 ${scope} .fhl.off .fhl-opt{opacity:.45}`;
 }
 
-// root: 欄の入れ物、key: 覚える名前、cb(設定): 変わったとき(つないだときにも 1 回呼ぶ)
 export function bindFrameHl(root, key, cb) {
   const q = (k) => root.querySelector(`[data-fh="${k}"]`);
   let cur = loadFrameHl(key);
@@ -47,7 +44,7 @@ export function bindFrameHl(root, key, cb) {
   };
   const set = (p) => {
     cur = { ...cur, ...p };
-    try { localStorage.setItem(key, JSON.stringify(cur)); } catch { /* 覚えられなくても今は使える */ }
+    try { localStorage.setItem(key, JSON.stringify(cur)); } catch { }
     show();
     cb(cur);
   };
@@ -59,7 +56,6 @@ export function bindFrameHl(root, key, cb) {
     set({ w: n >= 1 ? Math.min(FH_MAX, n) : cur.w });
     q("w").value = cur.w;
   };
-  // 設定の読み込みのあとは、読み込んだ値にする
   window.addEventListener("cca-settings-imported", () => { cur = loadFrameHl(key); show(); cb(cur); });
   show();
   cb(cur);

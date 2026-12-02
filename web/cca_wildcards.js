@@ -1,14 +1,10 @@
-// 第29版: ワイルドカード(プロンプトに __名前__ と書くと、生成のたびに登録した行のどれか 1 つに置き換わる)。
-// 置き換えるのはサーバー(キューに入れるとき。wildcards.py)。ここは一覧(押すとプロンプトのカーソルの位置に入る)と編集。
-// 保存・削除はプロンプトのプリセットと同じ考え方: 選んで「編集」、「新規」は空の欄から。おすすめ(★)は消すと一覧から外れ、
-// 「消したおすすめを戻す」で戻る。編集したおすすめは「★ おすすめの内容に戻す」で元の中身に戻せる。
 import { api } from "../../scripts/api.js";
 import { T, confirm } from "./cca_i18n.js";
 
 let ctx = null;
 let items = [];
 let hiddenN = 0;
-let editing = null; // 編集中の名前(新規は "")
+let editing = null;
 const tok = (name) => `__${name}__`;
 const $ = (s) => ctx.root.querySelector(s);
 
@@ -60,7 +56,6 @@ async function load() {
   render();
 }
 export const wildcardNames = () => new Set(items.map((x) => x.name));
-// プロンプトの中の、登録の無い __名前__
 export function unknownWildcards(text) {
   if (!items.length) return [];
   const known = wildcardNames();
@@ -77,7 +72,7 @@ function render() {
   list.innerHTML = items.map((x) => `<button class="chip" data-wc="${ctx.esc(x.name)}" title="${ctx.esc(`${x.lines.length} ${T("行")}: ${x.lines.slice(0, 8).join(", ")}${x.lines.length > 8 ? " …" : ""}`)}">${ctx.esc(tok(x.name))}</button>`).join("")
     || `<span class="hint">${T("ワイルドカードがありません。「新規」で作れます。")}</span>`;
   for (const b of list.querySelectorAll("[data-wc]")) {
-    b.onmousedown = (e) => e.preventDefault(); // プロンプト欄のカーソルを動かさない
+    b.onmousedown = (e) => e.preventDefault();
     b.onclick = () => ctx.insertWord("positive", tok(b.dataset.wc));
   }
   const sel = $("#cca-wc-sel");
@@ -145,7 +140,6 @@ export function setupWildcards(c) {
   ctx = c;
   const words = $("#cca-words"), wc = $("#cca-wc");
   const wb = $("#cca-words-btn"), cb = $("#cca-wc-btn");
-  // 「サンプルワード」と「ワイルドカード」は、どちらか 1 つを開く(もう一度押すと閉じる)
   const show = (which) => {
     const w = which === "words" && words.classList.contains("hide");
     const k = which === "wc" && wc.classList.contains("hide");

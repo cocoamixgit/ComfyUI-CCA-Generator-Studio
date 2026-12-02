@@ -1,10 +1,3 @@
-"""モデル種別・タスク・既定値・表示項目の定義(Python 側が唯一の定義元)。
-
-既定値の出典(優先順):
-  1. Full_generator.json の PRESET MEMO(ノード301)と、元ワークフローのローダーに入っていたファイル名
-  2. ComfyUI-Krea2-Forge-UI の README(Krea2 の UNet 名)
-  3. 公式/コミュニティの推奨値(MEMO に無い項目のみ。SPEC.md「既定値の出典」に一覧)
-"""
 
 NONE = "(none)"
 TASKS_ALL = ["T2I", "I2I", "T2V", "I2V", "R2V", "TTS", "TTD", "TTC", "T2M", "VC", "LIP", "I23D"]
@@ -14,7 +7,6 @@ TASK_LABELS = {
     "T2V": "テキスト → 動画",
     "I2V": "画像 → 動画",
     "R2V": "参照画像 → 動画",
-    # 第42版: 声・音楽
     "TTS": "テキスト読み上げ(プリセットの声)",
     "TTD": "テキスト読み上げ(声を文章で指定)",
     "TTC": "テキスト読み上げ(ボイスクローン)",
@@ -24,91 +16,67 @@ TASK_LABELS = {
     # 3D
     "I23D": "画像 → 3D",
 }
-ROUTE_COUNT = 28
-# 入力画像の欄(1 枚目は標準のアップロード/マスク付き。FLUX.3 Klein は最大 10 枚)
+ROUTE_COUNT = 29
 MAX_IMAGE_SLOTS = 10
 IMAGE_WIDGETS = ["image"] + [f"image_{i}" for i in range(2, MAX_IMAGE_SLOTS + 1)]
 
-# MOSS Edit の Edit 形式(ComfyUI の TextEncodeMOSSImageEdit と同じ並び)
 EDIT_FORMATS = ["ai-toolkit", "ai-toolkit (kv_cache off)", "Moss-Image-Edit"]
 EDIT_FORMAT_AUTO = "自動"
-# 参照画像の大きさ。既定は「自動」: Edit 形式が chinoll 版(Moss-Image-Edit)なら長辺 512
-# (配布元 Chenkin-x のワークフローの reference_max_edge)、ai-toolkit 形式なら出力と同じ大きさ
 REF_SIZE_AUTO = "自動(Edit LoRA に合わせる)"
 REF_SIZE_SAME = "出力と同じ"
 REF_SIZES = {REF_SIZE_AUTO: -1, REF_SIZE_SAME: 0, "長辺 512": 512, "長辺 768": 768, "長辺 1024": 1024}
-# 第5版までの選択肢名 → 今の名前(保存済みの設定・ワークフローを読み替える)
 REF_SIZE_OLD = {"出力と同じ(推奨)": REF_SIZE_SAME, "長辺 512(背景・場面を変えるとき)": "長辺 512",
                 "長辺 768(メモリが足りないとき)": "長辺 768"}
-# 出力サイズの決め方(画像→画像・画像→動画)。Forge の「Resize to / Resize by」と同じ考え方
-# VRAM の補い方(足りない分のモデルの層を CPU 側のメモリに置き、必要なときだけ GPU に送る)
 VRAM_AUTO = "自動"
 VRAM_FULL = "full"
 VRAM_FAST = "fast"
 VRAM_BALANCED = "balanced"
 VRAM_LOW = "low"
 VRAM_MODES = [VRAM_AUTO, VRAM_FULL, VRAM_FAST, VRAM_BALANCED, VRAM_LOW]
-SIZE_MODE_KEEP = "サイズ指定"       # 今まで通り(幅・高さ、または種別ごとの決まった方法)
-SIZE_MODE_SCALE = "倍率指定"        # 画像1の大きさ × 倍率
+SIZE_MODE_KEEP = "サイズ指定"
+SIZE_MODE_SCALE = "倍率指定"
 SIZE_MODES = [SIZE_MODE_KEEP, SIZE_MODE_SCALE]
-# 画像→画像の「サイズ指定」での変え方(Forge の Resize mode と同じ)。既定は今まで通り(変えない)
 RESIZE_KEEP = "画像1のサイズ"
 RESIZE_JUST = "そのまま拡大縮小"
 RESIZE_CROP = "切り抜いて拡大縮小"
 RESIZE_FILL = "余白を埋めて拡大縮小"
 RESIZE_MODES = [RESIZE_KEEP, RESIZE_JUST, RESIZE_CROP, RESIZE_FILL]
-# Hires. fix の拡大方法(これ以外は models/upscale_models のファイル)
 HIRES_METHODS = {"Lanczos": "lanczos", "Bicubic": "bicubic", "Bilinear": "bilinear",
                  "Nearest": "nearest-exact", "Area": "area"}
 
-# loader: "unet" = UNETLoader + CLIPLoader + VAELoader
-#         "ckpt" = CheckpointLoaderSimple
-#         "wan14" = High/Low の UNet 2本 + CLIPLoader + VAELoader
-# route 番号は Full_generator.json の Flow Selector の route_00〜route_22 と同じ。
 BASES = {
     "MOSS": dict(
         loader="unet", kind="image", tasks=["T2I", "I2I"],
         routes={"T2I": 0, "I2I": 1}, negative=True, turbo=True,
-        # テキスト→画像は枠で配置を指定できる(MOSS-Image Layout Prompt)
         layout={"T2I": "moss"},
-        # 2 枚の画像を使う編集は未対応(2 枚用に学習された Edit LoRA がまだ無い)。画像1の編集だけ
         max_images={"I2I": 1}, mask={"I2I": True}, hires=True,
-        # マスクを描かなければ、元の画像から全体を編集する(処理の中の CCAEditLatent が普通の VAEEncode にする)。
-        # 第15版まではここで全体を塗ったマスクにしていたため、VAEEncodeForInpaint が画像を灰色にして、灰色から作り直していた
-        # 参照画像の大きさ(ref_size)を選べる
         ref_max_edge={"I2I": True},
-        # ComfyUI の TextEncodeMOSSImageEdit がテキストエンコーダーに付ける呼び名(Picture 1: / Picture 2:)
         image_names={"I2I": ("Picture 1", "Picture 2")},
         image_roles={"I2I": ("編集する画像", "")},
     ),
     "SD1.5": dict(
         loader="ckpt", kind="image", tasks=["T2I", "I2I"],
         routes={"T2I": 2, "I2I": 3}, negative=True, turbo=False, hires=True, max_images={"I2I": 1},
-        # 塗った所だけ作り直す(第17版)。マスクが無ければ全体 = 今まで通りの画像→画像
         mask={"I2I": True}, full_mask_if_empty={"I2I": True},
     ),
     "SDXL": dict(
         loader="ckpt", kind="image", tasks=["T2I", "I2I"],
         routes={"T2I": 4, "I2I": 5}, negative=True, turbo=False, hires=True, max_images={"I2I": 1},
-        # 塗った所だけ作り直す(第17版)。マスクが無ければ全体 = 今まで通りの画像→画像
         mask={"I2I": True}, full_mask_if_empty={"I2I": True},
     ),
     "Illustrious": dict(
         loader="ckpt", kind="image", tasks=["T2I", "I2I"],
         routes={"T2I": 6, "I2I": 7}, negative=True, turbo=False, hires=True, max_images={"I2I": 1},
-        # 塗った所だけ作り直す(第17版)。マスクが無ければ全体 = 今まで通りの画像→画像
         mask={"I2I": True}, full_mask_if_empty={"I2I": True},
     ),
     "Anima": dict(
         loader="unet", kind="image", tasks=["T2I", "I2I"],
         routes={"T2I": 8, "I2I": 21}, negative=True, turbo=False, hires=True, max_images={"I2I": 1},
-        # 塗った所だけ作り直す(第17版)。マスクが無ければ全体 = 今まで通りの画像→画像
         mask={"I2I": True}, full_mask_if_empty={"I2I": True},
     ),
     "Krea2": dict(
         loader="unet", kind="image", tasks=["T2I", "I2I"],
         routes={"T2I": 9, "I2I": 22}, negative=False, turbo=False, hires=True, max_images={"I2I": 1},
-        # 塗った所だけ作り直す(第17版)。マスクが無ければ全体 = 今まで通りの画像→画像
         mask={"I2I": True}, full_mask_if_empty={"I2I": True},
     ),
     "Qwen Image": dict(
@@ -117,44 +85,33 @@ BASES = {
         mask={"I2I": True}, full_mask_if_empty={"I2I": True},
         image_names={"I2I": ("first image", "second image")},
         image_roles={"I2I": ("編集する画像", "取り入れたい物・服など(任意)")},
-        # T2I は通常モデル、I2I は Edit モデルを使うため UNet と Turbo LoRA はタスクごとに保存
         task_scoped=["unet_name", "turbo_lora_name", "loras"],
     ),
-    # FLUX.2 Klein(ComfyUI 公式テンプレート image_flux2_klein_*)。蒸留版 = 4 ステップ・CFG 1、Base = 20 ステップ・CFG 5。
-    # 画像→画像は参照画像を最大 4 枚(各画像を ReferenceLatent で条件に足す)
     **{name: dict(
         loader="unet", kind="image", tasks=["T2I", "I2I"], family="FLUX.2 Klein",
         routes={"T2I": 23, "I2I": 23}, negative=True, turbo=False, max_images={"I2I": 4}, denoise=False,
-        # マスクを描いたら、塗っていない所は元の画像のまま(最後に貼り戻す。CCAHiresFix)
         mask={"I2I": True},
         image_names={"I2I": ("image 1", "image 2", "image 3", "image 4")},
         image_roles={"I2I": ("編集する画像", "参照画像(任意)", "参照画像(任意)", "参照画像(任意)")},
     ) for name in ("FLUX.2 Klein 4B", "FLUX.2 Klein 4B Base", "FLUX.2 Klein 9B", "FLUX.2 Klein 9B Base")},
-    # FLUX.3 Klein(テンプレート image_flux3_klein_*)。参照画像は最大 10 枚(Set Reference Multi Latent)。
-    # プロンプトでは <ref_image_0>(1 枚目)、<ref_image_1>(2 枚目)…で指す
     **{name: dict(
         loader="unet", kind="image", tasks=["T2I", "I2I"], family="FLUX.3 Klein",
         routes={"T2I": 24, "I2I": 24}, negative=True, turbo=False, max_images={"I2I": 10}, denoise=False,
-        # マスクを描いたら、塗っていない所は元の画像のまま(最後に貼り戻す。CCAHiresFix)
         mask={"I2I": True},
-        # 枠で配置を指定できる(FLUX 3 Image Layout Prompt。プロンプトでは <obj_1> のように枠の番号で指す)
         layout={"T2I": "flux3", "I2I": "flux3"},
         image_names={"I2I": tuple(f"<ref_image_{i}>" for i in range(10))},
         image_roles={"I2I": ("編集する画像",) + ("参照画像(任意)",) * 9},
     ) for name in ("FLUX.3 Klein", "FLUX.3 Klein Distilled")},
-    # SenseNova-U1.6(追加ノード ComfyUI-SenseNova-U1 / OpenSenseNova)。モデルは追加ノードの読み込み方で選ぶ
-    # (Hugging Face の名前なら初めて使うときに自動で入手、手元のものは models/sensenova)。参照画像は最大 10 枚
     "SenseNova-U1.6": dict(
         loader="sn", kind="image", tasks=["T2I", "I2I"], needs_node="SenseNovaU1ModelLoader",
         routes={"T2I": 27, "I2I": 27}, negative=False, turbo=True, sampler=False, denoise=False, max_images={"I2I": 10},
         image_roles={"I2I": ("編集する画像",) + ("参照画像(任意)",) * 9},
         lists={"unet_name": "sn_models"}, labels={"*": {"unet_name": "モデル"}},
     ),
-    # 使わない(ワークフローには残すが、選べる一覧からは外す)
     "MiniMax-H3-Image": dict(
         loader="unet", kind="image", tasks=["T2I", "I2I"], hidden=True,
         routes={"T2I": 12, "I2I": 13}, negative=False, turbo=True, max_images={"I2I": 2},
-        mask={"I2I": True},  # マスクを描いたら、塗っていない所は元の画像のまま(最後に貼り戻す)
+        mask={"I2I": True},
         auto_size_i2i=True,
         image_names={"I2I": ("<Picture 1>", "<Picture 2>")},
         image_roles={"I2I": ("編集する画像", "参照画像(任意)")},
@@ -170,32 +127,34 @@ BASES = {
         routes={"T2V": 16, "I2V": 17}, negative=True, turbo=True, max_images={"I2V": 1},
         image_roles={"I2V": ("最初のフレーム", "")},
     ),
-    # LTX-2.5(テンプレート video_ltx2_5_*)。蒸留モデルで、ステップ・CFG・サンプラーはテンプレートの固定値
-    # (半分の大きさで生成 → 潜在アップスケーラーで 2 倍 → 仕上げ)。音声も一緒に作る
     "LTX-2.5": dict(
         loader="unet", kind="video", tasks=["T2V", "I2V"],
         routes={"T2V": 25, "I2V": 25}, negative=False, turbo=False, max_images={"I2V": 2},
         audio_vae=True, cfg=False, steps=False, sampler=False, latent_upscale=True, denoise=False, audio=True,
         image_roles={"I2V": ("最初のフレーム", "最後のフレーム(任意)")},
     ),
-    # Kandinsky 6(追加ノード kandinsky6 が必要)。Pro distill: 10 ステップ・CFG 1。音声も一緒に作る
     "Kandinsky 6": dict(
         loader="k6", kind="video", tasks=["T2V", "I2V"], needs_node="Kandinsky6Sampler",
         routes={"T2V": 26, "I2V": 26}, negative=True, turbo=False, max_images={"I2V": 1}, denoise=False, audio=True,
+        image_roles={"I2V": ("最初のフレーム",)},
+    ),
+    "Prism-T8": dict(
+        loader="prism", kind="video", tasks=["T2V", "I2V"], needs_node="PrismNativeSampler",
+        labels={"*": {"unet_name": "映像のモデル(High-Noise)", "wan_low_unet": "映像のモデル(Low-Noise)"}},
+        routes={"T2V": 28, "I2V": 28}, negative=True, turbo=True, max_images={"I2V": 1}, denoise=False, audio=True,
+        audio_vae=True, sampler=False,
         image_roles={"I2V": ("最初のフレーム",)},
     ),
     "MiniMax H3": dict(
         loader="unet", kind="video", tasks=["T2V", "I2V", "R2V"], hidden=True,
         routes={"T2V": 18, "I2V": 19, "R2V": 20}, negative=False, turbo=True, mid_frame=True, fixed_fps=True, audio=True,
         max_images={"I2V": 3, "R2V": 2}, audio_vae=True,
-        cfg=False,  # BasicGuider のため CFG は使われない
+        cfg=False,
         task_scoped=["turbo_lora_name"],
         image_names={"R2V": ("<Picture 1>", "<Picture 2>")},
         image_roles={"I2V": ("最初のフレーム", "途中のフレーム(任意)", "最後のフレーム(任意)"),
                      "R2V": ("参照画像", "参照画像(任意)")},
     ),
-    # ---- 第42版: 声・音楽(画像・動画のワークフローは使わず、audiogen.py が小さな処理を作る)----
-    # labels: その種別・タスクでの欄の名前と入力例({タスク or "*": {欄: 名前, "欄_ph": 入力例}})
     "HeartMuLa": dict(
         loader="audio", kind="audio", tasks=["T2M"], gen="heartmula", needs_node="FL_HeartMuLa_Sampler",
         negative=False, turbo=False, steps=False, cfg=True, sampler=False, denoise=False,
@@ -219,7 +178,6 @@ BASES = {
                         "negative_ph": "どんな声か。例: A calm, deep adult male voice."},
                 "TTC": {"positive": "読み上げるテキスト", "positive_ph": "参照音声の声で読み上げるテキストを書きます"}},
     ),
-    # 第43版: RVC(同梱。追加ノードは要らない)
     "RVC": dict(
         loader="audio", kind="audio", tasks=["VC"], gen="rvc", needs_node="CCARVCConvert",
         negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False,
@@ -229,8 +187,6 @@ BASES = {
         negative=False, turbo=False, steps=True, cfg=True, sampler=False, denoise=False,
         labels={"*": {"steps": "ステップ数", "cfg": "リップシンクの強さ"}},
     ),
-    # ---- 3D(画像・動画のワークフローは使わず、gen3d.py が小さな処理を作る)----
-    # TRELLIS.2(ComfyUI 本体のノード。同梱のテンプレート「画像 → 3D」と同じ手順)。入力画像 1 枚 → 3D モデル(GLB)
     "TRELLIS.2": dict(
         loader="3d", kind="3d", tasks=["I23D"], gen="trellis2", needs_node="Trellis2Conditioning", output="3d",
         negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False, max_images={"I23D": 1},
@@ -239,26 +195,24 @@ BASES = {
         labels={"*": {"unet_name": "モデル", "vae_name": "形の VAE", "audio_vae_name": "色の VAE",
                       "clip_name": "画像エンコーダー", "clip_name_2": "背景除去モデル"}},
     ),
+    "Unlimited-SVG": dict(
+        loader="svg", kind="image", tasks=["I2I"], gen="usvg", needs_node="UnlimitedSVG_ImageToSVG", output="image",
+        negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False, max_images={"I2I": 1},
+        image_roles={"I2I": ("SVG にする画像",)}, labels={"*": {"clip_name": "モデル"}},
+    ),
 }
 
 BASE_DEFAULT_FLAGS = dict(
     auto_size_i2i=False, denoise=True, audio_vae=False, cfg=True,
     mask={}, image_roles={}, task_scoped=[], full_mask_if_empty={}, ref_max_edge={},
     image_names={}, hires=False,
-    # hidden: 選べる一覧に出さない / steps・sampler: 欄を出すか / latent_upscale: 潜在アップスケーラーの欄
-    # needs_node: 必要な追加ノード(無ければパネルに案内を出す) / mid_frame: 途中のフレームの位置 / fixed_fps: fps 固定
     hidden=False, steps=True, sampler=True, latent_upscale=False, needs_node=None,
     mid_frame=False, fixed_fps=False, family=None,
-    # 第10版: layout = 枠(バウンディングボックス)で配置を指定できるタスク {タスク: "flux3" / "moss"}
-    #          audio = 音声も一緒に作る(プロンプトの下に音の書き方を出す)
     layout={}, audio=False,
-    # 第42版: gen = 声・音楽の作り方(audiogen.py)/ labels = 欄の名前と入力例 / output = 結果(audio / video)
     gen=None, labels={}, output="audio", max_images={}, routes={},
-    # lists = 欄の選択肢を、その種別だけ別の一覧にする {欄: 一覧名}(SenseNova のモデル・TRELLIS.2 の画像エンコーダーなど)
     lists={},
 )
 
-# モデル種別の短い説明(プルダウンを開いたときと、選んだ種別の下に出す)。Turbo は自動で「… を少ないステップで」
 TYPE_NOTES = {
     "MOSS": "自然な文章で書く・画像の編集もできる",
     "SD1.5": "軽い・タグで書く",
@@ -277,6 +231,8 @@ TYPE_NOTES = {
     "Wan2.2 5B": "軽い(1 モデル)",
     "LTX-2.5": "音声も一緒に作る・蒸留版で速い",
     "Kandinsky 6": "音声も一緒に作る・追加ノード kandinsky6 が必要",
+    "Prism-T8": "音声も一緒に作る・追加ノード Comfyui-Prism-T8 が必要・NVIDIA の GPU 専用",
+    "Prism-T8 Turbo": "Prism-T8 を 8 ステップで速く(FreeVideo の加速・蒸留 LoRA 2 つが必要)",
     "HeartMuLa": "スタイルと歌詞から歌入りの曲を作る(最長 4 分)",
     "ACE-Step 1.5": "曲の説明と歌詞から曲を作る・速い(Turbo は 8 ステップ)",
     "Qwen3-TTS": "テキスト読み上げ・声を文章で指定・ボイスクローン(10 言語)",
@@ -284,6 +240,7 @@ TYPE_NOTES = {
     "LatentSync 1.6": "リップシンク: 動画の人物の口の動きを音声に合わせて作り直す",
     "SenseNova-U1.6": "文章で細かく書く・参照画像 10 枚までで編集・追加ノード ComfyUI-SenseNova-U1 が必要",
     "TRELLIS.2": "画像 1 枚から、色付きの 3D モデル(GLB)を作る",
+    "Unlimited-SVG": "画像を SVG(線と面のデータ)にする・i2i 専用・追加ノード ComfyUI-UnlimitedSVG が必要",
 }
 TURBO_NOTE = "{base} を少ないステップで速く(Turbo LoRA が必要)"
 
@@ -294,7 +251,6 @@ def _build_types():
         info = dict(BASE_DEFAULT_FLAGS)
         info.update(b)
         info.update(base=base, name=base, is_turbo=False)
-        # family: プリセット・標準ファイル・使い方をまとめる単位(FLUX.2 Klein 4B / 9B / Base など)
         info["family"] = b.get("family") or base
         types[base] = info
         order.append(base)
@@ -308,32 +264,21 @@ def _build_types():
 
 TYPE_INFO, MODEL_TYPES = _build_types()
 for _t, _i in TYPE_INFO.items():
-    _i["note"] = TURBO_NOTE.format(base=_i["base"]) if _i["is_turbo"] else TYPE_NOTES.get(_t, "")
+    _i["note"] = TYPE_NOTES.get(_t) or (TURBO_NOTE.format(base=_i["base"]) if _i["is_turbo"] else "")
 
 
 def layout_kind(model_type, task):
-    """枠(バウンディングボックス)で配置を指定できるなら "flux3" / "moss"、できなければ None"""
     info = TYPE_INFO.get(model_type)
     native = (info or {}).get("layout", {}).get(task) if info else None
     if native:
         return native
-    from .regional import adv_supported  # 専用の枠が無い対象モデルは、枠を 領域プロンプト の領域に使う
+    from .regional import adv_supported
     return "region" if adv_supported(model_type, task) else None
-# パネルで選べる種別(hidden のもの = MiniMax は、ワークフローには残すが一覧に出さない)
 VISIBLE_TYPES = [t for t in MODEL_TYPES if not TYPE_INFO[t]["hidden"]]
 
-# ---------------------------------------------------------------------------
-# ファイル名の既定値
-#   文字列     = 元ワークフロー/MEMO にあった名前。見つからなくてもその名前のまま表示する
-#                (何を置けばよいか分かるように)。拡張子は無ければ .safetensors を補う
-#   Hint(...) = 公式の配布名などから探す。見つからなければ (none)
-# ---------------------------------------------------------------------------
 
 
 class Hint:
-    """ファイル名の条件。fallback = 見つからないときに既定値として出す名前(「見つかりません」と入手先を案内するため)
-    path=True: ファイル名だけでなくフォルダ名も含めて探す(Kandinsky 6 のように
-    「フォルダ名/transformer/diffusion_pytorch_model.safetensors」で配られるもの)"""
     def __init__(self, *all_tokens, exclude=(), fallback=None, path=False):
         self.all = [t.lower() for t in all_tokens]
         self.exclude = [t.lower() for t in exclude]
@@ -348,17 +293,12 @@ class Hint:
 
 UMT5 = "umt5_xxl_fp8_e4m3fn_scaled"
 QWEN_VAE = "qwen_image_vae"
-# MiniMax H3 Turbo LoRA(lightx2v/Minimax-h3-Turbo の ComfyUI 用 8 ステップ版)。持っている版があればそれを使い、
-# 無ければ配布元のおすすめ(fl2v v1.2 768p / ref2v v1.1 768p)を出す。参照画像→動画は ref2v 用の LoRA
 MINIMAX_H3_TURBO = Hint("minimax_h3", "fl2v", "turbo", "8step", "comfyui",
                         fallback="minimax_h3_fl2v_turbo_8step_v1.2_768p_comfyui_bf16")
 MINIMAX_H3_REF_TURBO = Hint("minimax_h3", "ref2v", "turbo", "8step", "comfyui",
                             fallback="minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16")
-# MiniMax-H3-Image Turbo: pDMD 2 ステップ LoRA(akhaliq/minimax-h3-image-pdmd-2step の ComfyUI 用)。
-# 配布元の手順: 強度 1.0 / 2 steps / euler / simple / CFG なし / シフト 12(MiniMaxH3SigmaShift)
 MINIMAX_IMAGE_TURBO = Hint("minimax_h3", "pdmd", fallback="minimax_h3_pdmd_2nfe_comfyui")
 
-# 種別ごと(全タスク共通)の既定値
 TYPE_DEFAULTS = {
     "MOSS": dict(
         unet_name="moss_image_sft_int8_convrot", clip_name="qwen3.5_9b_w4a8_gptq",
@@ -371,7 +311,6 @@ TYPE_DEFAULTS = {
     ),
     "SD1.5": dict(ckpt_name=NONE),
     "SDXL": dict(ckpt_name=NONE),
-    # 元ワークフローのチェックポイント欄に入っていたもの
     "Illustrious": dict(ckpt_name="CMAnimaZ2"),
     "Anima": dict(
         unet_name=Hint("anima", exclude=("lora", "vae")), clip_name="qwen_3_06b_base",
@@ -380,7 +319,6 @@ TYPE_DEFAULTS = {
     "Krea2": dict(
         unet_name="Krea2cocoamix3", clip_name="qwen3vl_4b_fp8_scaled",
         clip_type="krea2", vae_name=QWEN_VAE,
-        # ComfyUI-Krea2-Forge-UI の指定(初期状態は無効・強度 0.72)
         loras=[dict(name="krea2cocoasketch_dataset", strength=0.72, on=False)],
     ),
     "Qwen Image": dict(
@@ -389,7 +327,6 @@ TYPE_DEFAULTS = {
     "Qwen Image Turbo": dict(
         clip_name="qwen_2.5_vl_7b_fp8_scaled", clip_type="qwen_image", vae_name=QWEN_VAE,
     ),
-    # FLUX.2 Klein: 公式テンプレートのファイル名(Comfy-Org/flux2-klein-4B・9B / black-forest-labs/FLUX.2-klein-*)
     "FLUX.2 Klein 4B": dict(
         unet_name="flux-2-klein-4b-fp8", clip_name="qwen_3_4b", clip_type="flux2", vae_name="flux2-vae"),
     "FLUX.2 Klein 4B Base": dict(
@@ -398,24 +335,31 @@ TYPE_DEFAULTS = {
         unet_name="flux-2-klein-9b-fp8", clip_name="qwen_3_8b_fp8mixed", clip_type="flux2", vae_name="flux2-vae"),
     "FLUX.2 Klein 9B Base": dict(
         unet_name="flux-2-klein-base-9b-fp8", clip_name="qwen_3_8b_fp8mixed", clip_type="flux2", vae_name="flux2-vae"),
-    # FLUX.3 Klein: black-forest-labs/flux-3-image-klein-comfy(テンプレートは int8 版)
     "FLUX.3 Klein": dict(
         unet_name="flux3-image-klein-base-int8-convrot", clip_name="qwen3vl_4b_int8_convrot",
         clip_type="flux3", vae_name="flux2-vae"),
     "FLUX.3 Klein Distilled": dict(
         unet_name="flux3-image-klein-int8-convrot", clip_name="qwen3vl_4b_int8_convrot",
         clip_type="flux3", vae_name="flux2-vae"),
-    # LTX-2.5: Lightricks/LTX-2.5(テンプレート video_ltx2_5_* のファイル名)
     "LTX-2.5": dict(
         unet_name="ltx-2.5-22b-distilled-transformer-comfy-int8-convrot",
         clip_name="gemma4-12b-with-proj-ltx-2.5-comfy-int8-convrot", clip_type="ltxv",
         vae_name="ltx-2.5-video-vae-bf16", audio_vae_name="ltx-2.5-audio-vae-bf16",
         latent_upscale_name="ltx-2.5-latent-spatial-upscaler-x2-bf16-1.0"),
-    # Kandinsky 6: kandinskylab/kandinsky-6 の ComfyUI 版(Pro distill 5s)。音声 VAE は追加ノードの決まった場所から読む
     "Kandinsky 6": dict(
         unet_name=Hint("kandinsky-6", "distill", exclude=("lite",), path=True,
                        fallback="Kandinsky-6.0-Pro-distill-5s-Diffusers/transformer/diffusion_pytorch_model"),
         clip_name="qwen_2.5_vl_7b", clip_name_2="clip_l", vae_name="hunyuan_video_vae_bf16"),
+    "Prism-T8": dict(
+        unet_name="prism_alpha_video_dit_int8_convrot", clip_name="prism_alpha_text_encoder_int8_convrot",
+        vae_name="prism_alpha_video_vae_bf16", audio_vae_name="prism_alpha_audio_vae_bf16",
+        prism_audio_unet="prism_alpha_audio_dit_int8_convrot", prism_bridge_unet="prism_alpha_dual_tower_bridge_int8_convrot"),
+    "Prism-T8 Turbo": dict(
+        unet_name="prism_alpha_video_dit_int8_convrot", clip_name="prism_alpha_text_encoder_int8_convrot",
+        vae_name="prism_alpha_video_vae_bf16", audio_vae_name="prism_alpha_audio_vae_bf16",
+        prism_audio_unet="prism_alpha_audio_dit_int8_convrot", prism_bridge_unet="prism_alpha_dual_tower_bridge_int8_convrot",
+        turbo_lora_name=Hint("lightx2v", "260412", "high", fallback="Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_260412_rank_256_fp16"),
+        turbo_lora_low_name=Hint("lightx2v", "260412", "low", fallback="Wan_2_2_I2V_A14B_LOW_lightx2v_4step_lora_260412_rank_256_fp16")),
     "MiniMax-H3-Image": dict(
         unet_name=Hint("minimax", "h3", "image", exclude=("vae", "lora", "pdmd")),
         clip_name="qwen3vl_32b_minimax_h3_int8_convrot", clip_type="minimax",
@@ -436,7 +380,6 @@ TYPE_DEFAULTS = {
     "Wan2.2 5B Turbo": dict(
         unet_name=Hint("wan2.2", "5b", exclude=("lora", "vae")),
         clip_name=UMT5, clip_type="wan", vae_name="wan2.2_vae",
-        # FastWan(FastVideo の 3 ステップ蒸留)を LoRA にしたもの(Kijai/WanVideo_comfy の FastWan フォルダ)
         turbo_lora_name=Hint("fastwan", "5b", exclude=("vae",), fallback="Wan2_2_5B_FastWanFullAttn_lora_rank_128_bf16"),
     ),
     "MiniMax H3": dict(
@@ -466,7 +409,6 @@ WAN14_UNETS = {
     "I2V": dict(wan_high_unet="wan2.2_i2v_high_noise_14B_fp8_scaled",
                 wan_low_unet="wan2.2_i2v_low_noise_14B_fp8_scaled"),
 }
-# 見つからないときは ComfyUI 公式テンプレートのファイル名(Comfy-Org/Wan_2.2_ComfyUI_Repackaged の loras)を出す
 WAN14_TURBO_LORAS = {
     "T2V": dict(turbo_lora_name=Hint("wan2.2", "t2v", "4step", "high", fallback="wan2.2_t2v_lightx2v_4steps_lora_v1.1_high_noise"),
                 turbo_lora_low_name=Hint("wan2.2", "t2v", "4step", "low", fallback="wan2.2_t2v_lightx2v_4steps_lora_v1.1_low_noise")),
@@ -474,15 +416,12 @@ WAN14_TURBO_LORAS = {
                 turbo_lora_low_name=Hint("wan2.2", "i2v", "4step", "low", fallback="wan2.2_i2v_lightx2v_4steps_lora_v1_low_noise")),
 }
 
-# 種別+タスクごとの既定値
 TASK_DEFAULTS = {
-    # MOSS(SFT・Turbo LoRA なし): MEMO に通常版 T2I の値が無いため、公式推奨(euler / 50 steps / CFG 3)
     "MOSS": {
         "T2I": _p(50, 3.0, "euler", "simple", 1.0, 1024, 1024),
         "I2I": _p(30, 4.0, "euler", "normal", 1.0, 1024, 1024,
                   edit_lora_name=MOSS_EDIT_LORA, edit_lora_strength=1.0),
     },
-    # MOSS Turbo: MEMO の [MOSS T2I](8-steps-dmd-lora 使用時の値)
     "MOSS Turbo": {
         "T2I": _p(8, 1.0, "er_sde", "simple", 1.0, 1024, 1024),
         "I2I": _p(8, 1.0, "er_sde", "simple", 1.0, 1024, 1024,
@@ -514,7 +453,6 @@ TASK_DEFAULTS = {
         "I2I": _p(20, 2.5, "euler", "simple", 1.0, 1024, 1024,
                   unet_name=Hint("qwen_image_edit", exclude=("vae", "lora"))),
     },
-    # Qwen Image Turbo: Lightning 8-step LoRA の推奨(8 steps / CFG 1)
     "Qwen Image Turbo": {
         "T2I": _p(8, 1.0, "euler", "simple", 1.0, 1024, 1024,
                   unet_name=Hint("qwen_image", exclude=("edit", "vae", "lora", "vl")),
@@ -525,38 +463,32 @@ TASK_DEFAULTS = {
                   turbo_lora_name=Hint("qwen", "edit", "lightning", "8step",
                                        fallback="Qwen-Image-Edit-Lightning-8steps-V1.0")),
     },
-    # FLUX.2 Klein: 公式テンプレート(蒸留版 4 ステップ・CFG 1 / Base 20 ステップ・CFG 5、euler、Flux2Scheduler)
     **{name: {t: _p(steps, cfg, "euler", "simple", 1.0, 1024, 1024) for t in ("T2I", "I2I")}
        for name, steps, cfg in (("FLUX.2 Klein 4B", 4, 1.0), ("FLUX.2 Klein 4B Base", 20, 5.0),
                                 ("FLUX.2 Klein 9B", 4, 1.0), ("FLUX.2 Klein 9B Base", 20, 5.0))},
-    # FLUX.3 Klein: 公式テンプレート(テキスト→画像 50 ステップ・CFG 3.5 / 画像編集 50 ステップ・CFG 1、euler / simple)
     "FLUX.3 Klein": {
         "T2I": _p(50, 3.5, "euler", "simple", 1.0, 1024, 1024),
         "I2I": _p(50, 1.0, "euler", "simple", 1.0, 1024, 1024),
     },
-    # FLUX.3 Klein Distilled: 16 ステップ(4〜16)・CFG 1 固定
     "FLUX.3 Klein Distilled": {t: _p(16, 1.0, "euler", "simple", 1.0, 1024, 1024) for t in ("T2I", "I2I")},
-    # LTX-2.5: 24fps・5 秒(121 フレーム)。テンプレートは 1280 x 720 だが、半分の大きさ(640 x 360)で作る段階で
-    # 高さが 32 の倍数に切り下げられ、出来上がりは 1280 x 704 になるため、その大きさを既定にする。
-    # ステップ・CFG はテンプレートの固定値なので欄は出さない
     "LTX-2.5": {t: _p(8, 1.0, "euler_ancestral", "simple", 1.0, 1280, 704) for t in ("T2V", "I2V")},
-    # Kandinsky 6(Pro distill): 864 x 480・121 フレーム・24fps・10 ステップ・CFG 1
     "Kandinsky 6": {t: _p(10, 1.0, "euler", "simple", 1.0, 864, 480) for t in ("T2V", "I2V")},
+    # Prism-T8: the distributor's reference settings (1280 x 720 / 205 frames / 24 fps / 50 steps / CFG 5)
+    "Prism-T8": {t: _p(50, 5.0, "euler", "simple", 1.0, 1280, 720, wan_low_unet="prism_alpha_video_dit_2_int8_convrot") for t in ("T2V", "I2V")},
+    # Prism-T8 Turbo: FreeVideo (High / Standard / Light: 8 steps, Max: 20 steps). The steps and CFG come from the chosen quality.
+    "Prism-T8 Turbo": {t: _p(8, 1.0, "euler", "simple", 1.0, 1280, 720, wan_low_unet="prism_alpha_video_dit_2_int8_convrot") for t in ("T2V", "I2V")},
     # MiniMax-H3-Image: MEMO(6 steps / CFG 1 / Conditioning 3104 x 3104)
     "MiniMax-H3-Image": {
         "T2I": _p(6, 1.0, "euler", "simple", 1.0, 3104, 3104),
         "I2I": _p(6, 1.0, "euler", "simple", 1.0, 3104, 3104, auto_image_size=True),
     },
-    # MiniMax-H3-Image Turbo: pDMD 2 ステップ LoRA の手順(2 steps / euler / simple)
     "MiniMax-H3-Image Turbo": {
         "T2I": _p(2, 1.0, "euler", "simple", 1.0, 3104, 3104),
         "I2I": _p(2, 1.0, "euler", "simple", 1.0, 3104, 3104, auto_image_size=True),
     },
-    # Wan2.2 14B: MEMO(20 steps / CFG 3.5 / High→Low の切替は steps の半分)
     "Wan2.2 14B": {
         t: _p(20, 3.5, "euler", "simple", 1.0, 1024, 1024, **WAN14_UNETS[t]) for t in ("T2V", "I2V")
     },
-    # Wan2.2 14B Turbo: lightx2v 4-step LoRA の推奨(4 steps = High 2 + Low 2 / CFG 1)
     "Wan2.2 14B Turbo": {
         t: _p(4, 1.0, "euler", "simple", 1.0, 1024, 1024, **WAN14_UNETS[t], **WAN14_TURBO_LORAS[t])
         for t in ("T2V", "I2V")
@@ -564,18 +496,14 @@ TASK_DEFAULTS = {
     "Wan2.2 5B": {
         t: _p(20, 5.0, "uni_pc", "simple", 1.0, 1280, 704) for t in ("T2V", "I2V")
     },
-    # Wan2.2 5B Turbo: FastWan LoRA。公開ワークフロー(CivArchive「wan 22 5b i2v workflow」)の 4〜6 steps / CFG 1 から 6 steps。
-    # サンプラーは公開情報に無いため euler / simple(Wan2.2 のワークフローで一般的なもの)
     "Wan2.2 5B Turbo": {
         t: _p(6, 1.0, "euler", "simple", 1.0, 1280, 704) for t in ("T2V", "I2V")
     },
-    # MiniMax H3: MEMO(res_multistep / simple / T2V 20・I2V 20・R2V 25 / 1344 x 768)。CFG は不使用
     "MiniMax H3": {
         "T2V": _p(20, 1.0, "res_multistep", "simple", 1.0, 1344, 768),
         "I2V": _p(20, 1.0, "res_multistep", "simple", 1.0, 1344, 768),
         "R2V": _p(25, 1.0, "res_multistep", "simple", 1.0, 1344, 768),
     },
-    # MiniMax H3 Turbo: MEMO の Turbo LoRA 8-step(strength 1)
     "MiniMax H3 Turbo": {
         t: _p(8, 1.0, "res_multistep", "simple", 1.0, 1344, 768,
               turbo_lora_name=MINIMAX_H3_REF_TURBO if t == "R2V" else MINIMAX_H3_TURBO)
@@ -583,23 +511,17 @@ TASK_DEFAULTS = {
     },
 }
 
-# 動画の長さ(フレーム数)と fps の既定値(元のワークフローの値)。MiniMax H3 は音声が 24fps 前提のため fps は固定
-# 第42版: 声・音楽。ACE-Step 1.5 はテンプレート「Text to Audio (ACE-Step 1.5)」のファイルと値(8 ステップ・CFG 1・euler・simple)、
-# LatentSync はノードの既定値(20 ステップ・リップシンクの強さ 1.5)、HeartMuLa はノードの既定値(CFG 1.5)。使わない値は画像と同じ形で持つだけ
-# SenseNova-U1.6: 追加ノードの読み込み方の名前(HF | Hugging Face の名前 / Local | models/sensenova の中)
 SN_DEFAULT = "HF | sensenova/SenseNova-U1.6-8B-MoT"
-SN_CORE_INT8 = "Core | sensenova_u1.6_8b_mot_int8_convrot.safetensors"  # ComfyUI 本体のノードで使うモデル(models/checkpoints)
-SN_PE_CLIP = "qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot"  # プロンプト書き直し(PE)用のテキストエンコーダー(テキスト→画像用)
-SN_PE_CLIP_I2I = "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot"  # 同(画像→画像用)。生成するときに、タスクに合う方へ自動で切り替える
-# 軽い版(GGUF。選んだ 1 ファイルだけ models/sensenova に自動でダウンロードする。LoRA・Turbo とは一緒に使えない)
+SN_CORE_INT8 = "Core | sensenova_u1.6_8b_mot_int8_convrot.safetensors"
+SN_PE_CLIP = "qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot"
+SN_PE_CLIP_I2I = "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot"
 SN_LIGHT = [f"HF | sensenova/SenseNova-U1.6-8B-MoT-GGUF/SenseNova-U1.6-8B-MoT-{q}.gguf" for q in ("Q8_0", "Q6_K", "Q4_0")]
 TYPE_DEFAULTS.update({
     "SenseNova-U1.6": dict(unet_name=SN_DEFAULT, clip_name=SN_PE_CLIP),
-    # SenseNova-U1.6 Turbo: ComfyUI 本体のノードで動かす組み合わせ(Comfy-Org/SenseNova-U1 の int8 モデル + 8 ステップ LoRA)。自己修正も使える
     "SenseNova-U1.6 Turbo": dict(unet_name=SN_CORE_INT8, clip_name=SN_PE_CLIP, turbo_lora_strength=1.0, sn_passes=2,
                                  turbo_lora_name=Hint("sensenova_u1.6", "8step", "lora", exclude=("comfyui",),
                                                       fallback="sensenova_u1.6_8b_mot_8step_lora_bf16")),
-    # TRELLIS.2: ComfyUI 同梱のテンプレートのファイル(Comfy-Org/TRELLIS.2・Comfy-Org/Pixal3D・Comfy-Org/BiRefNet)
+    "Unlimited-SVG": dict(clip_name="unlimited_svg_bf16"),
     "TRELLIS.2": dict(unet_name="trellis_2_int8_convrot", vae_name="trellis_2_shape_vae_bf16",
                       audio_vae_name="trellis_2_texture_vae_bf16", clip_name="dino_v3_L_naf_fp32", clip_name_2="birefnet"),
     "ACE-Step 1.5": dict(unet_name="acestep_v1.5_turbo", clip_name="qwen_0.6b_ace15", clip_name_2="qwen_4b_ace15",
@@ -611,19 +533,15 @@ TASK_DEFAULTS.update({
     "LatentSync 1.6": {"LIP": _p(20, 1.5, "euler", "simple", 1.0, 512, 512)},
     "HeartMuLa": {"T2M": _p(1, 1.5, "euler", "simple", 1.0, 512, 512)},
     "ACE-Step 1.5": {"T2M": _p(8, 1.0, "euler", "simple", 1.0, 512, 512)},
-    # SenseNova-U1.6: 追加ノードの既定値(50 ステップ・CFG 4・2048 x 2048)
     "SenseNova-U1.6": {t: _p(50, 4.0, "euler", "simple", 1.0, 2048, 2048) for t in ("T2I", "I2I")},
-    # SenseNova-U1.6 Turbo: 配布元の説明(ステップは LoRA に合わせる = 8、LoRA の強度と CFG は 1.0)
     "SenseNova-U1.6 Turbo": {t: _p(8, 1.0, "euler", "simple", 1.0, 2048, 2048) for t in ("T2I", "I2I")},
-    # TRELLIS.2: ステップ・CFG はテンプレートの固定値(欄は出さない)
+    "Unlimited-SVG": {"I2I": _p(1, 1.0, "euler", "simple", 1.0, 2048, 2048)},
     "TRELLIS.2": {"I23D": _p(12, 7.5, "euler", "normal", 1.0, 1024, 1024)},
 })
 
 VIDEO_DEFAULTS = {"Wan2.2 14B": (81, 16), "Wan2.2 5B": (121, 24), "MiniMax H3": (124, 24),
-                  # LTX-2.5: 5 秒 × 24fps + 1 / Kandinsky 6: 121 フレーム・24fps(配布元のワークフロー)
-                  "LTX-2.5": (121, 24), "Kandinsky 6": (121, 24)}
-# Wan のシフト(ModelSamplingSD3)。ComfyUI 公式テンプレート: 通常 8、Wan2.2 14B の 4 ステップ LoRA(Turbo)は 5
-VIDEO_SHIFT = {"Wan2.2 14B": 8.0, "Wan2.2 14B Turbo": 5.0, "Wan2.2 5B": 8.0, "Wan2.2 5B Turbo": 8.0}
+                  "LTX-2.5": (121, 24), "Kandinsky 6": (121, 24), "Prism-T8": (205, 24)}
+VIDEO_SHIFT = {"Wan2.2 14B": 8.0, "Wan2.2 14B Turbo": 5.0, "Wan2.2 5B": 8.0, "Wan2.2 5B Turbo": 8.0, "Prism-T8": 7.0}
 for _name, _tasks in TASK_DEFAULTS.items():
     _base = _name[:-len(" Turbo")] if _name.endswith(" Turbo") else _name
     if _base in VIDEO_DEFAULTS:
@@ -639,6 +557,7 @@ COMMON_TYPE_DEFAULTS = dict(
     loras=[],
     turbo_lora_name=NONE, turbo_lora_strength=1.0, turbo_lora_low_name=NONE,
     audio_opts="{}", sn_passes=0, sn_pe=False, vram_mode=VRAM_AUTO,
+    prism_quality="High", gpu_gb=0.0, cpu_gb=0.0, prism_audio_unet=NONE, prism_bridge_unet=NONE,
 )
 COMMON_TASK_DEFAULTS = dict(
     wan_high_unet=NONE, wan_low_unet=NONE, edit_lora_name=NONE, edit_lora_strength=1.0,
@@ -649,21 +568,15 @@ COMMON_TASK_DEFAULTS = dict(
     hires_denoise=0.45, hires_cfg=0.0,
 )
 
-# ---------------------------------------------------------------------------
-# 前回設定として保存する項目
-# 種別ごと(タスク共通)= TYPE_KEYS / 種別+タスクごと = TASK_KEYS
-# 種別によっては一部の項目をタスクごとに保存する(BASES の task_scoped)
-# プロンプト・Seed・入力画像・出力先は保存しない(プロンプトはプリセットで扱う)
-# ---------------------------------------------------------------------------
 TYPE_KEYS = [
     "unet_name", "unet_dtype", "ckpt_name", "clip_name", "clip_type", "clip_device",
     "vae_name", "audio_vae_name", "loras",
     "turbo_lora_name", "turbo_lora_strength", "turbo_lora_low_name",
     "clip_name_2", "latent_upscale_name",
-    # 第42版: 音楽・音声の設定(JSON。種別ごとに覚える)
     "audio_opts",
     "sn_passes", "sn_pe",
     "vram_mode",
+    "prism_quality", "gpu_gb", "cpu_gb", "prism_audio_unet", "prism_bridge_unet",
 ]
 TASK_KEYS = [
     "wan_high_unet", "wan_low_unet", "edit_lora_name", "edit_lora_strength",
@@ -684,21 +597,16 @@ ALL_WIDGETS = [
     "video_shift",
     "hires_enable", "hires_upscaler", "hires_scale", "hires_steps", "hires_denoise", "hires_cfg",
     "image", "image_2", "image_3", "mid_frame_pos", "image_output_prefix", "video_output_prefix",
-    # 第9版で追加(既存の並びを変えないよう末尾)
     "clip_name_2", "latent_upscale_name",
 ] + IMAGE_WIDGETS[3:] + [
-    # 第10版で追加: 枠(バウンディングボックス)で指定した配置(JSON)
     "layout_boxes",
-    # 第42版で追加: 音楽・音声の設定(JSON)と音声の保存先
     "audio_opts", "audio_output_prefix",
-    # マイナス重み 相当 / 領域プロンプト 相当(対応する種別・T2I だけ表示)
     "negw_enable", "negw_strength", "regional_enable", "regional_mode", "regional_ratio",
     "regional_common", "regional_prompts", "regional_negatives", "regional_crop", "regional_switch", "layout_native",
     "negw_preset", "negw_method", "negw_turbo_gain", "regional_feather", "regional_margin", "regional_preset",
-    # SenseNova-U1.6 の自己修正(最大回数。0 で使わない)
     "sn_passes", "sn_pe",
-    # VRAM の補い方(自動 / full / fast / balanced / low)
     "vram_mode",
+    "prism_quality", "gpu_gb", "cpu_gb", "prism_audio_unet", "prism_bridge_unet",
 ]
 
 LABELS = {
@@ -734,12 +642,12 @@ LABELS = {
     "regional_feather": "範囲の縁のぼかし", "regional_margin": "範囲の外側の余白",
     "mid_frame_pos": "途中のフレームの位置(%)",
     "image_output_prefix": "画像の保存先", "video_output_prefix": "動画の保存先", "sn_passes": "自己修正(最大回数・0 で使わない)", "sn_pe": "テキストエンコーダーでプロンプトを書き直す(PE)", "vram_mode": "VRAM の補い方",
+    "prism_quality": "加速の品質(FreeVideo)", "prism_audio_unet": "音声のモデル", "prism_bridge_unet": "映像と音声をつなぐモデル", "gpu_gb": "GPU の上限(GB・0 で自動)", "cpu_gb": "メモリの上限(GB・0 で自動)",
     "audio_opts": "音楽・音声の設定", "audio_output_prefix": "音声の保存先",
 }
 
 
 def keys_for(model_type):
-    """(種別ごとに保存する項目, 種別+タスクごとに保存する項目)"""
     scoped = TYPE_INFO[model_type]["task_scoped"]
     type_keys = [k for k in TYPE_KEYS if k not in scoped]
     task_keys = TASK_KEYS + [k for k in TYPE_KEYS if k in scoped]
@@ -767,13 +675,12 @@ def uses_mask(model_type, task):
 
 
 def visible_widgets(model_type, task):
-    """種別とタスクで表示する項目(それ以外は UI で隠す)。"""
     info = TYPE_INFO[model_type]
+    if info.get("gen") == "usvg":
+        return ["model_type", "task", "image", "clip_name", "seed"]
     if info["kind"] == "3d":
-        # 3D: 入力画像 1 枚・モデルのファイル・シード(手順と値は ComfyUI 同梱のテンプレートと同じ)
         return ["model_type", "task", "image", "unet_name", "vae_name", "audio_vae_name", "clip_name", "clip_name_2", "seed"]
     if info["kind"] == "audio":
-        # 第42版: 声・音楽。文の欄・ステップなどは作り方ごと、ほかは「音楽・音声の設定」(audio_opts)
         g = info["gen"]
         v = ["model_type", "task"]
         if g in ("qwen_tts", "heartmula", "ace"):
@@ -798,15 +705,17 @@ def visible_widgets(model_type, task):
     elif loader == "unet":
         v += ["unet_name", "unet_dtype", "clip_name", "clip_type", "clip_device",
               "vae_name", "loras"]
-    elif loader == "k6":  # Kandinsky 6: テキストエンコーダー 2 本(種類は kandinsky5 固定)
+    elif loader == "k6":
         v += ["unet_name", "unet_dtype", "clip_name", "clip_name_2", "clip_device", "vae_name", "loras"]
-    elif loader == "sn":  # SenseNova-U1.6: モデル(追加ノードの読み込み方)と LoRA 1 つ・自己修正の回数
+    elif loader == "prism":
+        v += ["unet_name", "wan_low_unet", "prism_audio_unet", "prism_bridge_unet", "clip_name", "vae_name"]
+    elif loader == "sn":
         v += ["unet_name", "loras", "sn_passes"]
-        v += ["sn_pe", "clip_name"]  # テキストエンコーダー(PE)の ON/OFF と、ファイルの選択(テキスト→画像・画像→画像のどちらも)
+        v += ["sn_pe", "clip_name"]
     else:  # wan14
         v += ["wan_high_unet", "wan_low_unet", "unet_dtype", "clip_name", "clip_type",
               "clip_device", "vae_name", "loras"]
-    v.append("vram_mode")  # SenseNova も含む(画面ではベースモデルの欄のすぐ右に出る)
+    v.append("vram_mode")
     if info["audio_vae"]:
         v.append("audio_vae_name")
     if info["latent_upscale"]:
@@ -841,7 +750,7 @@ def visible_widgets(model_type, task):
         v.append("video_length")
         if not info["fixed_fps"]:
             v.append("video_fps")
-        if info["base"].startswith("Wan2.2"):
+        if info["base"].startswith("Wan2.2") or info["name"] == "Prism-T8":
             v.append("video_shift")
     if hires_supported(model_type, task):
         v += ["hires_enable", "hires_upscaler", "hires_scale", "hires_steps", "hires_denoise", "hires_cfg"]
@@ -853,15 +762,16 @@ def visible_widgets(model_type, task):
     if layout_kind(model_type, task):
         v.append("layout_boxes")
     if layout_kind(model_type, task) in ("moss", "flux3"):
-        v.append("layout_native")  # 専用の枠の書き方があるモデルだけ
-    from .regional import adv_supported  # 対応する種別(Anima / MOSS / Krea2 / Illustrious / FLUX.3 / FLUX.2 / SDXL / SD1.5)だけ
+        v.append("layout_native")
+    from .regional import adv_supported
     if adv_supported(model_type, task):
-        # 範囲別指定は枠だけで指定する(regional_mode / ratio / prompts / negatives は、保存済みのワークフローとの互換のため
-        # ノードには残すが、画面には出さず使わない)
         v += ["negw_preset", "negw_enable", "negw_method", "negw_strength", "negw_turbo_gain", "regional_enable", "regional_preset", "regional_common",
               "regional_switch", "regional_feather", "regional_margin"]
-    # 保存先は両方出す(編集した画像・動画、パネルや編集画面に入れた画像・動画も、ここに保存する)
     v += ["image_output_prefix", "video_output_prefix"]
+    if loader == "prism" and info["is_turbo"]:
+        # FreeVideo: the steps, CFG and shift come from the quality; the GPU / CPU memory is split by the two limits
+        v = [k for k in v if k not in ("turbo_lora_strength", "steps", "cfg", "video_shift", "vram_mode")]
+        v += ["turbo_lora_low_name", "prism_quality", "gpu_gb", "cpu_gb"]
     return v
 
 
@@ -874,23 +784,18 @@ def ref_max_edge_enabled(model_type, task):
 
 
 def scale_supported(model_type, task):
-    """「倍率指定」(画像1 × 倍率)を使えるタスク: 画像→画像・画像→動画"""
     return task in ("I2I", "I2V") and max_images(model_type, task) >= 1
 
 
 def resize_supported(model_type, task):
-    """画像→画像で幅・高さと変え方(そのまま/切り抜き/余白を埋める)を選べるか。
-    MiniMax-H3-Image は元から幅・高さと「サイズを入力画像に合わせる」があるので対象外"""
     return task == "I2I" and max_images(model_type, task) >= 1 and not TYPE_INFO[model_type]["auto_size_i2i"]
 
 
 def size_step(model_type):
-    """幅・高さを丸める単位。動画と MiniMax 系は 32(ノードの指定)、それ以外は 16。
-    LTX-2.5 は半分の大きさで生成してから 2 倍にするため 64、Kandinsky 6 はノードの指定どおり 16"""
     info = TYPE_INFO[model_type]
     if info["base"] == "LTX-2.5":
         return 64
-    if info["base"] == "Kandinsky 6":
+    if info["base"] in ("Kandinsky 6", "Prism-T8"):
         return 16
     if info["base"] == "SenseNova-U1.6":
         return 32
@@ -898,20 +803,14 @@ def size_step(model_type):
 
 
 def hires_supported(model_type, task):
-    """Hires. fix は Forge と同じくテキスト→画像のみ。"""
     return bool(TYPE_INFO[model_type]["hires"]) and task == "T2I"
 
 
 def image_names(model_type, task):
-    """モデルがプロンプトで認識する画像の呼び名(無ければ入力画像1/2…)。"""
     names = tuple(TYPE_INFO[model_type]["image_names"].get(task, ("入力画像1", "入力画像2")))
     return names + tuple(f"入力画像{i}" for i in range(len(names) + 1, MAX_IMAGE_SLOTS + 1))
 
 
-# ---------------------------------------------------------------------------
-# おすすめプリセット(読み取り専用。選んで「追加」でプロンプトの末尾に足す)
-# bases: 対象の基礎モデル / tasks: 対象タスク(空 = 全タスク)
-# ---------------------------------------------------------------------------
 NEG_ANIME = ("worst quality, low quality, lowres, bad anatomy, bad hands, extra fingers, missing fingers, "
              "jpeg artifacts, signature, watermark, text")
 NEG_WAN = ("bright colors, overexposed, static, blurred details, subtitles, worst quality, low quality, "
@@ -921,7 +820,6 @@ NEG_QUALITY = "worst quality, low quality, blurry"
 
 
 def _set(bases, tasks, items, negative=""):
-    """(名前, ポジティブ[, ネガティブ]) の並び → プリセット"""
     out = []
     for it in items:
         out.append(dict(name=it[0], bases=bases, tasks=tasks, positive=it[1],
@@ -929,7 +827,7 @@ def _set(bases, tasks, items, negative=""):
     return out
 
 
-TAG_SET = [  # SD1.5 / SDXL / Illustrious / Anima(タグ形式)
+TAG_SET = [
     ("高品質タグ", "masterpiece, best quality, very aesthetic, absurdres, ", NEG_ANIME),
     ("アニメ塗り", "anime coloring, clean lineart, vibrant colors, "),
     ("厚塗り", "thick painting, painterly, detailed shading, "),
@@ -943,7 +841,7 @@ TAG_SET = [  # SD1.5 / SDXL / Illustrious / Anima(タグ形式)
     ("ちびキャラ", "chibi, super deformed, cute, simple background, "),
     ("和風", "japanese clothes, kimono, cherry blossoms, traditional architecture, "),
 ]
-NATURAL_SET = [  # 自然文で書くモデル(MOSS / Krea2 / Qwen Image / MiniMax-H3-Image のテキスト→画像、Krea2 の画像→画像)
+NATURAL_SET = [
     ("写真風", "A photo, soft natural daylight, shallow depth of field, 35mm film look."),
     ("ポートレート", "A close-up portrait, soft studio lighting, detailed skin texture, neutral background."),
     ("アニメイラスト", "An anime-style illustration, clean lineart, vibrant colors, detailed background."),
@@ -957,7 +855,7 @@ NATURAL_SET = [  # 自然文で書くモデル(MOSS / Krea2 / Qwen Image / MiniM
     ("ファンタジー", "A fantasy castle on a cliff above the clouds, magical light, epic scale, detailed matte painting."),
     ("ドット絵", "A pixel art scene of a cozy village at sunset, 16-bit retro game style, limited color palette."),
 ]
-MOSS_EDIT_SET = [  # MOSS 画像→画像(画像1だけの編集)
+MOSS_EDIT_SET = [
     ("服の色を変える", "Change the color of the clothes to red. Keep everything else unchanged."),
     ("背景を変える", "Change the background to a sunny beach at golden hour, keeping the subject exactly the same."),
     ("笑顔にする", "Make the person smile naturally. Keep everything else unchanged."),
@@ -971,7 +869,7 @@ MOSS_EDIT_SET = [  # MOSS 画像→画像(画像1だけの編集)
     ("服に文字をプリント", 'Print the text "HELLO" on the center of the T-shirt. Keep the person, pose, lighting and background unchanged.'),
     ("服を着替える", "Change the outfit to a black leather jacket and blue jeans. Keep the face, pose and background unchanged."),
 ]
-QWEN_EDIT_SET = [  # Qwen Image 画像→画像(画像1と画像2を左右に並べて渡す。first / second image で指す)
+QWEN_EDIT_SET = [
     ("画像2の服に着替える", "Dress the person in the first image in the clothes from the second image. Keep the identity, pose and background."),
     ("画像2の物を持たせる", "The person in the first image is holding the object from the second image. Keep the person's face, clothes and the background."),
     ("画像2を服にプリント", "Print the second image on the clothes of the person in the first image. High quality."),
@@ -985,7 +883,7 @@ QWEN_EDIT_SET = [  # Qwen Image 画像→画像(画像1と画像2を左右に並
     ("画像2を服の真ん中にプリント", "Print the second image on the center of the clothes of the person in the first image. Keep the person, pose, lighting and background unchanged."),
     ("画像2の柄の服にする", "Change the clothes of the person in the first image to clothes with the pattern from the second image. Keep the person, pose, lighting and background unchanged."),
 ]
-MINIMAX_EDIT_SET = [  # MiniMax-H3-Image 画像→画像(<Picture N> で指す)
+MINIMAX_EDIT_SET = [
     ("画像2の服に着替える", "Edit <Picture 1>: dress the person in the clothes from <Picture 2>. Keep the identity, pose and background."),
     ("画像2の物を持たせる", "Edit <Picture 1>: the person is holding the object from <Picture 2>. Keep the person's face, clothes and the background."),
     ("画像2を服にプリント", "Edit <Picture 1>: print <Picture 2> on the person's clothes. High quality."),
@@ -1041,8 +939,7 @@ R2V_SET = [
     ("物を手に取る", "The person from <Picture 1> picks up the object from <Picture 2> and looks at it."),
 ]
 
-# ---- 第9版: FLUX.2 Klein / FLUX.3 Klein / LTX-2.5 / Kandinsky 6 ----
-FLUX_T2I_SET = [  # FLUX の テキスト→画像(自然な英文で、見えるものを具体的に書く)
+FLUX_T2I_SET = [
     ("写真(自然光)", "A candid photo of a young woman reading in a sunlit cafe, soft window light, shallow depth of field, 35mm film look."),
     ("ポートレート", "A close-up portrait of an elderly fisherman with weathered skin and a knitted cap, soft overcast light, sharp focus on the eyes."),
     ("商品写真", "A product photo of a white ceramic mug on a light wooden table, soft studio lighting, gentle shadow, clean background."),
@@ -1074,7 +971,7 @@ FLUX_T2I_SET = [  # FLUX の テキスト→画像(自然な英文で、見え�
     ("ペットの写真", "A close-up photo of a fluffy white cat sleeping on a knitted blanket by a window, soft light, shallow depth of field."),
     ("料理(俯瞰)", "A top-down photo of a bowl of ramen with a soft egg, green onions and nori on a dark table, steam rising, natural light."),
 ]
-FLUX2_EDIT_SET = [  # FLUX.2 Klein 画像→画像(画像は image 1〜image 4 と書く。最大 4 枚)
+FLUX2_EDIT_SET = [
     ("服の色を変える", "Change the color of the clothes to red. Keep everything else unchanged."),
     ("背景を変える", "Replace the background with a quiet coastal cliff at sunset. Keep the subject's pose and framing unchanged."),
     ("オブジェクト除去", "Remove the object in the background. Fill the area naturally. Keep everything else unchanged."),
@@ -1088,7 +985,7 @@ FLUX2_EDIT_SET = [  # FLUX.2 Klein 画像→画像(画像は image 1〜image 4 �
     ("画像2を服の真ん中にプリント", "Print image 2 on the center of the clothes of the person in image 1. Keep the person, pose, lighting and background unchanged."),
     ("画像2の柄の服にする", "Change the clothes of the person in image 1 to clothes with the pattern from image 2. Keep the person, pose, lighting and background unchanged."),
 ]
-FLUX3_EDIT_SET = [  # FLUX.3 Klein 画像→画像(画像は <ref_image_0>〜<ref_image_9> と書く。最大 10 枚)
+FLUX3_EDIT_SET = [
     ("服の色を変える", "In <ref_image_0>, change the color of the dress to deep red silk. Keep the person, pose, lighting and background unchanged."),
     ("背景を変える", "In <ref_image_0>, replace the background with a quiet coastal cliff at overcast sunset, with soft matching light on the subject. Keep the person and pose unchanged."),
     ("オブジェクト除去", "In <ref_image_0>, remove the object in the background and fill the area with the surrounding scenery. Keep everything else unchanged."),
@@ -1102,7 +999,7 @@ FLUX3_EDIT_SET = [  # FLUX.3 Klein 画像→画像(画像は <ref_image_0>〜<re
     ("画像2を服の真ん中にプリント", "In <ref_image_0>, change the clothes to printed center of the <ref_image_1>. Keep the person, pose, lighting and background unchanged."),
     ("画像2の柄の服にする", "In <ref_image_0>, change the clothes to a design with the pattern from <ref_image_1>. Keep the person, pose, lighting and background unchanged."),
 ]
-LTX_T2V_SET = [  # LTX-2.5 テキスト→動画(映像と一緒に音も作る。音も文章で書く)
+LTX_T2V_SET = [
     ("映画風の基本", "A cinematic shot of a woman walking along a seaside promenade at golden hour, the camera tracking beside her. Waves crash softly, gulls call in the distance."),
     ("ゆっくり寄る", "The camera slowly pushes in on an old man sitting on a park bench feeding pigeons, soft morning light. Pigeons coo and wings flutter."),
     ("話す人", 'A close-up of a young chef in a busy kitchen looking at the camera and saying, "Today we make fresh pasta." Pans sizzle in the background.'),
@@ -1116,7 +1013,7 @@ LTX_T2V_SET = [  # LTX-2.5 テキスト→動画(映像と一緒に音も作る�
     ("インタビュー", 'A woman sits in a bright studio and says to the camera, "I started painting when I was six." Soft room tone, light echo.'),
     ("楽器の演奏", "A street musician plays a violin under a bridge at dusk, the camera circles slowly. Warm violin melody, distant traffic."),
 ]
-LTX_I2V_SET = [  # LTX-2.5 画像→動画(最後のフレームも入れると、その画像で終わる動画)
+LTX_I2V_SET = [
     ("画像を動かす", "Use the provided start image as the first frame. The subject moves naturally, a gentle wind blows, the camera slowly pushes in. Soft ambient sound."),
     ("話し出す", 'Use the provided start image as the first frame. The person looks at the camera and says, "Hello, nice to meet you," with a warm smile.'),
     ("笑顔になる", "Use the provided start image as the first frame. The person blinks, smiles naturally and tilts their head slightly. Quiet room tone."),
@@ -1132,7 +1029,7 @@ LTX_I2V_SET = [  # LTX-2.5 画像→動画(最後のフレームも入れると�
 ]
 K6_NEG = ("Static, 2D cartoon, cartoon, 2d animation, paintings, images, worst quality, low quality, ugly, "
           "deformed, walking backwards")
-K6_T2V_SET = [  # Kandinsky 6(「Audio:」の行から下が音の説明。話す言葉は <S>…<E> で囲む)
+K6_T2V_SET = [
     ("鳥の森", "Two scarlet macaws perch on a mossy branch in a lush rainforest. One spreads its wings and flaps them, then both preen each other. Bright sunlight, vivid colors.\nAudio: loud macaw squawks, rustling feathers and leaves, lively rainforest ambience"),
     ("話す人", "A young woman in a cozy cafe looks at the camera and says <S>Good morning! Let's start the day.<E> with a bright smile.\nAudio: clear female voice, soft cafe chatter, cups clinking"),
     ("海辺", "Waves roll onto a sandy beach at sunset, a child runs along the shoreline, the camera follows slowly.\nAudio: waves crashing, distant gulls, a child laughing"),
@@ -1161,34 +1058,104 @@ K6_I2V_SET = [
     ("驚く", "The person looks surprised and says <S>Wow, really?<E>\nAudio: surprised natural voice, quiet room tone"),
 ]
 
-# 第42版: 声・音楽のおすすめ(画像・動画とは別の一覧。ポジティブ = 1 つ目の欄、ネガティブ = 2 つ目の欄)
-TTS_STYLE_SET = [  # Qwen3-TTS 決まった声: 話し方の指示(2 つ目の欄)
+# Prism-T8: the sound is written in the prompt with <sfx> / <speech> / <music> (the distributor's examples)
+PRISM_NEG = ("色调艳丽，过曝，静态，细节模糊不清，字幕，风格，作品，画作，画面，静止，"
+             "整体发灰，最差质量，低质量，JPEG压缩残留，丑陋的，残缺的，多余的手指")
+PRISM_T2V_SET = [
+    ("海辺", "A wide view of turquoise ocean waves gently rolling onto a sandy beach in daylight. <sfx>Gentle surf and distant seabirds.</sfx>"),
+    ("話す人", "A young woman in a cozy cafe looks at the camera and says <speech>Good morning! Let's start the day.</speech> with a bright smile. <sfx>Soft cafe chatter and cups clinking.</sfx>"),
+    ("街の夜", "A neon-lit city street at night in light rain, people with umbrellas walk past, reflections on the wet road. <sfx>Rain, footsteps and distant traffic.</sfx>"),
+    ("料理", "Close-up of a chef flipping vegetables in a hot wok, flames rising, steam swirling in warm light. <sfx>Loud sizzling and a roaring gas flame.</sfx>"),
+    ("雪の森", "A red fox walks through fresh snow in a quiet forest, stops and looks around, snowflakes falling. <sfx>Soft crunch of snow and gentle wind.</sfx>"),
+    ("ライブ演奏", "A street musician plays an acoustic guitar in a small square at dusk, people stop to listen. <music>A warm acoustic guitar melody.</music> <sfx>Light applause.</sfx>"),
+    ("焚き火", "Friends sit around a campfire under the stars, sparks drifting upward. <sfx>Crackling fire, quiet laughter and crickets.</sfx>"),
+    ("猫", "A kitten chases a feather toy across a sunny living room floor. <sfx>Tiny paws on wood and a soft meow.</sfx>"),
+    ("雷雨", "Storm clouds roll over a wheat field, lightning flashes in the distance. <sfx>Rolling thunder, wind and heavy rain starting.</sfx>"),
+    ("ニュース", "A news anchor at a desk looks at the camera and says <speech>Good evening, here is today's news.</speech> <sfx>Quiet studio room tone.</sfx>"),
+    ("水中", "A sea turtle swims over a coral reef with sunlight rays from above. <sfx>Muffled underwater ambience and bubbles.</sfx>"),
+    ("ステージ", "A singer performs on a stage under colorful lights while the crowd waves their hands. <music>Upbeat pop song with live drums.</music> <sfx>Cheering crowd.</sfx>"),
+]
+PRISM_I2V_SET = [
+    ("画像を動かす", "The subject moves naturally, a gentle wind blows, the camera stays steady. <sfx>Soft ambient sound of the place.</sfx>"),
+    ("話し出す", "The person looks at the camera and says <speech>Hello, nice to meet you.</speech> with a warm smile. <sfx>Quiet room tone.</sfx>"),
+    ("笑顔になる", "The person blinks, smiles naturally and tilts their head slightly. <sfx>Quiet room tone.</sfx>"),
+    ("振り向く", "The person slowly turns toward the camera. <sfx>Light footsteps and soft wind.</sfx>"),
+    ("歩き出す", "The person starts walking forward and the camera follows smoothly. <sfx>Footsteps on pavement and city ambience.</sfx>"),
+    ("髪がなびく", "A breeze moves the hair and clothes while the person stays still. <sfx>Wind rustling.</sfx>"),
+    ("カメラが回る", "The camera slowly orbits around the subject, revealing the surroundings. <sfx>Ambient sound of the place.</sfx>"),
+    ("手を振る", "The person waves at the camera and says <speech>Hi!</speech> with a friendly smile. <sfx>Light background chatter.</sfx>"),
+    ("歌い出す", "The person starts singing softly, swaying gently. <music>Soft singing with an acoustic guitar.</music>"),
+    ("ささやく", "The person leans in and whispers <speech>It's a secret.</speech> <sfx>Close and quiet room tone.</sfx>"),
+    ("波が寄せる", "Waves roll onto the shore in the scene and the water sparkles. <sfx>Waves washing in and out.</sfx>"),
+    ("炎がゆらめく", "The flames flicker and sparks rise slowly. <sfx>Crackling fire.</sfx>"),
+]
+PRISM_T2V_SET += [
+    ("鳥の森", "Two scarlet macaws perch on a mossy branch in a lush rainforest. One spreads its wings and flaps them. Bright sunlight, vivid colors. <sfx>Loud macaw squawks and rustling leaves.</sfx>"),
+    ("ドローン", "An aerial shot flying over green mountains and a winding river at sunrise, mist in the valleys. <sfx>Gentle wind and distant birds.</sfx>"),
+    ("雨の窓", "Raindrops run down a window with blurred city lights behind, a cup of tea steaming on the sill. <sfx>Rain tapping on glass in a quiet room.</sfx>"),
+    ("ロボット", "A small cute robot rolls across a workshop table and waves its arm at the camera, warm lamp light. <sfx>Tiny servo whirs and cheerful beeps.</sfx>"),
+    ("インタビュー", "A man sits in a bright studio and calmly says <speech>I started painting when I was six.</speech> <sfx>Quiet studio room tone.</sfx>"),
+    ("花火", "Fireworks burst over a river at night with reflections on the water, people watching from the bank. <sfx>Loud firework bangs, crackles and distant cheering.</sfx>"),
+    ("森の朝", "Morning in a misty forest, sunbeams through tall trees, a deer raises its head. <sfx>Birdsong and soft wind in the leaves.</sfx>"),
+    ("電車", "A local train passes a seaside station on a sunny day, the camera stays on the platform. <sfx>Train horn, clattering wheels and waves.</sfx>"),
+    ("祭り", "A summer festival street with lanterns and food stalls at night, people in yukata walk by. <music>Festival drums and flute.</music> <sfx>Crowd chatter.</sfx>"),
+    ("陶芸", "A potter shapes clay on a spinning wheel, wet hands smoothing the bowl. <sfx>Humming wheel and wet clay sounds.</sfx>"),
+    ("子どもが笑う", "A little boy blows soap bubbles in a garden and laughs. <sfx>Child laughing and birds chirping.</sfx>"),
+    ("宇宙", "An astronaut floats outside a space station with Earth below. <sfx>Steady breathing inside a helmet and radio beeps.</sfx>"),
+    ("雪山", "Skiers glide down a snowy mountain slope under a clear blue sky. <sfx>Skis carving snow and wind.</sfx>"),
+    ("図書館", "A quiet library with tall wooden shelves, a student turns the pages of an old book. <sfx>Pages turning and a soft clock ticking.</sfx>"),
+    ("カフェ", "A barista pours latte art in a cozy cafe, steam rising from the cup. <sfx>Espresso machine hiss and soft chatter.</sfx> <music>Light jazz.</music>"),
+    ("2 人の会話", "Two friends sit on a park bench. The woman says <speech>Did you see the sunset yesterday?</speech> and the man answers <speech>Yes, it was beautiful.</speech> <sfx>Park ambience.</sfx>"),
+    ("アニメ風", "Anime style: a girl with a school bag runs along a riverside path at sunset, cherry petals in the air. <music>Bright piano melody.</music>"),
+    ("滝", "A tall waterfall pours into a clear green pool surrounded by ferns. <sfx>Rushing water and splashing.</sfx>"),
+]
+PRISM_I2V_SET += [
+    ("引いていく", "The camera slowly pulls back to reveal the wide scene. <sfx>Ambient sound of the place.</sfx>"),
+    ("背景だけ動く", "The background moves with people and traffic while the subject stays still. <sfx>Busy street ambience.</sfx>"),
+    ("驚く", "The person looks surprised and says <speech>Wow, really?</speech> <sfx>Quiet room tone.</sfx>"),
+    ("うなずく", "The person nods slowly and smiles. <sfx>Quiet room tone.</sfx>"),
+    ("笑い出す", "The person laughs naturally, shoulders shaking slightly. <sfx>Warm natural laughter.</sfx>"),
+    ("あいさつする", "The person waves and says <speech>Hi, welcome back!</speech> <sfx>Quiet room tone.</sfx>"),
+    ("ため息", "The person sighs and looks out the window. <sfx>A soft sigh and rain outside.</sfx>"),
+    ("目を閉じる", "The person closes their eyes and breathes deeply. <sfx>Gentle wind and a calm ambience.</sfx>"),
+    ("指さす", "The person points off-screen and looks toward it. <sfx>Distant city sounds.</sfx>"),
+    ("座る", "The person sits down slowly on a chair. <sfx>A chair creaking softly.</sfx>"),
+    ("踊り出す", "The person starts dancing to the beat. <music>Upbeat pop music.</music>"),
+    ("拍手する", "The person claps their hands and smiles. <sfx>Clear applause.</sfx>"),
+    ("雨が降り出す", "Rain begins to fall and the person looks up at the sky. <sfx>Rain pattering.</sfx>"),
+    ("雪が降る", "Snowflakes fall slowly around the subject. <sfx>Quiet winter wind.</sfx>"),
+    ("花びらが舞う", "Petals blow through the air around the subject. <sfx>A soft breeze and wind chimes.</sfx>"),
+    ("動物が鳴く", "The animal looks around and makes a natural sound. <sfx>Its natural call and nature ambience.</sfx>"),
+    ("乾杯する", "The person raises a glass and says <speech>Cheers!</speech> <sfx>Glasses clinking and restaurant ambience.</sfx>"),
+    ("横に移動するカメラ", "The camera slides slowly to the side, revealing depth. <sfx>Ambient sound of the place.</sfx>"),
+]
+
+TTS_STYLE_SET = [
     ("やさしく落ち着いた話し方", "", "Speak gently and calmly, at a slow pace."),
     ("明るく元気な話し方", "", "Speak brightly and cheerfully, with clear articulation."),
     ("ニュースの読み上げ", "", "Read like a news anchor: calm, clear and precise."),
     ("ささやき声", "", "Whisper softly, close to the microphone."),
 ]
-TTS_DESIGN_SET = [  # Qwen3-TTS 声を文で作る: 声の説明(2 つ目の欄)
+TTS_DESIGN_SET = [
     ("落ち着いた大人の男性", "", "A calm, deep adult male voice with a relaxed pace."),
     ("明るい若い女性", "", "A bright, energetic young female voice."),
     ("年配の語り手", "", "An elderly storyteller's voice, warm and slightly husky."),
     ("元気な子ども", "", "A cheerful child's voice, high-pitched and lively."),
 ]
 LYRICS_FRAME = "[Intro]\n\n[Verse]\n\n[Chorus]\n\n[Verse]\n\n[Chorus]\n\n[Outro]"
-MUSIC_SET = [  # HeartMuLa / ACE-Step: 1 つ目 = スタイル、2 つ目 = 歌詞の型
+MUSIC_SET = [
     ("J-POP・女性ボーカル", "j-pop, female vocal, bright, piano, synthesizer, upbeat", LYRICS_FRAME),
     ("ロック・男性ボーカル", "rock, male vocal, electric guitar, bass, drums, energetic", LYRICS_FRAME),
     ("バラード", "ballad, emotional, female vocal, piano, strings, slow tempo", LYRICS_FRAME),
     ("ダンス", "edm, dance, male vocal, synthesizer, heavy bass, four-on-the-floor", LYRICS_FRAME),
     ("歌詞の型だけ", "", LYRICS_FRAME),
 ]
-ACE_ONLY_SET = [  # ACE-Step だけ: 歌なし
+ACE_ONLY_SET = [
     ("歌なし(インスト)・映画風", "instrumental, cinematic, orchestral, epic, strings, brass", "[Instrumental]"),
     ("歌なし(インスト)・ローファイ", "instrumental, lofi hip hop, mellow, jazzy piano, soft drums, relaxing", "[Instrumental]"),
 ]
 
 
-# ---- 第43版: おすすめを増やす(テキスト→画像以外の一覧は 30 個)----
 TAG_SET += [
     ("油絵", "oil painting (medium), impasto, rich colors, "),
     ("線画", "lineart, monochrome, greyscale, clean lines, "),
@@ -1230,7 +1197,6 @@ NATURAL_SET += [
     ("雨の日の窓", "A rainy window with water drops, blurred city lights behind, quiet and moody."),
 ]
 
-# 画像 1 枚の編集(MOSS・Qwen Image・FLUX.2 Klein はこのまま、MiniMax-H3-Image・FLUX.3 Klein は画像の書き方を合わせる)
 EDIT_EXTRA = [
     ("高画質にする", "Enhance the photo: sharpen the details, reduce noise and correct the colors. Keep the content unchanged."),
     ("白黒をカラーにする", "Colorize the black-and-white photo with natural, realistic colors. Keep everything else unchanged."),
@@ -1466,7 +1432,7 @@ TTS_DESIGN_SET += [
     ("早口の若い女性", "", "A fast-talking young woman's voice, bright and excited."),
     ("落ち着いた医師", "", "A calm, reassuring doctor's voice, clear and kind."),
 ]
-TTC_TEXT_SET = [  # Qwen3-TTS ボイスクローン: 読み上げるテキスト(1 つ目の欄)
+TTC_TEXT_SET = [
     ("自己紹介", "はじめまして。今日はよろしくお願いします。"),
     ("朝のあいさつ", "おはようございます。今日もいい一日になりますように。"),
     ("お礼", "本日はご来場いただき、誠にありがとうございました。"),
@@ -1537,7 +1503,7 @@ ACE_ONLY_SET += [
 ]
 
 
-SENSENOVA_EDIT_SET = [  # SenseNova-U1.6 画像→画像(画像1を編集。参照画像は the reference image と書く。最大 10 枚)
+SENSENOVA_EDIT_SET = [
     ("服の色を変える", "Change the color of the clothes to deep red. Keep the person, pose, lighting and background unchanged."),
     ("背景を変える", "Replace the background with a quiet coastal cliff at sunset. Keep the person and the pose unchanged."),
     ("オブジェクト除去", "Remove the object in the background and fill the area naturally. Keep everything else unchanged."),
@@ -1575,7 +1541,7 @@ BUILTIN_PRESETS = (
     + _set(["MOSS", "Krea2", "Qwen Image", "MiniMax-H3-Image"], ["T2I"], NATURAL_SET)
     + _set(["Krea2"], ["I2I"], NATURAL_SET)
     + _set(["MOSS"], ["I2I"], MOSS_EDIT_SET, NEG_QUALITY)
-    + _set(["Qwen Image"], ["I2I"], QWEN_EDIT_SET)  # 参考ワークフローと同じくネガティブは空
+    + _set(["Qwen Image"], ["I2I"], QWEN_EDIT_SET)
     + _set(["MiniMax-H3-Image"], ["I2I"], MINIMAX_EDIT_SET)
     + _set(["Wan2.2 14B", "Wan2.2 5B"], ["T2V"], T2V_SET, NEG_WAN)
     + _set(["MiniMax H3"], ["T2V"], T2V_SET)
@@ -1592,6 +1558,8 @@ BUILTIN_PRESETS = (
     + _set(["LTX-2.5"], ["I2V"], LTX_I2V_SET)
     + _set(["Kandinsky 6"], ["T2V"], K6_T2V_SET, K6_NEG)
     + _set(["Kandinsky 6"], ["I2V"], K6_I2V_SET, K6_NEG)
+    + _set(["Prism-T8"], ["T2V"], PRISM_T2V_SET, PRISM_NEG)
+    + _set(["Prism-T8"], ["I2V"], PRISM_I2V_SET, PRISM_NEG)
     + _set(["Qwen3-TTS"], ["TTS"], TTS_STYLE_SET)
     + _set(["Qwen3-TTS"], ["TTD"], TTS_DESIGN_SET)
     + _set(["Qwen3-TTS"], ["TTC"], TTC_TEXT_SET)
@@ -1600,11 +1568,6 @@ BUILTIN_PRESETS = (
 )
 
 
-# ---------------------------------------------------------------------------
-# 標準的なファイル名(パネルの「モデル・LoRA」の各欄の ⓘ に出す)
-# 出典: 各配布元の Hugging Face のファイル一覧(Comfy-Org の ComfyUI 用リポジトリなど)と、元のワークフローの値
-# 基礎モデル → 項目 → [(タスク("" = 全部), ファイル名, 説明)]
-# ---------------------------------------------------------------------------
 STANDARD_FILES = {
     "MOSS": {
         "unet_name": [("", "moss_image_sft_int8_convrot.safetensors", "標準(軽い)"), ("", "moss_image_sft_bf16.safetensors", "高精度・重い")],
@@ -1687,6 +1650,26 @@ STANDARD_FILES = {
         "clip_name_2": [("", "clip_l.safetensors", "")],
         "vae_name": [("", "hunyuan_video_vae_bf16.safetensors", "")],
     },
+    "Prism-T8": {
+        "unet_name": [("", "prism_alpha_video_dit_int8_convrot.safetensors", "映像の High-Noise(最初の段階)")],
+        "wan_low_unet": [("", "prism_alpha_video_dit_2_int8_convrot.safetensors", "映像の Low-Noise(後の段階)")],
+        "prism_audio_unet": [("", "prism_alpha_audio_dit_int8_convrot.safetensors", "音を作るモデル")],
+        "prism_bridge_unet": [("", "prism_alpha_dual_tower_bridge_int8_convrot.safetensors", "映像と音声を合わせるモデル")],
+        "clip_name": [("", "prism_alpha_text_encoder_int8_convrot.safetensors", "UMT5")],
+        "vae_name": [("", "prism_alpha_video_vae_bf16.safetensors", "映像用")],
+        "audio_vae_name": [("", "prism_alpha_audio_vae_bf16.safetensors", "音声用(VAE フォルダ)")],
+    },
+    "Prism-T8 Turbo": {
+        "unet_name": [("", "prism_alpha_video_dit_int8_convrot.safetensors", "映像の High-Noise(最初の段階)")],
+        "wan_low_unet": [("", "prism_alpha_video_dit_2_int8_convrot.safetensors", "映像の Low-Noise(後の段階)")],
+        "prism_audio_unet": [("", "prism_alpha_audio_dit_int8_convrot.safetensors", "音を作るモデル")],
+        "prism_bridge_unet": [("", "prism_alpha_dual_tower_bridge_int8_convrot.safetensors", "映像と音声を合わせるモデル")],
+        "clip_name": [("", "prism_alpha_text_encoder_int8_convrot.safetensors", "UMT5")],
+        "vae_name": [("", "prism_alpha_video_vae_bf16.safetensors", "映像用")],
+        "audio_vae_name": [("", "prism_alpha_audio_vae_bf16.safetensors", "音声用(VAE フォルダ)")],
+        "turbo_lora_name": [("", "Wan_2_2_I2V_A14B_HIGH_lightx2v_4step_lora_260412_rank_256_fp16.safetensors", "LightX2V 260412(High)")],
+        "turbo_lora_low_name": [("", "Wan_2_2_I2V_A14B_LOW_lightx2v_4step_lora_260412_rank_256_fp16.safetensors", "LightX2V 260412(Low)")],
+    },
     "MiniMax-H3-Image": {
         "unet_name": [("", "minimax_h3_image_pruned_int8_convrot.safetensors", "標準"), ("", "minimax_h3_image_pruned_bf16.safetensors", "高精度・重い")],
         "clip_name": [("", "qwen3vl_32b_minimax_h3_int8_convrot.safetensors", "")],
@@ -1723,7 +1706,6 @@ STANDARD_FILES = {
                             ("I2V", "minimax_h3_fl2v_turbo_8step_v1.0_comfyui_bf16.safetensors", "元のワークフローの版"),
                             ("R2V", "minimax_h3_ref2v_turbo_8step_v1.1_768p_comfyui_bf16.safetensors", "参照画像→動画用(8 ステップ)")],
     },
-    # 第42版: Comfy-Org/ace_step_1.5_ComfyUI_files(テンプレート Text to Audio (ACE-Step 1.5) のファイル)
     "ACE-Step 1.5": {
         "unet_name": [("", "acestep_v1.5_turbo.safetensors", "標準(Turbo・8 ステップ)"), ("", "acestep_v1.5_base.safetensors", "Base(ステップを増やして使う)"),
                       ("", "acestep_v1.5_xl_turbo_bf16.safetensors", "XL Turbo(大きい・重い)")],
@@ -1731,11 +1713,10 @@ STANDARD_FILES = {
         "clip_name_2": [("", "qwen_4b_ace15.safetensors", "標準(テンプレート)"), ("", "qwen_1.7b_ace15.safetensors", "軽い")],
         "vae_name": [("", "ace_1.5_vae.safetensors", "標準")],
     },
-    # SenseNova-U1.6 Turbo: sensenova/SenseNova-U1.6-8B-MoT-LoRAs(SenseNova-U1 Python 用のファイル)
     "SenseNova-U1.6": {
         "unet_name": [("", SN_CORE_INT8, "標準(Turbo・自己修正。約 17.6 GB。models/checkpoints に入れる)"),
-                      ("", "HF | sensenova/SenseNova-U1.6-8B-MoT", "選ぶだけで自動でダウンロード(約 35 GB)"),
-                      ("", SN_LIGHT[2], "軽い版(約 12 GB)。選ぶだけで自動でダウンロード。LoRA・Turbo とは一緒に使えない"),
+                      ("", "HF | sensenova/SenseNova-U1.6-8B-MoT", "ダウンロードが必要(約 35 GB)"),
+                      ("", SN_LIGHT[2], "軽い版(約 12 GB)。ダウンロードが必要。LoRA・Turbo とは一緒に使えない"),
                       ("", "Local | SenseNova-U1.6-8B-MoT", "手で入れるとき。入れ方は「📋 モデルの選び方・ライセンス」")],
         "clip_name": [("", "qwen3.5_9b_qwen_image_2.1_pe_t2i.int8_convrot.safetensors", "テキスト→画像の PE 用(約 8.8 GB)"),
                       ("", "qwen3.5_9b_qwen_image_2.1_pe_i2i.int8_convrot.safetensors", "画像→画像の PE 用(約 8.8 GB)")],
@@ -1743,7 +1724,9 @@ STANDARD_FILES = {
                             ("", "SenseNova-U1.6-8B-MoT-LoRA-8step-v1.0.safetensors", "8 ステップ(追加ノード用)"),
                             ("", "SenseNova-U1.6-8B-MoT-LoRA-4step-v1.0.safetensors", "4 ステップ(ステップ数を 4 に)")],
     },
-    # TRELLIS.2: ComfyUI 同梱のテンプレート「画像 → 3D」のファイル
+    "Unlimited-SVG": {
+        "clip_name": [("", "unlimited_svg_bf16.safetensors", "標準(models/text_encoders)")],
+    },
     "TRELLIS.2": {
         "unet_name": [("", "trellis_2_int8_convrot.safetensors", "標準(テンプレートと同じ)")],
         "vae_name": [("", "trellis_2_shape_vae_bf16.safetensors", "形の VAE")],
@@ -1755,7 +1738,6 @@ STANDARD_FILES = {
 
 
 def standard_files(model_type, task):
-    """その種別・タスクの標準的なファイル名 {項目: [(ファイル名, 説明)]}"""
     base = TYPE_INFO[model_type]["base"]
     if base not in STANDARD_FILES:
         base = TYPE_INFO[model_type]["family"]

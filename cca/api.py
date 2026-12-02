@@ -1,11 +1,3 @@
-"""外部のツールから生成を頼むための API(画面を開かずに、生成パネルと同じ処理を流す)。
-
-入口は 3 種類。どれも同じ処理(_submit)に集まる。
-  CCA 形式    POST /cca_generator/api/generate   GET /cca_generator/api/jobs/<id>   POST .../cancel   GET /cca_generator/api/models
-  WebUI 形式  /sdapi/v1/txt2img  img2img  sd-models  samplers  schedulers  loras  options  progress  interrupt
-  OpenAI 形式 /v1/images/generations  /v1/images/edits  /v1/models
-指定しなかった項目は、生成パネルの前回設定(無ければ既定値)を使う。
-"""
 import asyncio
 import base64
 import hashlib
@@ -50,7 +42,6 @@ def _stem(f):
 
 
 def _find(name, options):
-    """ファイル名(フォルダ・拡張子・末尾の [ハッシュ] は省いてよい)から、選択肢のひとつを探す"""
     s = re.sub(r"\s*\[[0-9a-fA-F]+\]\s*$", "", str(name or "").strip()).replace("\\", "/")
     if not s:
         return None
@@ -66,7 +57,6 @@ def _find(name, options):
 
 
 def _alias(value, options, names):
-    """サンプラー・スケジューラー名(ComfyUI の名前でも、WebUI の表示名でも)"""
     table = {}
     for o in options:
         table.setdefault(_norm(o), o)
@@ -110,14 +100,12 @@ def _png(im):
 
 
 def mask_l(data, invert=False, from_alpha=False):
-    """マスク(白 = 描き直す所)の PNG。from_alpha: 透明な所を描き直す所にする"""
     from PIL import ImageOps
     im = _image(_bytes(data))
     m = ImageOps.invert(im.getchannel("A")) if from_alpha and "A" in im.getbands() else im.convert("L")
     return _png(ImageOps.invert(m) if invert else m)
 
 
-# ---------------------------------------------------------------- パネルの値
 def _panel_keys():
     from .panel import CCAGeneratorPanel
     return CCAGeneratorPanel.INPUT_TYPES().get("required", {})
@@ -165,7 +153,6 @@ def _pick_task(req, info, has_images):
 
 
 def _loras(req, c):
-    """loras(名前と強さの一覧)と、プロンプトの <lora:名前:強さ> → (プロンプト, パネルの LoRA 一覧 / 指定が無ければ None)"""
     text = str(req.get("prompt") or "")
     items = [dict(x) if isinstance(x, dict) else {"name": x} for x in (req.get("loras") or [])]
     for m in re.finditer(r"<lora:([^:>]+)(?::([-0-9.]+))?>", text):
@@ -185,7 +172,6 @@ def _loras(req, c):
 
 
 def _values(req, c):
-    """リクエスト → (パネルの値, モデル種別, タスク, 出力の種類)"""
     from . import server as srv
     from .specs import IMAGE_WIDGETS, NONE, TYPE_INFO, hires_supported, max_images, size_step, uses_mask
     mt = _pick_type(req)
@@ -209,16 +195,14 @@ def _values(req, c):
         v["negative"] = str(req["negative_prompt"])
     if loras is not None:
         v["loras"] = json.dumps(loras, ensure_ascii=False)
-    # モデルのファイル(指定が無ければパネルの設定)
     if req.get("model") and not _is_type(req["model"]):
-        key = {"ckpt": "ckpt_name", "wan14": "wan_high_unet", "unet": "unet_name"}.get(info["loader"])
+        key = {"ckpt": "ckpt_name", "wan14": "wan_high_unet", "unet": "unet_name", "prism": "unet_name"}.get(info["loader"])
         lst = (info.get("lists") or {}).get(key) or ("ckpts" if key == "ckpt_name" else "unets")
         f = _find(req["model"], [x for x in c.get(lst, []) if x != NONE]) if key else None
         if f:
             v[key] = f
         elif req.get("strict_model"):
             raise ApiError(tr("ファイルが見つかりません: {name}", name=req["model"]))
-    # 数値・サンプラー
     step = size_step(mt) or 8
     w, h = _num(req.get("width"), cast=int), _num(req.get("height"), cast=int)
     if w and h:
@@ -250,7 +234,6 @@ def _values(req, c):
             v["hires_upscaler"] = up
     v["image_output_prefix"] = expand_prefix(v.get("image_output_prefix"))
     v["video_output_prefix"] = expand_prefix(v.get("video_output_prefix"))
-    # 入力画像(output の中の保存先に入れて、パネルの入力画像1〜に指定する)
     mask = req.get("mask") if images and uses_mask(mt, task) else None
     for i, data in enumerate(images[:max_images(mt, task)]):
         im = _image(_bytes(data))
@@ -258,7 +241,7 @@ def _values(req, c):
             from PIL import Image, ImageOps
             rgb = im.convert("RGB")
             m = Image.open(io.BytesIO(mask)).convert("L").resize(rgb.size)
-            rgb.putalpha(ImageOps.invert(m))  # 描き直す所を透明にする(読み込むと、その所がマスクになる)
+            rgb.putalpha(ImageOps.invert(m))
             png, sub = _png(rgb), "cca_masks"
         else:
             png, sub = _png(im.convert("RGBA") if "A" in im.getbands() else im.convert("RGB")), "cca_api"
@@ -267,7 +250,6 @@ def _values(req, c):
     return v, mt, task, info["kind"]
 
 
-# ---------------------------------------------------------------- キュー・結果
 def _inst():
     from server import PromptServer
     return PromptServer.instance
@@ -293,7 +275,6 @@ async def _post_prompt(prompt):
 
 
 async def _submit(req):
-    """生成をキューに入れる → ジョブ"""
     from .panel import choice_lists
     n = max(1, min(MAX_BATCH, _num(req.get("batch"), 1, int)))
     base = _num(req.get("seed"), -1, int)
@@ -402,7 +383,6 @@ async def _finish(job):
     return _files(job, True)
 
 
-# ---------------------------------------------------------------- 入力の読み替え
 def _hires(d):
     return {"enable": d.get("enable_hr"), "scale": d.get("hr_scale"), "upscaler": d.get("hr_upscaler"),
             "steps": d.get("hr_second_pass_steps"), "denoise": d.get("denoising_strength"), "cfg": d.get("hr_cfg")}
@@ -441,7 +421,6 @@ def _size(s):
 
 
 async def _form(request):
-    """JSON でも multipart でも、{名前: 値} にする(ファイルは中身のバイト列の一覧)"""
     if request.content_type.startswith("multipart/"):
         out = {}
         for k, val in (await request.post()).items():
@@ -466,9 +445,7 @@ def _from_openai(d, edit):
             "seed": d.get("seed"), "steps": d.get("steps"), "cfg": d.get("cfg"), "kinds": ("image",)}
 
 
-# ---------------------------------------------------------------- 登録
 def _authorize(request):
-    """APIキーの設定(初期はすべて断る / キーあり / キーなしで誰でも)に従って確かめる。Authorization: Bearer <キー> か X-API-Key: <キー>"""
     auth = request.headers.get("Authorization", "")
     key = auth[7:].strip() if auth[:7].lower() == "bearer " else request.headers.get("X-API-Key", "").strip()
     r = store.api_key_check(key)
@@ -504,7 +481,6 @@ def register(routes, web):
             raise ApiError(tr("ジョブが見つかりません"), 404)
         return job
 
-    # ---- CCA 形式
     @routes.post("/cca_generator/api/generate")
     @guarded("cca")
     async def api_generate(request):
@@ -535,7 +511,6 @@ def register(routes, web):
         return web.json_response({"ok": True, "model_types": [{"name": t, "kind": TYPE_INFO[t]["kind"], "tasks": TYPE_INFO[t]["tasks"]} for t in VISIBLE_TYPES],
                                   "samplers": list(panel.SAMPLERS), "schedulers": list(panel.SCHEDULERS), "loras": c["loras"][1:]})
 
-    # ---- WebUI 形式
     async def webui_run(request, edit):
         job = await _submit(_from_webui(await _form(request), edit))
         files = await _finish(job)
@@ -606,7 +581,6 @@ def register(routes, web):
         mm.interrupt_current_processing()
         return web.json_response({})
 
-    # ---- OpenAI 形式
     async def openai_run(request, edit):
         d = await _form(request)
         job = await _submit(_from_openai(d, edit))

@@ -39,6 +39,10 @@
   "display_name": "CCA Kandinsky 6",
   "description": "Kandinsky 6 (text → video / image → video, with audio). Same steps as the distributor's workflow (requires the add-on node kandinsky6). The lines from \"Audio:\" downward in the prompt describe the sound."
  },
+ "CCAPrism": {
+  "display_name": "CCA Prism-T8",
+  "description": "Prism-T8 (text → video / image → video, with audio). Made with the parts of the add-on node Comfyui-Prism-T8 and saved by CCA (ffmpeg is not used). Write the sound in the prompt with <sfx>…</sfx>, <speech>…</speech> and <music>…</music>. The lines from \"Audio:\" downward are used only for the sound."
+ },
  "CCAObjectRemove": {
   "display_name": "CCA Object removal (image editor)",
   "description": "\"Object removal\" in the image editor. FLUX.2 Klein 4B with the object removal LoRA removes the object in the box and fills it to match the surroundings (outside the box stays as is)."

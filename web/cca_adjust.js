@@ -1,15 +1,7 @@
-// CCA Generator: 色・明るさの補正(画像編集・動画編集で共通。書き出しは cca/adjust.py が同じ計算をする)
-// - 値(adj)は ADJ_GROUPS のキー(色相は度、それ以外は -1〜1 / 0〜1)と、色 bcolor(黒の色)・scolor / hcolor(シャドウ / ハイライトの色)
-// - HDR は、プロの写真の道具と同じ「トーンマッピング」: 明るさ(対数)を、ふちを残すぼかし(ガイデッドフィルター)で
-//   大まかな明るさ(ベース)と細かい所(ディテール)に分け、ベースだけを縮める(明るい所はそのまま、暗い所を持ち上げる)。
-//   ディテールはそのまま(または強めて)戻すので、明暗の差を縮めても、のっぺり・白っぽくならず、ふちに光の輪(ハロー)も出にくい
-// - ぼかしなどの大きさは絵の短い辺に対しての割合なので、プレビュー(小さい絵)と書き出しで同じ見た目
-// - ワンボタンの自動補正(クリア・HDR・派手・かわいい・ムード): 絵の明るさの分布を見て、値を決める。「強さ」で効き方を変えられる
 import { T } from "./cca_i18n.js";
 
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
-// 欄の分類(詳細設定の中で、分類ごとに折りたたむ)。[キー, 名前, 最小, 最大]。表示は 100 倍(色相は度のまま)。colors: その分類の色の欄
 export const ADJ_GROUPS = [
   ["light", "光(明るさ・コントラスト)", [["exposure", "露光量", -100, 100], ["bright", "明るさ", -100, 100], ["contrast", "コントラスト", -100, 100],
     ["high", "ハイライト", -100, 100], ["shadow", "シャドウ", -100, 100], ["white", "白レベル", -100, 100], ["black", "黒レベル", -100, 100],
@@ -23,7 +15,7 @@ export const ADJ_GROUPS = [
 ];
 export const ADJ_FIELDS = ADJ_GROUPS.flatMap((g) => g[2]);
 const KEYS = ADJ_FIELDS.map((f) => f[0]);
-const POS = new Set(ADJ_FIELDS.filter((f) => f[2] === 0).map((f) => f[0])); // 0〜1 のもの
+const POS = new Set(ADJ_FIELDS.filter((f) => f[2] === 0).map((f) => f[0]));
 const COLORS = Object.fromEntries(ADJ_GROUPS.flatMap((g) => g[3] || []).map(([k, , d]) => [k, d]));
 const NOTES = {
   exposure: "カメラの露出と同じ(光の量を ±2 段)。明るい所まで一緒に変わります",
@@ -37,17 +29,14 @@ const NOTES = {
   sgrade: "暗い所に色を付けます(映画のような色づくり)", hgrade: "明るい所に色を付けます", grain: "フィルムのような細かい粒を足します",
 };
 const isNum = (a, k) => Math.abs(Number(a?.[k]) || 0) > 1e-4;
-// 補正があるか
 export function adjOn(a) { return !!a && KEYS.some((k) => isNum(a, k)); }
 export const adjSig = (a) => (adjOn(a) ? JSON.stringify(KEYS.map((k) => Math.round((Number(a[k]) || 0) * 1000)).concat(Object.keys(COLORS).map((k) => a[k] || ""))) : "");
 const hexRgb = (hex, d = "#ffffff") => { const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || "") || /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(d); return [parseInt(m[1], 16) / 255, parseInt(m[2], 16) / 255, parseInt(m[3], 16) / 255]; };
 const ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
 const lum = (r, g, b) => 0.2126 * r + 0.7152 * g + 0.0722 * b;
 const toL = (v) => (v > 0 ? v ** 2.2 : 0), toS = (v) => (v > 0 ? v ** (1 / 2.2) : 0);
-// ぼかしの大きさ(短い辺 m に対して)。書き出しと同じ
 export const BLUR_K = { sharp: 0.0012, clarity: 0.015, light: 0.05, glow: 0.02 };
 const sigOf = (key, m) => (key === "sharp" ? Math.max(0.6, BLUR_K.sharp * m) : BLUR_K[key] * m);
-// src をぼかした画素(RGBA)。大きなぼかしは縮めてからぼかして戻す(書き出しと同じやり方)
 function blurData(src, W, H, sigma) {
   const f = sigma >= 8 ? sigma / 4 : 1;
   const sw = Math.max(1, Math.round(W / f)), sh = Math.max(1, Math.round(H / f));
@@ -66,8 +55,6 @@ function blurData(src, W, H, sigma) {
   gc.drawImage(b, 0, 0, W, H);
   return gc.getImageData(0, 0, W, H).data;
 }
-// ---- 平均・縮小・拡大・ガイデッドフィルター(書き出し adjust.py と同じ計算)
-// 半径 r の箱の平均(はしは、絵の中にある分だけで平均)
 function box(src, w, h, r) {
   const tmp = new Float32Array(w * h), out = new Float32Array(w * h);
   for (let y = 0; y < h; y++) {
@@ -93,14 +80,12 @@ function box(src, w, h, r) {
   }
   return out;
 }
-// f × f の区画の平均で縮める
 function down(src, W, H, f) {
   const w = Math.ceil(W / f), h = Math.ceil(H / f), out = new Float32Array(w * h), n = new Float32Array(w * h);
   for (let y = 0; y < H; y++) { const j = Math.floor(y / f) * w; for (let x = 0; x < W; x++) { const i = j + Math.floor(x / f); out[i] += src[y * W + x]; n[i]++; } }
   for (let i = 0; i < out.length; i++) out[i] /= n[i];
   return { a: out, w, h };
 }
-// 縮めたものを元の大きさへ(画素の真ん中で合わせて、なめらかに)
 function up(src, w, h, W, H, f) {
   const out = new Float32Array(W * H), xi0 = new Int32Array(W), xi1 = new Int32Array(W), xf = new Float32Array(W);
   for (let x = 0; x < W; x++) { const u = clamp((x + 0.5) / f - 0.5, 0, w - 1), i0 = Math.floor(u); xi0[x] = i0; xi1[x] = Math.min(i0 + 1, w - 1); xf[x] = u - i0; }
@@ -114,8 +99,6 @@ function up(src, w, h, W, H, f) {
   }
   return out;
 }
-// ふちを残してならす(ガイデッドフィルター。I 自身を手がかりに)。大きな半径は縮めて計算し、係数だけ戻す(速いガイデッドフィルター)。
-// rk: 半径(短い辺に対して)、eps: どのくらいの差をふちとして残すか。返り値: ならした値と、縮めたときの値(明るさの分布を見るのに使う)
 function guided(I, W, H, rk, eps, maxSide = 512) {
   const f = Math.max(1, Math.ceil(Math.max(W, H) / maxSide));
   const { a: s, w, h } = down(I, W, H, f);
@@ -124,7 +107,6 @@ function guided(I, W, H, rk, eps, maxSide = 512) {
   for (let i = 0; i < out.length; i++) out[i] = UA[i] * I[i] + UB[i];
   return { q: out, small };
 }
-// 縮めた絵 s(w × h)でのガイデッドフィルターの係数(mA, mB)と、ならした値(small)
 function guidedSmall(s, w, h, rk, eps) {
   const r = Math.max(1, Math.round(rk * Math.min(w, h)));
   const ss2 = new Float32Array(s.length);
@@ -138,7 +120,6 @@ function guidedSmall(s, w, h, rk, eps) {
   return { mA, mB, small };
 }
 const pct = (arr, q) => { const s = Float32Array.from(arr).sort(); return s[Math.min(s.length - 1, Math.max(0, Math.floor(q * (s.length - 1))))]; };
-// 決まった乱数(画素の位置から。書き出しと同じ値)
 function hash2(x, y) {
   let h = (Math.imul(x, 374761393) + Math.imul(y, 668265263)) | 0;
   h = Math.imul(h ^ (h >>> 13), 1274126177);
@@ -146,10 +127,8 @@ function hash2(x, y) {
   return (h >>> 0) / 4294967296;
 }
 
-// ---------------------------------------------------------------- GPU(WebGL2)で計算する(画面の表示を速くする。順・式は下の CPU の計算と同じ)
-// 大きな範囲の平均(ガイデッドフィルター)は、縮めた絵(512 px 以下)だけを CPU で計算し、係数を GPU に渡す。使えないときは CPU で計算する
 let GL = null, gpuOn = true;
-export function setAdjGpu(on) { gpuOn = !!on; } // 確かめる用(false で CPU だけ)
+export function setAdjGpu(on) { gpuOn = !!on; }
 const GHEAD = `#version 300 es
 precision highp float; precision highp int; precision highp sampler2D;
 out vec4 o;
@@ -259,7 +238,6 @@ function glInit() {
     return GL;
   } catch (e) { console.warn("[CCA Generator] GPU で補正できないので、CPU で計算します", e); GL.ok = false; return null; }
 }
-// 名前ごとの作業用の絵(大きさ・種類が変わったら作り直す)。f32: 計算用(NEAREST)、f16: ぼかし(LINEAR で拡大して使う)
 function gtex(key, w, h, fmt) {
   const { gl } = GL;
   const t = GL.T[key];
@@ -285,7 +263,6 @@ function grun(name, out, U = {}, Tx = {}) {
   }
   gl.drawArrays(gl.TRIANGLES, 0, 3);
 }
-// GPU で補正する。できたら true
 function glAdjust(cv, a, P) {
   if (!gpuOn || !glInit()) return false;
   const W = cv.width, H = cv.height, m = Math.min(W, H);
@@ -299,7 +276,6 @@ function glAdjust(cv, a, P) {
     let cur = gtex("c0", W, H, "f32"), alt = gtex("c1", W, H, "f32");
     const swap = () => { const t = cur; cur = alt; alt = t; };
     grun("copy", cur, {}, { T: S });
-    // 元の絵のぼかし(大きなぼかしは縮めてから。CPU と同じやり方)
     const blur = (key, on) => {
       if (!on) return null;
       const sigma = sigOf(key, m), f = sigma >= 8 ? sigma / 4 : 1, w = Math.max(1, Math.round(W / f)), h = Math.max(1, Math.round(H / f)), s2 = sigma / f;
@@ -312,7 +288,6 @@ function glAdjust(cv, a, P) {
     };
     const Bs = blur("sharp", Math.abs(P.sharp) > 1e-4), Bc = blur("clarity", Math.abs(P.clarity) > 1e-4), Bl = blur("light", Math.abs(P.light) > 1e-4), Bg = blur("glow", P.glow > 1e-4);
     const boxF = (src, dst, r, mode, tmp) => { grun("box", tmp, { idir: [1, 0], isz: sz, ir: r, imode: mode }, { T: src }); grun("box", dst, { idir: [0, 1], isz: sz, ir: r, imode: 0 }, { T: tmp }); };
-    // 1. ノイズ低減
     if (P.denoise > 1e-4) {
       const r = Math.max(1, Math.round(0.003 * m)), eps = (0.02 + 0.08 * P.denoise) ** 2;
       const t1 = gtex("t1", W, H, "f32"), t2 = gtex("t2", W, H, "f32"), t3 = gtex("t3", W, H, "f32"), t4 = gtex("t4", W, H, "f32"), t5 = gtex("t5", W, H, "f32");
@@ -321,9 +296,7 @@ function glAdjust(cv, a, P) {
       boxF(t4, t2, r, 0, t1); boxF(t5, t3, r, 0, t1);
       grun("dnapply", alt, { d: P.denoise }, { C: cur, MA: t2, MB: t3 }); swap();
     }
-    // 2. シャープ
     if (Bs) { grun("sharp", alt, { k: P.sharp > 0 ? P.sharp * 1.5 : P.sharp, isz: sz }, { C: cur, B: Bs }); swap(); }
-    // 縮めた値(区画の平均)を読み出す。mode 0: 暗い色の成分・明るい色の成分、1: 明るさの対数
     const smallOf = (mode) => {
       const f = Math.max(1, Math.ceil(Math.max(W, H) / 512)), w = Math.ceil(W / f), h = Math.ceil(H / f), t = gtex("sm", w, h, "f32");
       grun("small", t, { isz: sz, if_: f, imode: mode }, { T: cur });
@@ -338,19 +311,15 @@ function glAdjust(cv, a, P) {
       return t;
     };
     const pick = (s, c) => { const n = s.w * s.h, out = new Float32Array(n); for (let i = 0; i < n; i++) out[i] = s.d[i * 4 + c]; return out; };
-    // 3. かすみ除去
     if (P.dehaze) {
       const s = smallOf(0), g = guidedSmall(pick(s, 0), s.w, s.h, 0.03, 0.01), A = clamp(pct(pick(s, 1), 0.999), 0.6, 1);
       grun("dehaze", alt, { dh: P.dehaze, Ah: A, uf: s.f, ius: [s.w, s.h] }, { C: cur, K: coef(s, g) }); swap();
     }
-    // 4. 露光量
     if (P.exposure) { grun("expo", alt, { ek: 2 ** (2 * P.exposure) }, { C: cur }); swap(); }
-    // 5. HDR・ディテール
     if (P.hdr > 1e-4 || P.detail) {
       const s = smallOf(1), g = guidedSmall(pick(s, 0), s.w, s.h, 0.025, 0.12), k = 0.65 * P.hdr;
       grun("hdr", alt, { an: pct(g.small, 0.97), k, dk: 1 + 1.2 * P.detail, sc: 1 - 0.45 * k, uf: s.f, ius: [s.w, s.h] }, { C: cur, K: coef(s, g) }); swap();
     }
-    // 6〜19. 画素ごとの補正 → 表示用の canvas
     const th = (P.hue * Math.PI) / 180;
     GL.cv.width = W; GL.cv.height = H;
     grun("final", null, {
@@ -366,14 +335,9 @@ function glAdjust(cv, a, P) {
   } catch (e) { console.warn("[CCA Generator] GPU で補正できないので、CPU で計算します", e); GL.ok = false; return false; }
 }
 
-// ---------------------------------------------------------------- 範囲を選ぶ(色・パス)
-// sel = { on(選んだ範囲だけに掛ける), col(色で選ぶ), color, thr(しきい値 0〜1), soft(ぼかし: 短い辺に対して 0〜0.2),
-//   path: [[u, v], …](パスの形。0〜1、曲線は折れ線にしたもの), more: [path, …](足した範囲。無くてもよい), pmode: "in" | "out", act: "adj"(補正する)| "cut"(消す)}
-// 色とパスの両方を使うときは、両方に入る所(パスの中の、その色の所)。書き出し adjust.py の sel_mask と同じ
 export const selOn = (s) => !!s?.on && (!!s.col || (s.path?.length >= 3 && (s.pmode === "in" || s.pmode === "out")));
 export const adjActive = (a, s) => adjOn(a) || (selOn(s) && s.act === "cut");
 export const selSig = (s) => (selOn(s) ? JSON.stringify([s.col ? [s.color, s.thr] : 0, s.soft, s.pmode, s.path, s.more || 0, s.act]) : "");
-// パスの点 [{ x, y, hi?, ho? }](hi / ho: 入る / 出る側の曲線のハンドル [dx, dy])を、閉じた折れ線 [[x, y], …] にする
 export function flattenPath(P) {
   const out = [], n = P.length;
   for (let i = 0; i < n; i++) {
@@ -388,19 +352,17 @@ export function flattenPath(P) {
   }
   return out.map(([x, y]) => [Math.round(x * 10000) / 10000, Math.round(y * 10000) / 10000]);
 }
-// 選んだ所の canvas(白。不透明度 = 選んだ度合い)
 function selMaskCanvas(src, W, H, s) {
   const c = document.createElement("canvas");
   c.width = W; c.height = H;
   const g = c.getContext("2d", { willReadFrequently: true });
   if (s.col) {
     const d = src.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data, im = g.createImageData(W, H), o = im.data;
-    const [cr, cg, cb] = hexRgb(s.color, "#ff0000").map((v) => v * 255), t2 = (clamp(Number(s.thr ?? 0.2), 0, 1) * 441.673) ** 2; // 441.673 = 255 × √3(色の差のいちばん大きい値)
+    const [cr, cg, cb] = hexRgb(s.color, "#ff0000").map((v) => v * 255), t2 = (clamp(Number(s.thr ?? 0.2), 0, 1) * 441.673) ** 2;
     for (let i = 0; i < d.length; i += 4) { const dr = d[i] - cr, dg = d[i + 1] - cg, db = d[i + 2] - cb; o[i] = o[i + 1] = o[i + 2] = 255; o[i + 3] = d[i + 3] && dr * dr + dg * dg + db * db <= t2 ? 255 : 0; }
     g.putImageData(im, 0, 0);
   } else { g.fillStyle = "#fff"; g.fillRect(0, 0, W, H); }
   if ((s.pmode === "in" || s.pmode === "out") && s.path?.length >= 3) {
-    // パス(と、足した範囲 more)をまとめて 1 枚の板に白く塗ってから、内側 / 外側を使う
     const pm = document.createElement("canvas");
     pm.width = W; pm.height = H;
     const pg = pm.getContext("2d");
@@ -423,7 +385,6 @@ function selMaskCanvas(src, W, H, s) {
   gb.drawImage(c, 0, 0);
   return b;
 }
-// 背景を消した絵 cv の、選んだ所の外を元の絵 orig に戻す(選んだ範囲の内側だけ消す。書き出し videoedit.py の to_rgba と同じ)
 export function keepOutsideSel(cv, orig, s) {
   if (!selOn(s) || !cv.width || !cv.height) return;
   const W = cv.width, H = cv.height, m = selMaskCanvas(orig, W, H, s), g = cv.getContext("2d");
@@ -437,7 +398,6 @@ export function keepOutsideSel(cv, orig, s) {
   g.globalCompositeOperation = "lighter"; g.drawImage(t, 0, 0);
   g.restore();
 }
-// canvas の絵に補正を掛ける(その場で書き換える)。s: 範囲を選ぶ(選んだ所だけ補正する・消す)
 export function adjustCanvas(cv, a, s = null) {
   if (!cv.width || !cv.height || !adjActive(a, s)) return;
   if (!selOn(s)) { adjustWhole(cv, a); return; }
@@ -447,8 +407,7 @@ export function adjustCanvas(cv, a, s = null) {
   const m = selMaskCanvas(orig, W, H, s), g = cv.getContext("2d");
   if (adjOn(a)) adjustWhole(cv, a);
   g.save(); g.setTransform(1, 0, 0, 1, 0, 0); g.globalAlpha = 1; g.filter = "none";
-  if (s.act === "cut") { g.globalCompositeOperation = "destination-out"; g.drawImage(m, 0, 0); g.restore(); return; } // 選んだ所を消す(ほかは補正だけ)
-  // 補正した絵 × 選んだ度合い + 元の絵 × (1 - 選んだ度合い)
+  if (s.act === "cut") { g.globalCompositeOperation = "destination-out"; g.drawImage(m, 0, 0); g.restore(); return; }
   const t = mk(), tg = t.getContext("2d");
   tg.drawImage(cv, 0, 0); tg.globalCompositeOperation = "destination-in"; tg.drawImage(m, 0, 0);
   g.globalCompositeOperation = "copy"; g.drawImage(orig, 0, 0);
@@ -456,7 +415,6 @@ export function adjustCanvas(cv, a, s = null) {
   g.globalCompositeOperation = "lighter"; g.drawImage(t, 0, 0);
   g.restore();
 }
-// 絵全体に補正を掛ける。GPU が使えれば GPU で(速い)、使えなければ CPU で
 function adjustWhole(cv, a) {
   if (!adjOn(a) || !cv.width || !cv.height) return;
   const W = cv.width, H = cv.height, m = Math.min(W, H);
@@ -469,22 +427,17 @@ function adjustWhole(cv, a) {
   adjustData(im.data, W, H, P, a, { s: blur("sharp"), c: blur("clarity"), l: blur("light"), g: P.glow > 1e-4 ? blur("glow") : null });
   g.putImageData(im, 0, 0);
 }
-// 明るさ L を L2 にする(色の濃さを保つように、比で掛ける。真っ黒に近い所は足す)
 const setL = (c, L, L2) => (L > 1e-3 ? c * (L2 / L) : c + (L2 - L));
-// 画素の計算(書き出し adjust.py の adjust_array と同じ順・同じ式)
 export function adjustData(d, W, H, P, a, B) {
   const N = W * H, m = Math.min(W, H);
   const R = new Float32Array(N), G = new Float32Array(N), Bl = new Float32Array(N);
   for (let i = 0, j = 0; j < N; i += 4, j++) { R[j] = d[i] / 255; G[j] = d[i + 1] / 255; Bl[j] = d[i + 2] / 255; }
   const each = (fn) => { for (let j = 0; j < N; j++) fn(j); };
-  // 1. ノイズ低減(ふちを残してならす。小さな半径なので縮めない)
   if (P.denoise > 1e-4) {
     const eps = (0.02 + 0.08 * P.denoise) ** 2, rk = Math.max(1, Math.round(0.003 * m)) / Math.min(W, H);
     for (const X of [R, G, Bl]) { const { q } = guided(X, W, H, rk, eps, 1e9); for (let j = 0; j < N; j++) X[j] += P.denoise * (q[j] - X[j]); }
   }
-  // 2. シャープ(元の絵のぼかしとの差を強める)
   if (B.s) { const k = P.sharp > 0 ? P.sharp * 1.5 : P.sharp; each((j) => { const i = j * 4; R[j] += k * (R[j] - B.s[i] / 255); G[j] += k * (G[j] - B.s[i + 1] / 255); Bl[j] += k * (Bl[j] - B.s[i + 2] / 255); }); }
-  // 3. かすみ除去(暗い色の成分 = かすみの濃さ。空気の色 A を引いて、かすみの分を戻す)
   if (P.dehaze) {
     const dark = new Float32Array(N), mx = new Float32Array(N);
     each((j) => { dark[j] = Math.min(R[j], G[j], Bl[j]); mx[j] = Math.max(R[j], G[j], Bl[j]); });
@@ -493,14 +446,11 @@ export function adjustData(d, W, H, P, a, B) {
     if (P.dehaze > 0) each((j) => { const t = Math.max(0.25, 1 - 0.95 * P.dehaze * clamp(q[j], 0, 1) / A); R[j] = (R[j] - A) / t + A; G[j] = (G[j] - A) / t + A; Bl[j] = (Bl[j] - A) / t + A; });
     else { const hz = -P.dehaze * 0.45; each((j) => { R[j] += hz * (A - R[j]); G[j] += hz * (A - G[j]); Bl[j] += hz * (A - Bl[j]); }); }
   }
-  // 4. 露光量(光の量を 2 の何乗倍)
   if (P.exposure) { const k = 2 ** (2 * P.exposure); each((j) => { R[j] = toS(toL(R[j]) * k); G[j] = toS(toL(G[j]) * k); Bl[j] = toS(toL(Bl[j]) * k); }); }
-  // 5. HDR(トーンマッピング)・ディテール: 明るさの対数を、ベース(ふちを残してならしたもの)とディテールに分ける
   if (P.hdr > 1e-4 || P.detail) {
     const l = new Float32Array(N), Ll = new Float32Array(N);
     each((j) => { Ll[j] = lum(toL(R[j]), toL(G[j]), toL(Bl[j])); l[j] = Math.log2(Ll[j] + 1e-4); });
     const { q: base, small } = guided(l, W, H, 0.025, 0.12);
-    // 色: 明るさの比を保ったまま、持ち上げた所の色が濃くなりすぎないように、色の比を sc 乗(トーンマッピングの色の補正)
     const anchor = pct(small, 0.97), k = 0.65 * P.hdr, dk = 1 + 1.2 * P.detail, sc = 1 - 0.45 * k;
     each((j) => {
       const b2 = anchor + (base[j] - anchor) * (1 - k), L2 = Math.max(0, 2 ** (b2 + (l[j] - base[j]) * dk) - 1e-4), L0 = Math.max(Ll[j], 1e-6);
@@ -515,19 +465,15 @@ export function adjustData(d, W, H, P, a, B) {
       const i = j * 4;
       if (d[i + 3] === 0) continue;
       let r = R[j], g = G[j], b = Bl[j];
-      // 6. 鮮明度(中くらいの大きさの明暗)
       if (B.c) {
         const L = clamp(lum(r, g, b), 0, 1), Lc = lum(B.c[i], B.c[i + 1], B.c[i + 2]) / 255;
         const L2 = L + P.clarity * 0.8 * (L - Lc) * (1 - (2 * L - 1) ** 2); r = setL(r, L, L2); g = setL(g, L, L2); b = setL(b, L, L2);
       }
-      // 7. ライティング
       if (B.l) {
         const L = clamp(lum(r, g, b), 0, 1), Ll = lum(B.l[i], B.l[i + 1], B.l[i + 2]) / 255;
         const L2 = Math.min(1, L * 2 ** (P.light * (Ll < 0.5 ? 1.6 : 0.6) * (0.5 - Ll))); r = setL(r, L, L2); g = setL(g, L, L2); b = setL(b, L, L2);
       }
-      // 8. 明るさ(中間の明るさ)
       if (P.bright) { r = Math.max(r, 0) ** gm; g = Math.max(g, 0) ** gm; b = Math.max(b, 0) ** gm; }
-      // 9. ハイライト・シャドウ
       if (P.high || P.shadow) {
         const L = clamp(lum(r, g, b), 0, 1);
         let dL = 0;
@@ -535,58 +481,47 @@ export function adjustData(d, W, H, P, a, B) {
         if (P.shadow) { const ws = 1 - ss(0, 0.55, L); dL += P.shadow > 0 ? P.shadow * 0.5 * ws * (1 - L) : P.shadow * 0.5 * ws * L; }
         r = setL(r, L, L + dL); g = setL(g, L, L + dL); b = setL(b, L, L + dL);
       }
-      // 10. 白レベル
       if (P.white > 0) { const t = 1 - P.white * 0.15; r /= t; g /= t; b /= t; } else if (P.white < 0) { const t = 1 + P.white * 0.15; r *= t; g *= t; b *= t; }
-      // 11. コントラスト
       if (P.contrast) {
         const c = P.contrast;
         const f = (v) => { if (c > 0) { const u = clamp(v, 0, 1); return v + c * (u * u * (3 - 2 * u) - v) * 1.5; } return v + c * (v - 0.5) * 0.7; };
         r = f(r); g = f(g); b = f(b);
       }
-      // 12. 黒レベル
       if (P.black < 0) { const t = -P.black * 0.12; r = (r - t) / (1 - t); g = (g - t) / (1 - t); b = (b - t) / (1 - t); }
       else if (P.black > 0) { const t = P.black * 0.25; r = r * (1 - t) + t * br; g = g * (1 - t) + t * bg; b = b * (1 - t) + t * bb; }
-      // 13. 彩度・自然な彩度
       if (P.sat || P.vib) {
         const L = lum(r, g, b);
         let f = 1 + P.sat;
         if (P.vib) { const cr = clamp(Math.max(r, g, b) - Math.min(r, g, b), 0, 1); f *= 1 + P.vib * (1 - cr) * 1.2; }
         r = L + (r - L) * f; g = L + (g - L) * f; b = L + (b - L) * f;
       }
-      // 14. 色相
       if (P.hue) {
         const Y = 0.299 * r + 0.587 * g + 0.114 * b, I0 = 0.596 * r - 0.274 * g - 0.322 * b, Q0 = 0.211 * r - 0.523 * g + 0.312 * b;
         const I = I0 * ch - Q0 * sh, Q = I0 * sh + Q0 * ch;
         r = Y + 0.956 * I + 0.621 * Q; g = Y - 0.272 * I - 0.647 * Q; b = Y - 1.106 * I + 1.703 * Q;
       }
-      // 15. 色温度・色かぶり
       if (P.temp) { r *= 1 + P.temp * 0.18; g *= 1 + P.temp * 0.03; b *= 1 - P.temp * 0.18; }
       if (P.tint) { g *= 1 - P.tint * 0.15; r *= 1 + P.tint * 0.04; b *= 1 + P.tint * 0.04; }
-      // 16. カラーグレーディング(暗い所・明るい所に色)
       if (P.sgrade > 1e-4 || P.hgrade > 1e-4) {
         const L = clamp(lum(r, g, b), 0, 1), ws = P.sgrade * 0.5 * (1 - ss(0, 0.6, L)), wh = P.hgrade * 0.5 * ss(0.4, 1, L);
         r += ws * (sr - 0.5) + wh * (hr - 0.5); g += ws * (sg - 0.5) + wh * (hg - 0.5); b += ws * (sb - 0.5) + wh * (hb - 0.5);
       }
-      // 17. ふんわり
       if (B.g) {
         const k = P.glow;
         r = 1 - (1 - clamp(r, 0, 1)) * (1 - k * (0.6 * B.g[i] / 255 + 0.15));
         g = 1 - (1 - clamp(g, 0, 1)) * (1 - k * (0.6 * B.g[i + 1] / 255 + 0.15));
         b = 1 - (1 - clamp(b, 0, 1)) * (1 - k * (0.6 * B.g[i + 2] / 255 + 0.15));
       }
-      // 18. 周辺の明るさ
       if (P.vignette) {
         const vx = (x + 0.5) / W - 0.5, mv = ss(0.3, 1.0, Math.sqrt(vx * vx + vy * vy) / 0.7071);
         if (P.vignette < 0) { const k = 1 + P.vignette * 0.85 * mv; r *= k; g *= k; b *= k; }
         else { const k = P.vignette * 0.6 * mv; r += k * (1 - r); g += k * (1 - g); b += k * (1 - b); }
       }
-      // 19. 粒子
       if (P.grain > 1e-4) { const n = (hash2(x, y) - 0.5) * P.grain * 0.22; r += n; g += n; b += n; }
-      d[i] = clamp(r, 0, 1) * 255; d[i + 1] = clamp(g, 0, 1) * 255; d[i + 2] = clamp(b, 0, 1) * 255; // Uint8ClampedArray は四捨五入して入る
+      d[i] = clamp(r, 0, 1) * 255; d[i + 1] = clamp(g, 0, 1) * 255; d[i + 2] = clamp(b, 0, 1) * 255;
     }
   }
 }
-// 絵の明るさの分布(自動補正の決め手)。p2・p50・p98(明るさの 2%・50%・98%)・ch(色の強さの平均)
 export function adjStats(src) {
   const sw = src.videoWidth || src.naturalWidth || src.width, sh = src.videoHeight || src.naturalHeight || src.height;
   const def = { p2: 0.05, p50: 0.5, p98: 0.95, ch: 0.2 };
@@ -609,7 +544,6 @@ export function adjStats(src) {
   const p = (q) => { let s = 0; for (let v = 0; v < 256; v++) { s += hist[v]; if (s >= q * n) return v / 255; } return 1; };
   return { p2: p(0.02), p50: p(0.5), p98: p(0.98), ch: chs / n };
 }
-// ワンボタンの自動補正(100% のときの値)
 export const PRESETS = [["clear", "クリア"], ["hdr", "HDR"], ["vivid", "派手"], ["cute", "かわいい"], ["mood", "ムード"]];
 const PRESET_NOTES = {
   clear: "もやを取って黒をしめ、くっきり・すっきりさせます", hdr: "明るい所はそのままに、暗い所を明るくします(トーンマッピング)", vivid: "クリアより色と黒をはっきり。自然な彩度を主に、色を強めます",
@@ -618,35 +552,28 @@ const PRESET_NOTES = {
 export function presetAdj(name, s) {
   const r = (v) => Math.round(v * 1000) / 1000;
   const p = {};
-  // 黒が浮いている(もや)ほど 1。もともと明るい絵(白い背景のイラストなど)は、もやとみなさない
   const haze = clamp((s.p2 - 0.03) / 0.12, 0, 1) * clamp((0.85 - s.p50) / 0.3, 0, 1);
-  const dark = clamp((0.42 - s.p50) / 0.25, 0, 1); // 暗い絵ほど 1
+  const dark = clamp((0.42 - s.p50) / 0.25, 0, 1);
   if (name === "clear") {
-    // くっきり・すっきり: もやはかすみ除去で取り、黒をしめ、細かい所と質感を少し強める(色はほんの少しだけ)
     p.dehaze = 0.12 + 0.28 * haze; p.black = -(0.15 + 0.25 * haze); p.detail = 0.25; p.clarity = 0.2; p.sharp = 0.15; p.vib = 0.12;
     if (s.p98 < 0.9) p.white = 0.15;
   } else if (name === "hdr") {
-    // 暗い絵ほど強く。ディテールを残し、色が薄くならないよう少し足す
     p.hdr = clamp(0.5 + (0.4 - s.p50) * 0.9, 0.35, 0.8); p.detail = 0.35; p.clarity = 0.1; p.vib = 0.1; if (s.p2 > 0.06) p.black = -0.15;
   } else if (name === "vivid") {
-    // クリアより色と黒をはっきり: 自然な彩度を主に(肌は濃くなりにくい)、彩度は元の色が薄いほど足す。黒は深く、暗い所はつぶれないよう少し持ち上げる
-    const ck = 1 - 0.5 * dark; // 暗い絵は、持ち上げた所の色が強く出るので控えめに
+    const ck = 1 - 0.5 * dark;
     p.vib = 0.22 * ck; p.sat = clamp(0.2 - s.ch * 0.6, 0.04, 0.16) * ck; p.contrast = 0.18 * (1 - 0.4 * dark); p.black = -(0.3 + 0.15 * haze) * (1 - 0.4 * dark); p.white = 0.1;
     p.dehaze = 0.1 + 0.15 * haze; p.clarity = 0.2; p.detail = 0.2; p.shadow = 0.12 + 0.1 * dark;
   } else if (name === "cute") {
-    // ふんわり・明るく: コントラストと鮮明度を下げ、白くぼかし、黒を淡いピンクに。明るい所は桃色、暗い所は藤色に少し色付け
     p.exposure = 0.05 + 0.12 * dark; p.contrast = -0.1; p.high = -0.1; p.shadow = 0.15; p.black = 0.05; p.bcolor = "#f6d6e6";
     p.clarity = -0.2; p.detail = -0.2; p.dehaze = -0.05; p.glow = 0.12; p.sat = -0.08; p.vib = 0.4; p.temp = 0.03; p.tint = 0.04;
     p.sgrade = 0.15; p.scolor = "#b48cff"; p.hgrade = 0.15; p.hcolor = "#ffc4a8";
   } else if (name === "mood") {
-    // 暗く落ち着いた映画のような色: 明るい所を抑え、黒を深く、色を少し抜き、暗い所は青緑、明るい所は少し暖色。周りを暗く(真ん中は暗くしない)
     p.exposure = -(0.08 + 0.12 * (1 - dark)); p.high = -0.3; p.shadow = -0.08; p.black = -0.15; p.contrast = 0.1; p.clarity = 0.15; p.dehaze = 0.06;
     p.sat = -0.07; p.vib = -0.05; p.light = -0.8; p.sgrade = 0.28; p.scolor = "#1f7a8c"; p.hgrade = 0.15; p.hcolor = "#ffb36b"; p.vignette = -0.5; p.hdr = 0.12 * (1 + dark);
   }
   for (const k of KEYS) if (p[k] != null) p[k] = r(p[k]);
   return p;
 }
-// キーフレームの間の補正(p: 0〜1。数は直線で、色は RGB を混ぜる)。書き出し adjust.py の lerp_adj と同じ
 export function lerpAdj(a, b, p) {
   a = a || {}; b = b || {};
   const out = {};
@@ -658,7 +585,6 @@ export function lerpAdj(a, b, p) {
   }
   return out;
 }
-// 欄の値だけを入れ直す(再生位置を動かしたとき。作り直さない)
 export function syncAdjPanel(box, a) {
   a = a || {};
   for (const [k] of ADJ_FIELDS) {
@@ -667,8 +593,6 @@ export function syncAdjPanel(box, a) {
   }
   for (const [k, d] of Object.entries(COLORS)) for (const o of box.querySelectorAll(`[data-adjc="${k}"]`)) if (o !== document.activeElement) o.value = a[k] || d;
 }
-// 欄を作り直さずに、今の状態に合わせる(入力中で作り直せないとき・元に戻したとき)。
-// 値・色・押したボタン・強さ・分類の ● をすべて合わせる。force: 入力中の欄も合わせる
 export function syncAdjAll(box, item, force = false) {
   if (!box || !item) return;
   const a = item.adj || {};
@@ -699,7 +623,6 @@ export function syncAdjAll(box, item, force = false) {
     if (sm) sm.textContent = T(title) + (fields.some(([k]) => isNum(a, k)) ? " ●" : "");
   }
 }
-// 強さ(0〜1.5)を掛けた値
 export function scaleAdj(base, k) {
   const out = {};
   for (const c of Object.keys(COLORS)) if (base[c]) out[c] = base[c];
@@ -707,10 +630,7 @@ export function scaleAdj(base, k) {
   return out;
 }
 
-// ---------------------------------------------------------------- 右の欄(ワンボタン・強さ・詳細設定)
-// 開いている欄(詳細設定と、その中の分類。画面を作り直しても開いたまま)
 const opened = new Set();
-// h: { target(対象の名前。無ければ null)・empty(対象が無いときの文)}。item: 補正を持つもの({ adj, adjBase, adjName, adjK })
 export function adjPanelHtml(item, h = {}) {
   if (!item) return `<div class="note">${esc(T(h.empty || "補正する画像を選んでください"))}</div>`;
   const a = item.adj || {};
@@ -720,7 +640,6 @@ export function adjPanelHtml(item, h = {}) {
   const crow = ([k, l, dflt]) => `<label class="adjrow"><span>${esc(T(l))}</span><input type="color" data-adjc="${k}" value="${esc(a[k] || dflt)}"></label>`;
   const groups = ADJ_GROUPS.map(([g, title, fields, colors]) => {
     const used = fields.some(([k]) => isNum(a, k));
-    // 色の欄は、その分類の欄のあと(黒の色は黒レベルの下)
     const body = g === "light" ? fields.map((f) => row(f) + (f[0] === "black" ? crow(colors[0]) : "")).join("") : fields.map(row).join("") + (colors || []).map(crow).join("");
     return `<details class="adjg" data-adjg="${g}" ${opened.has(g) ? "open" : ""}><summary>${esc(T(title))}${used ? " ●" : ""}</summary>${body}</details>`;
   }).join("");
@@ -734,7 +653,6 @@ export function adjPanelHtml(item, h = {}) {
     ${selPanelHtml(item.asel || {})}
     <div class="note">${esc(T("ボタンを押すと、絵に合わせて自動で補正します(もう一度押すと外します。強さは切り替えてもそのまま)。細かく変えるときは「詳細設定」を開きます。"))}</div>`;
 }
-// 範囲を選ぶ(色・しきい値・ぼかし・パスの内側 / 外側・選んだ所を補正する / 消す)
 function selPanelHtml(s) {
   const pct = (k, d) => Math.round(clamp(Number(s[k] ?? d), 0, 1) * 100);
   const row = (k, l, v, mx, note) => `<label class="adjrow" title="${esc(T(note))}"><span>${esc(T(l))}</span><input type="range" data-asel="${k}" min="0" max="${mx}" step="1" value="${v}"><input type="number" data-asel="${k}" min="0" max="${mx}" step="1" value="${v}"></label>`;
@@ -765,30 +683,26 @@ ${scope} details.adjg{margin:4px 0 0 10px}
 ${scope} details.adjg>summary{font-size:12.5px}
 `;
 }
-// 欄の操作をつなぐ。get() → item、apply(item → 変える, { start, end, item }) で変える(start: 元に戻す区切りの始め、end: 終わり、item: キーフレームではなく全体の設定)、
-// stats() → 絵の明るさの分布、after() → 欄を作り直す
 export function bindAdjPanel(box, { get, apply, stats, after }) {
   const setVal = (k, v, phase) => apply((it) => {
     const a = { ...(it.adj || {}) };
     a[k] = k === "hue" ? clamp(v, -180, 180) : clamp(v / 100, POS.has(k) ? 0 : -1, 1);
     if (Math.abs(a[k]) < 1e-4) delete a[k];
-    it.adj = a; delete it.adjBase; delete it.adjName; delete it.adjK; delete it.adjOff; // 手で変えたら、強さの元は無くす(補正を使わない設定なら、使うに戻す)
+    it.adj = a; delete it.adjBase; delete it.adjName; delete it.adjK; delete it.adjOff;
   }, phase);
-  // 開いた・閉じた欄を覚える
   box.addEventListener("toggle", (e) => { const g = e.target?.dataset?.adjg; if (g) { if (e.target.open) opened.add(g); else opened.delete(g); } }, true);
   box.addEventListener("click", (e) => {
     const b = e.target.closest("[data-adjp]");
     if (!b || !box.contains(b) || !get()) return;
     const name = b.dataset.adjp, cur = get();
     if (name === "reset") apply((it) => { delete it.adj; delete it.adjBase; delete it.adjName; delete it.adjK; delete it.adjOff; }, { start: true, end: true });
-    else if (cur.adjName === name) apply((it) => { delete it.adj; delete it.adjBase; delete it.adjName; }, { start: true, end: true }); // もう一度押すと外す(強さは覚えておく)
+    else if (cur.adjName === name) apply((it) => { delete it.adj; delete it.adjBase; delete it.adjName; }, { start: true, end: true });
     else {
-      const base = presetAdj(name, stats() || { p2: 0.05, p50: 0.5, p98: 0.95, ch: 0.2 }), k = cur.adjK ?? 1; // 切り替えても強さはそのまま
-      apply((it) => { it.adjBase = base; it.adjName = name; it.adjK = k; it.adj = scaleAdj(base, k); delete it.adjOff; }, { start: true, end: true }); // 押したら補正を使う
+      const base = presetAdj(name, stats() || { p2: 0.05, p50: 0.5, p98: 0.95, ch: 0.2 }), k = cur.adjK ?? 1;
+      apply((it) => { it.adjBase = base; it.adjName = name; it.adjK = k; it.adj = scaleAdj(base, k); delete it.adjOff; }, { start: true, end: true });
     }
     after?.();
   });
-  // 範囲を選ぶ(キーフレームではなく、そのもの全体の設定)
   const selVal = (t) => {
     const k = t.dataset.asel;
     if (t.type === "checkbox") return t.checked;
@@ -799,7 +713,7 @@ export function bindAdjPanel(box, { get, apply, stats, after }) {
   const setSel = (t, phase) => {
     if (t.type === "number" && (t.value === "" || Number.isNaN(Number(t.value)))) return;
     const k = t.dataset.asel, v = selVal(t);
-    apply((it) => { it.asel = { ...(it.asel || {}), [k]: v }; if (k !== "on") it.asel.on = true; }, { ...phase, item: true }); // 範囲を変えたら、選んだ範囲に掛ける
+    apply((it) => { it.asel = { ...(it.asel || {}), [k]: v }; if (k !== "on") it.asel.on = true; }, { ...phase, item: true });
     for (const o of box.querySelectorAll(`[data-asel="${k}"]`)) if (o !== t && o.type !== "checkbox") o.value = t.value;
     if (k !== "on") for (const o of box.querySelectorAll('[data-asel="on"]')) o.checked = true;
   };
@@ -828,8 +742,7 @@ export function bindAdjPanel(box, { get, apply, stats, after }) {
       else { editing = null; apply(() => {}, { end: true, item: true }); }
       return;
     }
-    // 補正を使う / 使わない(値はそのまま)。元に戻せる
-    if (e.target.matches("[data-adjon]")) { const on = e.target.checked; if (get()) apply((it) => { if (on) delete it.adjOff; else it.adjOff = true; }, { start: true, end: true, item: true }); return; } // item: キーフレームではなく、そのもの全体の設定
+    if (e.target.matches("[data-adjon]")) { const on = e.target.checked; if (get()) apply((it) => { if (on) delete it.adjOff; else it.adjOff = true; }, { start: true, end: true, item: true }); return; }
     if (!e.target.matches("[data-adj],[data-adjn],[data-adjk],[data-adjkn],[data-adjc]")) return;
     editing = null;
     apply(() => {}, { end: true });

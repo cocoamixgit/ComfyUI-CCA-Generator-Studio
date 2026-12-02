@@ -1,9 +1,3 @@
-// CCA Generator: 生成結果の拡大表示とギャラリー一覧
-// - 拡大表示: 画面いっぱいに表示。ホイールでカーソルの場所を中心に拡大・縮小、ドラッグで移動。
-//   画像はクリック(または ✕・Esc・外側のクリック)で閉じる。動画はクリックで再生 / 停止(閉じるのは ✕・Esc・外側)。
-//   ← → で前後の結果に移る
-// - ギャラリー一覧: これまでの結果を大きめの一覧で表示。押すとその結果をパネルに表示する
-// 生成パネル(cca_ui.js)から使う。このファイル単体では何も登録しない。
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -64,13 +58,11 @@ function css() {
   document.head.appendChild(s);
 }
 
-// 動画のサムネイル: 最初の方のコマ + 三角のマーク(ブラウザが動画の頭だけ読む)
 export function videoThumb(url, big = false) {
   css();
   return `<div class="cca-vthumb${big ? " big" : ""}"><video src="${esc(url)}#t=0.1" muted playsinline preload="metadata"></video></div>`;
 }
 
-// ---------------------------------------------------------------- 拡大表示
 let zoom = null;
 const zs = { items: [], i: 0, s: 1, x: 0, y: 0, fitS: 1, drag: null, el: null };
 
@@ -92,7 +84,6 @@ function buildZoom() {
   zoom.querySelector(".nav.p").onclick = (e) => { e.stopPropagation(); go(-1); };
   zoom.querySelector(".nav.n").onclick = (e) => { e.stopPropagation(); go(1); };
   for (const b of zoom.querySelectorAll("button")) b.addEventListener("pointerdown", (e) => e.stopPropagation());
-  // 動画の操作バー(拡大・移動・閉じるの操作と混ざらないように、押した操作をここで止める)
   const vc = zoom.querySelector(".vc");
   for (const ev of ["pointerdown", "pointerup", "click", "wheel"]) vc.addEventListener(ev, (e) => e.stopPropagation());
   vc.querySelector(".pp").onclick = () => togglePlay();
@@ -128,7 +119,6 @@ function buildZoom() {
     zs.drag = null;
     zoom.classList.remove("dragging");
     if (!d || d.moved) return;
-    // ドラッグせずに押した: 動画の上なら再生 / 停止、それ以外は閉じる
     const it = zs.items[zs.i];
     if (it?.isVideo && d.onMedia) togglePlay();
     else closeZoom();
@@ -217,7 +207,6 @@ function go(d) {
   zs.i = j;
   load();
 }
-// items: [{url, isVideo}] / index: 最初に出すもの / opts.onChange(item): 前後に移ったとき
 export function openZoom(items, index = 0, opts = {}) {
   if (!zoom) buildZoom();
   zs.items = items || [];
@@ -238,7 +227,6 @@ export function zoomState() {
   return zoom?.classList.contains("open") ? { open: true, i: zs.i, s: zs.s, x: zs.x, y: zs.y, fitS: zs.fitS } : { open: false };
 }
 
-// ---------------------------------------------------------------- ギャラリー一覧
 let gal = null;
 // items: [{url, isVideo, ts, info?}] / opts: { current, onPick(item), caption(item) }
 export function openGallery(items, opts = {}) {

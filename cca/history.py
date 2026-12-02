@@ -1,16 +1,3 @@
-"""動画編集・画像編集の一時保存(作業の途中を残して、あとで開き直す)。
-
-保存先: <ComfyUI>/user/default/cca_generator/edit_history/<video|image>/<id>/
-  meta.json   名前・自動か手動か・元のファイル名・日時・中身の概要
-  data.json   編集の中身(動画: プロジェクト / 画像: 文字のレイヤーなど)
-  thumb.jpg   一覧に出す小さな絵(無くてもよい)
-  img.png     画像編集(第23版まで): 今の画像(文字はまだ描き込んでいない)
-  orig.png    画像編集(第23版まで): 開いたときの画像(「戻すブラシ」で使う)
-  L<id>.png / L<id>_o.png  画像編集(第24版から): レイヤーの画像ごとに、今の画素と開いたときの画素
-
-自動保存は、編集画面を開いている間 1 つの項目を上書きしていく(閉じたとき・数分ごと)。
-自動保存は新しい方から MAX_AUTO 件だけ残す。名前を付けた(手動の)ものは消すまで残す。
-"""
 import json
 import os
 import re
@@ -22,13 +9,14 @@ import uuid
 from .i18n import tr
 from .store import _base_dir
 
-KINDS = ("video", "image")
+KINDS = ("video", "image", "manuscript")
 FILES = ("thumb.jpg", "img.png", "orig.png")
 LAYER_RE = re.compile(r"^L\d{1,9}(_o)?\.png$")
 MAX_LAYER_FILES = 400
 MAX_AUTO = 10
 MAX_NAME = 80
 MAX_DATA = 8 * 1024 * 1024
+MAX_DATA_MS = 64 * 1024 * 1024
 ID_RE = re.compile(r"^[0-9A-Za-z_-]{6,64}$")
 _lock = threading.Lock()
 
@@ -123,14 +111,10 @@ def _is_jpg(b):
 
 
 def save(kind, data, name="", auto=False, hid="", title="", info=None, thumb=None, img=None, orig=None, files=None):
-    """保存して、保存した項目を返す。
-
-    auto: 自動保存。hid の項目があればそれを上書きする(名前を付けて残した項目は上書きせず、新しく作る)。
-    """
     text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
-    if len(text.encode("utf-8")) > MAX_DATA:
+    if len(text.encode("utf-8")) > (MAX_DATA_MS if kind == "manuscript" else MAX_DATA):
         raise ValueError(tr("一時保存の中身が大きすぎます"))
-    json.loads(text)  # 壊れた JSON は保存しない
+    json.loads(text)
     files = {k: v for k, v in (files or {}).items() if v is not None}
     if len(files) > MAX_LAYER_FILES or any(not LAYER_RE.match(k) or not _is_png(v) for k, v in files.items()):
         raise ValueError(tr("PNG の画像ではありません"))
@@ -149,7 +133,7 @@ def save(kind, data, name="", auto=False, hid="", title="", info=None, thumb=Non
             d = os.path.join(base, hid)
             old = _read_meta(d) if os.path.isdir(d) else None
             if old is not None and not old.get("auto"):
-                old, hid = None, ""  # 名前を付けて残したものは上書きしない
+                old, hid = None, ""
         if not hid or not ID_RE.match(hid) or (not auto):
             hid = new_id()
             old = None
@@ -163,7 +147,6 @@ def save(kind, data, name="", auto=False, hid="", title="", info=None, thumb=Non
         if orig is not None:
             _write_bytes(os.path.join(d, "orig.png"), orig)
         if files:
-            # レイヤーの画像: 前の保存の分は消してから書く(消した物が残らないように)
             for f in os.listdir(d):
                 if LAYER_RE.match(f) and f not in files:
                     os.remove(os.path.join(d, f))
@@ -179,7 +162,6 @@ def save(kind, data, name="", auto=False, hid="", title="", info=None, thumb=Non
 
 
 def _missing_files(p):
-    """プロジェクトで使っている動画・画像・音声のうち、もう無いもの"""
     from .videoedit import full_path
     vals = [c.get("src") for c in (p.get("clips") or [])]
     vals += [o.get("src") for o in (p.get("overlays") or []) if o.get("kind") in ("image", "video")]
@@ -221,7 +203,6 @@ def file_path(kind, hid, name):
 
 
 def rename(kind, hid, name):
-    """名前を変える。名前を付けた自動保存は、手動の一時保存として消えずに残る"""
     d = _dir(kind, hid)
     with _lock:
         m = _read_meta(d)
@@ -234,7 +215,6 @@ def rename(kind, hid, name):
 
 
 def open_dir(kind):
-    """この種類の一時保存のフォルダを開く(エクスプローラーなど)"""
     from .model_dirs import _launch
     d = root(kind)
     _launch(d)

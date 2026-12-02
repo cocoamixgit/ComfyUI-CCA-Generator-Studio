@@ -1,23 +1,20 @@
-// 項目(セクション)の折りたたみ(いつでも)と並べ替え(「⇅ 並べ替え」の編集モードのときだけ)。
-// 項目は表示名ではなく変わらない id(data-sec)で覚える。版が上がって項目が増えても、決められた並びで前にある項目の
-// 後ろに入る(末尾に寄らない)。無くなった項目の id は無視する。保存先: localStorage cca_generator.layout.<name>
+import "./cca_dbg.js";
 import { T } from "./cca_i18n.js";
 
 export const LAYOUT_VERSION = 1;
 export const LAYOUT_PREFIX = "cca_generator.layout.";
-const reg = new Map(); // name → 部品(書き出し / 読み込みのあとに並べ直す)
+const reg = new Map();
 
 function load(name) {
   try {
     const d = JSON.parse(localStorage.getItem(LAYOUT_PREFIX + name) || "null");
     if (d && typeof d === "object") return { order: Array.isArray(d.order) ? d.order.map(String) : [], fold: d.fold && typeof d.fold === "object" ? d.fold : {} };
-  } catch { /* 壊れていれば既定の並び */ }
+  } catch { }
   return { order: [], fold: {} };
 }
 function save(name, s) {
-  try { localStorage.setItem(LAYOUT_PREFIX + name, JSON.stringify({ v: LAYOUT_VERSION, order: s.order, fold: s.fold })); } catch { /* 覚えなくても使える */ }
+  try { localStorage.setItem(LAYOUT_PREFIX + name, JSON.stringify({ v: LAYOUT_VERSION, order: s.order, fold: s.fold })); } catch { }
 }
-// 覚えた並びと既定の並びを合わせる: 知らない id は捨て、覚えていない(新しい)id は既定の並びで前にある項目の後ろへ
 export function mergeOrder(defaults, saved) {
   const known = new Set(defaults);
   const out = [];
@@ -33,13 +30,11 @@ export function mergeOrder(defaults, saved) {
   });
   return out;
 }
-// 項目の色(縁と背景のグラデーションの 2 色)
 export const PALETTE = {
   teal: ["#3dd6a0", "#8a6cff"], blue: ["#4f9bff", "#b06cff"], orange: ["#f0a040", "#ff5c8a"], purple: ["#a07bff", "#4fc3ff"],
   pink: ["#ff6fae", "#ffb347"], yellow: ["#ffd24d", "#6fe0a0"], cyan: ["#3fd0e0", "#7b8cff"], lime: ["#9fd84d", "#3fb8ff"],
   red: ["#ff7070", "#b07bff"], gray: ["#9aa6b8", "#6c7a90"],
 };
-// sel: 項目の要素(例 "> section")。colors: { data-sec の値: PALETTE の名前 }
 export function cardCss(scope, sel, colors = {}, def = "gray") {
   const [d1, d2] = PALETTE[def] || PALETTE.gray;
   return `
@@ -68,11 +63,9 @@ ${scope} button[data-sec-undo],${scope} button[data-sec-reset]{position:relative
 ${/cca-imged|cca-vedit/.test(scope) ? "" : `${scope} button[data-sec-undo]::before,${scope} button[data-sec-reset]::before{content:"";position:absolute;left:12px;right:12px;top:4px;height:2px;border-radius:1px;background:var(--text);opacity:.85;pointer-events:none}`}
 `;
 
-// 今見えている項目の並び now を、覚えた並び(ほかの種類のときだけ出る項目も含む)に入れる
 function keepOthers(saved, now) {
   const others = saved.filter((id) => !now.includes(id));
   if (!others.length) return now;
-  // ほかの項目は、覚えていた並びで前にあった項目の後ろに残す
   const out = [...now];
   saved.forEach((id, i) => {
     if (now.includes(id) || out.includes(id)) return;
@@ -82,7 +75,6 @@ function keepOthers(saved, now) {
   });
   return out;
 }
-// box: 項目が並んでいる要素(項目は直下の [data-sec])。name: 覚えるときの名前。head: 見出しの要素を返す関数
 export function setupSections(box, { name, head = (el) => el.querySelector(":scope > h3, :scope > h4, :scope > summary"), onChange } = {}) {
   const items = () => [...box.querySelectorAll(":scope > [data-sec]")];
   let defaults = items().map((el) => el.dataset.sec);
@@ -100,13 +92,11 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
       grip.textContent = "⠿";
       grip.title = T("ドラッグで項目の位置を動かす(見出しをドラッグしても動かせます)");
       h.prepend(grip);
-      grip.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); }); // つまみを押しても開け閉めしない
-      // 並べ替えのときは、⠿ でも見出しでもつかめる(見出しは少し動かしたらドラッグ、動かさなければ開け閉め)
+      grip.addEventListener("click", (e) => { e.preventDefault(); e.stopPropagation(); });
       h.addEventListener("pointerdown", (e) => {
         if (!editing || e.button !== 0 || e.target.closest("button, input, select, textarea, a")) return;
         startMove(e, el, e.target.closest(".sec-grip") ? 0 : 5);
       });
-      // ドラッグで動かした直後の click では開け閉めしない
       h.addEventListener("click", (e) => { if (justMoved) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
       if (el.tagName === "DETAILS") {
         el.addEventListener("toggle", () => { state.fold[el.dataset.sec] = !el.open; save(name, state); });
@@ -143,20 +133,17 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
       if (el.tagName === "DETAILS") el.open = !f; else el.classList.toggle("sec-folded", !!f);
     }
   };
-  // 項目をつかんで動かす: 中身ごと持ち上げてカーソルに付いてくる。入る所には同じ高さの空きができ、ほかの項目は上下にすべる
   function startMove(e, el, threshold = 0) {
     if (!editing) return;
     e.preventDefault();
     e.stopPropagation();
     const x0 = e.clientX, y0 = e.clientY;
     let moving = false, ph = null, r0 = null;
-    // 項目が並んでいる欄のスクロール(端に近づくと自動で動かす)
     let scroller = box;
     while (scroller && scroller !== document.body && !(/(auto|scroll)/.test(getComputedStyle(scroller).overflowY) && scroller.scrollHeight > scroller.clientHeight)) scroller = scroller.parentElement;
     if (scroller === document.body) scroller = null;
     let lastY = e.clientY;
     const others = () => items().filter((q) => q !== el && q.offsetParent);
-    // 並びを変える前後の位置の差を、すべらせて見せる(FLIP)
     const slide = (fn) => {
       const list = others();
       const before = new Map(list.map((x) => [x, x.getBoundingClientRect().top]));
@@ -172,7 +159,6 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
     const place = (y) => {
       let target = null;
       for (const x of others()) { const r = x.getBoundingClientRect(); if (y < r.top + r.height / 2) { target = x; break; } }
-      // 今の空きの次の項目(つかんでいる項目は飛ばす)と同じなら、動かさない
       let nx = ph.nextElementSibling;
       while (nx && (nx === el || !nx.matches("[data-sec]"))) nx = nx.nextElementSibling;
       if ((nx || null) === target) return;
@@ -208,10 +194,9 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
       clearInterval(timer);
       window.removeEventListener("pointermove", move);
       window.removeEventListener("pointerup", up);
-      if (!moving) return; // 動かさなかった: ただのクリック(開け閉め)
-      justMoved = true; // この pointerup に続く click だけ止める
+      if (!moving) return;
+      justMoved = true;
       setTimeout(() => { justMoved = false; }, 0);
-      // 空きの所に落とす(落ちる所まですべらせる)
       const to = ph.getBoundingClientRect().top, from = el.getBoundingClientRect().top;
       box.insertBefore(el, ph);
       ph.remove();
@@ -234,11 +219,10 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
     if (moving) place(lastY);
   }
   api.apply = apply;
-  // 中身を作り直したとき(動画編集の右の欄など): 作り直した並びを既定として、覚えた並び・開け閉めを当て直す
   api.rerendered = () => { defaults = items().map((el) => el.dataset.sec); if (editing) box.classList.add("sec-editing"); apply(); };
   api.reload = () => { state = load(name); apply(); };
   api.editing = () => editing;
-  let snap = null; // 並べ替えを始めたときの並び(「移動を戻す」で戻す)
+  let snap = null;
   api.setEdit = (on) => { editing = !!on; if (editing) snap = items().map((el) => el.dataset.sec); box.classList.toggle("sec-editing", editing); };
   api.undo = () => { if (!snap) return; state.order = keepOthers(state.order, snap); save(name, state); apply(); onChange?.(); };
   api.reset = () => { state.order = []; save(name, state); apply(); onChange?.(); };
@@ -253,13 +237,9 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
   reg.set(name, api);
   return api;
 }
-// ---------------------------------------------------------------- 生成パネルの配置(上・左・右・下の 4 つの枠)
-// 項目(生成ボタン・結果と履歴も含む)を、上・左・右・下の枠(data-area)に入れる。並べ替えのときは空の枠も出て、
-// 枠の間でも項目を動かせる。並べ替えを終えると、何も入っていない枠は消える。上と下の枠は項目を横に並べる。
-// 覚える形: { v: 2, areas: { top: [id…], left: […], right: […], bottom: […] }, fold }。第1版(order だけ)は左の枠の並びとして読む
 export const AREAS = ["top", "topR", "left", "right", "bottom", "bottomR"];
-const HZ_AREAS = new Set(); // 項目を横に流して並べる枠(今は無し。上・中央・下とも、縦に並べて、左右の 3 分の 1 に置くと横に並べる)
-const GROUP = ":scope > .sec-stack, :scope > .sec-row"; // まとまり: 上と下の枠では縦に積んだ列、左右の枠では横に並べた行
+const HZ_AREAS = new Set();
+const GROUP = ":scope > .sec-stack, :scope > .sec-row";
 const isGroup = (c) => c.classList.contains("sec-stack") || c.classList.contains("sec-row");
 function loadAreas(name) {
   try {
@@ -268,20 +248,19 @@ function loadAreas(name) {
       const fold = d.fold && typeof d.fold === "object" ? d.fold : {};
       if (d.areas && typeof d.areas === "object") {
         const areas = {};
-        const san = (x) => (Array.isArray(x) ? x.map(san) : String(x)); // 行の中の縦の積み(配列の中の配列)もそのまま
-        for (const a of AREAS) areas[a] = Array.isArray(d.areas[a]) ? d.areas[a].map(san) : []; // 配列 = 横に並べた行(中の配列 = そのマスに縦に積む)
-        // 第 2 版までの下の枠は、横に並べて配列は縦に積んだ列だった: 列は縦の並びのまま、ばらす
+        const san = (x) => (Array.isArray(x) ? x.map(san) : String(x));
+        for (const a of AREAS) areas[a] = Array.isArray(d.areas[a]) ? d.areas[a].map(san) : [];
         if (!(d.v >= 3)) for (const a of ["bottom", "bottomR"]) areas[a] = areas[a].flat();
-        if (!(d.v >= 4)) for (const a of ["top", "topR"]) areas[a] = areas[a].flat(); // 第 3 版までの上の枠も同じ(縦に積んだ列は、縦の並びのまま)
+        if (!(d.v >= 4)) for (const a of ["top", "topR"]) areas[a] = areas[a].flat();
         return { areas, fold, order: [] };
       }
       return { areas: null, fold, order: Array.isArray(d.order) ? d.order.map(String) : [] };
     }
-  } catch { /* 壊れていれば既定の配置 */ }
+  } catch { }
   return { areas: null, fold: {}, order: [] };
 }
 function saveAreas(name, s) {
-  try { localStorage.setItem(LAYOUT_PREFIX + name, JSON.stringify({ v: 4, areas: s.areas, fold: s.fold })); } catch { /* 覚えなくても使える */ }
+  try { localStorage.setItem(LAYOUT_PREFIX + name, JSON.stringify({ v: 4, areas: s.areas, fold: s.fold })); } catch { }
 }
 export const AREAS_CSS = (B) => `
 ${B} .area{min-width:0;min-height:0}
@@ -317,28 +296,22 @@ ${B}.no-top:not(.sec-editing) > .cca-hsplit[data-for="top"],${B}.no-bottom:not(.
 ${B}.one-col:not(.sec-editing) > .mid{grid-template-columns:minmax(0,1fr) !important}
 ${B}.one-col:not(.sec-editing) > .mid > .cca-split{display:none}
 `;
-// body: 枠を入れている要素。中に [data-area="top|left|right|bottom"] と、上下の境目 .cca-hsplit[data-for="top|bottom"] を置く
 export function setupAreas(body, { name, head = (el) => el.querySelector(":scope > h3, :scope > h4, :scope > summary"), onChange, narrow = null, narrowDefaults = null } = {}) {
-  // 幅が狭いとき(narrow: matchMedia)は、別の並びを使う(別に覚える。何も覚えていなければ narrowDefaults)
   const isNarrow = () => !!narrow?.matches;
   const nm = () => (isNarrow() ? `${name}.narrow` : name);
-  const hzA = (a) => HZ_AREAS.has(a) && !isNarrow(); // 項目を横に並べる枠か(幅が狭いときは、どの枠も縦に並べる)
+  const hzA = (a) => HZ_AREAS.has(a) && !isNarrow();
   const boxes = Object.fromEntries(AREAS.map((a) => [a, body.querySelector(`[data-area="${a}"]`)]));
-  const rowOf = (a) => body.querySelector(`:scope > .hzrow > [data-area="${a}"]`)?.parentElement || null; // 上と下: 左右の枠を入れている行
+  const rowOf = (a) => body.querySelector(`:scope > .hzrow > [data-area="${a}"]`)?.parentElement || null;
   const itemsOf = (a) => [...boxes[a].querySelectorAll(":scope > [data-sec], :scope > .sec-stack > [data-sec], :scope > .sec-row > [data-sec], :scope > .sec-row > .sec-col > [data-sec]")];
-  // 枠の並び(まとまり .sec-stack・.sec-row は配列で)
   const cellOf = (c) => (c.matches("[data-sec]") ? c.dataset.sec : c.classList.contains("sec-col") ? [...c.querySelectorAll(":scope > [data-sec]")].map((x) => x.dataset.sec) : null);
   const structOf = (a) => [...boxes[a].children].flatMap((c) => (c.matches("[data-sec]") ? [c.dataset.sec]
     : isGroup(c) ? [[...c.children].map(cellOf).filter((x) => x && (!Array.isArray(x) || x.length)).map((x) => (Array.isArray(x) && x.length === 1 ? x[0] : x))].filter((l) => l.length).map((l) => (l.length === 1 && !Array.isArray(l[0]) ? l[0] : l)) : []));
-  // まとまり: 空なら消し、1 つだけならまとまりをやめる(ph: 動かしている間の空き)
   const cleanStacks = (ph = null) => {
-    // 行の中の縦の積み: 空なら消し、1 つだけなら積みをやめる
     for (const a of AREAS) for (const c of [...boxes[a].querySelectorAll(":scope > .sec-row > .sec-col")]) {
       const kids = [...c.children].filter((x) => x.matches("[data-sec]") || x === ph);
       if (!kids.length) c.remove();
       else if (kids.length === 1 && kids[0] !== ph) { c.parentElement.insertBefore(kids[0], c); c.remove(); }
     }
-    // 1 マスだけの行で、そのマスが縦の積みなら、積みを枠に並べ直す(縦の並びのまま)
     for (const a of AREAS) for (const r of [...boxes[a].querySelectorAll(":scope > .sec-row")]) {
       const cells = [...r.children].filter((x) => x.matches("[data-sec]") || x === ph || x.classList.contains("sec-col"));
       if (cells.length === 1 && cells[0].classList.contains("sec-col")) { for (const k of [...cells[0].children]) r.parentElement.insertBefore(k, r); r.remove(); }
@@ -360,7 +333,7 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
   const prepare = () => {
     for (const el of all()) {
       let h = head(el) || el.querySelector(":scope > .sec-bar");
-      if (!h) { // 見出しの無い項目(生成ボタン・結果と履歴): 並べ替えのときだけ出る、つかむための帯
+      if (!h) {
         h = document.createElement("div");
         h.className = "sec-bar";
         const t = document.createElement("span");
@@ -382,7 +355,7 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
         startMove(e, el, e.target.closest(".sec-grip") ? 0 : 5);
       });
       h.addEventListener("click", (e) => { if (justMoved) { e.preventDefault(); e.stopImmediatePropagation(); } }, true);
-      if (h.classList.contains("sec-bar")) continue; // 帯では開け閉めしない
+      if (h.classList.contains("sec-bar")) continue;
       if (el.tagName === "DETAILS") {
         el.addEventListener("toggle", () => { state.fold[el.dataset.sec] = !el.open; saveAreas(nm(), state); });
       } else {
@@ -396,7 +369,6 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       }
     }
   };
-  // 覚えた配置と既定の配置を合わせる: 知らない id は捨て、どの枠にも無い(新しい)id は既定の枠の、既定の並びで前にある項目の後ろへ
   const resolve = () => {
     const known = new Set(all().map((el) => el.dataset.sec));
     const saved = state.areas || (isNarrow() && narrowDefaults ? narrowDefaults : { ...defaults, left: state.order.filter((id) => defArea.get(id) === "left") });
@@ -407,7 +379,6 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       const take = (id) => (known.has(id) && !used.has(id) ? (used.add(id), id) : null);
       for (const e of saved[a] || []) {
         if (!Array.isArray(e)) { if (take(e)) out[a].push(e); continue; }
-        // 行: マスは項目か、縦の積み(配列)
         const cells = e.map((c) => (Array.isArray(c) ? c.map(take).filter(Boolean) : take(c))).filter((c) => c && (!Array.isArray(c) || c.length)).map((c) => (Array.isArray(c) && c.length === 1 ? c[0] : c));
         if (cells.length > 1) out[a].push(cells);
         else if (cells.length === 1) out[a].push(...(Array.isArray(cells[0]) ? cells[0] : [cells[0]]));
@@ -429,18 +400,16 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
         used.add(id);
       });
     }
-    // 幅が狭いとき: 上と下の枠は 1 列(右側の枠の項目は、左側の枠の後ろへ)
     if (isNarrow()) for (const [l, r] of [["top", "topR"], ["bottom", "bottomR"]]) { out[l].push(...out[r]); out[r] = []; }
     return out;
   };
-  // 何も見えていない枠は、並べ替えのとき以外は消す(左右のどちらかが空なら 1 列)
   const visible = (el) => !el.classList.contains("hide") && el.style.display !== "none";
   const updateEmpty = () => {
     for (const a of AREAS) boxes[a].classList.toggle("empty", !itemsOf(a).some(visible) && !boxes[a].querySelector(":scope > .sec-ph"));
     const E = (a) => boxes[a].classList.contains("empty");
     body.classList.toggle("no-top", E("top") && E("topR"));
     body.classList.toggle("no-bottom", E("bottom") && E("bottomR"));
-    rowOf("top")?.classList.toggle("one", E("top") || E("topR")); // 片方が空なら、もう片方を横いっぱいに
+    rowOf("top")?.classList.toggle("one", E("top") || E("topR"));
     rowOf("bottom")?.classList.toggle("one", E("bottom") || E("bottomR"));
     body.classList.toggle("one-col", boxes.left.classList.contains("empty") || boxes.right.classList.contains("empty"));
   };
@@ -473,9 +442,8 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       if (el.tagName === "DETAILS") el.open = !f; else el.classList.toggle("sec-folded", !!f);
     }
     updateEmpty();
-    window.dispatchEvent(new Event("resize")); // プレビューの大きさを合わせ直す
+    window.dispatchEvent(new Event("resize"));
   };
-  // カーソルの下の枠(スクロールで隠れている所は数えない。幅が狭いときの中央の列など)
   const areaAt = (x, y) => {
     const hit = document.elementsFromPoint(x, y).find((e) => e.matches?.("[data-area]") && body.contains(e));
     if (hit) return hit.dataset.area;
@@ -486,7 +454,6 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom;
     }) || null;
   };
-  // 項目をつかんで動かす: カーソルに付いてくる。入る所(どの枠でも)には空きができ、ほかの項目はすべって動く
   function startMove(e, el, threshold = 0) {
     if (!editing) return;
     e.preventDefault();
@@ -510,17 +477,16 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       const a = areaAt(x, y);
       if (!a) return;
       const box = boxes[a], hz = hzA(a);
-      if (ph.parentElement && document.elementsFromPoint(x, y).includes(ph)) return; // 空きの上では動かさない(行き来してちらつかないように。スクロールで隠れた所は数えない)
+      if (ph.parentElement && document.elementsFromPoint(x, y).includes(ph)) return;
       if (hz) { placeHz(box, x, y); return; }
-      // 左右の枠: 項目の左 / 右の 3 分の 1 → その項目と横に並べる。それ以外 → 行(横に並べたまとまり、または 1 つの項目)の上 / 下
       let hit = null;
       for (const q of itemsOf(a).filter((q) => q !== el && q.offsetParent)) {
         const r = q.getBoundingClientRect();
         if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) { hit = q; break; }
       }
       if (hit) {
-        const r = hit.getBoundingClientRect(), edge = r.width / 3; // 左右それぞれ 3 分の 1: 横に並べる / 真ん中: 上下に入れる
-        const cell = hit.parentElement.classList.contains("sec-col") ? hit.parentElement : hit; // 行の 1 マス(縦の積みならその積み)
+        const r = hit.getBoundingClientRect(), edge = r.width / 3;
+        const cell = hit.parentElement.classList.contains("sec-col") ? hit.parentElement : hit;
         if (x < r.left + edge || x > r.right - edge) {
           const right = x > r.right - edge;
           if (cell.parentElement.classList.contains("sec-row") && ph.parentElement === cell.parentElement && (right ? ph.previousElementSibling === cell : ph.nextElementSibling === cell)) return;
@@ -535,7 +501,7 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
           });
           return;
         }
-        if (cell.parentElement.classList.contains("sec-row")) { // 行の中の項目の上 / 下: そのマスに縦に積む
+        if (cell.parentElement.classList.contains("sec-row")) {
           const below = y > r.top + r.height / 2;
           if (ph.parentElement === hit.parentElement && hit.parentElement.classList.contains("sec-col") && (below ? ph.previousElementSibling === hit : ph.nextElementSibling === hit)) return;
           slide(() => {
@@ -552,11 +518,10 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       }
       const units = [...box.children].filter((c) => c !== ph && c !== el && (c.matches("[data-sec]") || isGroup(c)) && c.getBoundingClientRect().height > 0);
       let target = null;
-      if (hit) { // 項目の真ん中: その項目の上 / 下
+      if (hit) {
         const u = hit, r = hit.getBoundingClientRect();
         target = y < r.top + r.height / 2 ? u : units[units.indexOf(u) + 1] || null;
       } else {
-        // 横に並べた行の中の、項目と項目の間(すき間)では動かさない
         if (units.some((c) => { if (!c.classList.contains("sec-row")) return false; const r = c.getBoundingClientRect(); return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom; })) return;
         for (const c of units) { const r = c.getBoundingClientRect(); if (y < r.top + r.height / 2) { target = c; break; } }
       }
@@ -573,7 +538,6 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
         updateEmpty();
       });
     };
-    // 上と下の枠: 項目の上 / 下の端の近く → その列に縦に積む。それ以外 → 列(縦に積んだまとまり、または 1 つの項目)の前 / 後ろ
     const placeHz = (box, x, y) => {
       let hit = null;
       for (const q of [...box.querySelectorAll(":scope > [data-sec], :scope > .sec-stack > [data-sec], :scope > .sec-row > [data-sec]")].filter((q) => q !== el && q.offsetParent)) {
@@ -627,7 +591,7 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       follow();
     };
     if (threshold <= 0) begin();
-    const timer = setInterval(() => { // 枠の上下の端に近づくと、その枠をスクロールする
+    const timer = setInterval(() => {
       if (!moving) return;
       const a = areaAt(lastX, lastY), sc = a && boxes[a];
       if (!sc || sc.scrollHeight <= sc.clientHeight) return;
@@ -666,12 +630,11 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
     window.addEventListener("pointerup", up);
     if (moving) place(lastX, lastY);
   }
-  // 上と下の枠の高さ: 境目をドラッグで変える(ダブルクリックで元に戻す = 中身に合わせる)
   for (const sp of body.querySelectorAll(":scope > .cca-hsplit")) {
-    const a = sp.dataset.for, box = rowOf(a) || boxes[a], lsk = () => `cca_generator.areah.${nm()}.${a}`; // 幅が狭いときは別に覚える
+    const a = sp.dataset.for, box = rowOf(a) || boxes[a], lsk = () => `cca_generator.areah.${nm()}.${a}`;
     sp.title = T("ドラッグで枠の高さを変えます(ダブルクリックで元の高さ)");
     const set = (h) => { if (h) { box.style.height = `${Math.round(h)}px`; box.style.maxHeight = "none"; } else { box.style.height = ""; box.style.maxHeight = ""; } };
-    const load = () => { try { set(Number(localStorage.getItem(lsk())) || 0); } catch { /* 既定の高さ */ } };
+    const load = () => { try { set(Number(localStorage.getItem(lsk())) || 0); } catch { } };
     load();
     narrow?.addEventListener?.("change", load);
     sp.addEventListener("pointerdown", (e) => {
@@ -685,34 +648,33 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
       const up = () => {
         sp.classList.remove("on");
         sp.removeEventListener("pointermove", move); sp.removeEventListener("pointerup", up);
-        try { localStorage.setItem(lsk(), String(parseFloat(box.style.height) || 0)); } catch { /* 残せなくても今は使える */ }
+        try { localStorage.setItem(lsk(), String(parseFloat(box.style.height) || 0)); } catch { }
         window.dispatchEvent(new Event("resize"));
         window.dispatchEvent(new CustomEvent("cca-layout-change", { detail: { key: name } }));
       };
       sp.addEventListener("pointermove", move);
       sp.addEventListener("pointerup", up);
     });
-    sp.addEventListener("dblclick", () => { set(0); try { localStorage.removeItem(lsk()); } catch { /* 無視 */ } window.dispatchEvent(new Event("resize")); window.dispatchEvent(new CustomEvent("cca-layout-change", { detail: { key: name } })); });
+    sp.addEventListener("dblclick", () => { set(0); try { localStorage.removeItem(lsk()); } catch { } window.dispatchEvent(new Event("resize")); window.dispatchEvent(new CustomEvent("cca-layout-change", { detail: { key: name } })); });
   }
   api.apply = apply;
   api.reload = () => { state = loadAreas(nm()); apply(); };
   api.narrow = isNarrow;
   narrow?.addEventListener?.("change", () => { state = loadAreas(nm()); apply(); });
   api.editing = () => editing;
-  let snap = null; // 並べ替えを始めたときの配置(「移動を戻す」で戻す)
+  let snap = null;
   const current = () => Object.fromEntries(AREAS.map((a) => [a, structOf(a)]));
   api.setEdit = (on) => { editing = !!on; if (editing) snap = current(); body.classList.toggle("sec-editing", editing); updateEmpty(); window.dispatchEvent(new Event("resize")); };
   api.undo = () => { if (!snap) return; state.areas = JSON.parse(JSON.stringify(snap)); saveAreas(nm(), state); apply(); onChange?.(); };
   api.reset = () => {
     state.areas = null; state.order = []; saveAreas(nm(), state);
-    for (const sp of body.querySelectorAll(".cca-hsplit, .mid > .cca-split, .hzrow > .cca-split")) sp.dispatchEvent(new MouseEvent("dblclick")); // 枠の高さ・左右の幅も元に戻す
+    for (const sp of body.querySelectorAll(".cca-hsplit, .mid > .cca-split, .hzrow > .cca-split")) sp.dispatchEvent(new MouseEvent("dblclick"));
     apply(); onChange?.();
   };
   apply();
   reg.set(name, api);
   return api;
 }
-// 「⇅ 並べ替え」ボタン(押すと編集モード。もう一度で固定)と「移動を戻す」「デフォルトの状態に戻す」を、bar に置く
 export function sectionEditBar(bar, parts, { onSet, noReset = false } = {}) {
   bar.innerHTML = `<button class="sec-edit" data-sec-edit title="${T("押すと、項目の見出し(⠿)をドラッグして位置を変えられます。もう一度押すと固定します")}">⇅ ${T("並べ替え")}</button>`
     + `<button data-sec-cancel hidden title="${T("並べ替えをやめて、始める前の並びに戻します")}">${T("キャンセル")}</button>`
@@ -728,11 +690,10 @@ export function sectionEditBar(bar, parts, { onSet, noReset = false } = {}) {
     cnl.hidden = !on;
     onSet?.(on);
   };
-  cnl.onclick = () => { for (const p of parts) p.undo?.(); set(false); }; // 始める前の並びに戻して終える
+  cnl.onclick = () => { for (const p of parts) p.undo?.(); set(false); };
   btn.onclick = () => set(!parts[0]?.editing());
   rst.onclick = () => { for (const p of parts) p.reset(); };
   und.onclick = () => { for (const p of parts) p.undo?.(); };
   return { set };
 }
-// 書き出し / 読み込みのあと: 覚えた並びを読み直して並べ直す
 export function reloadAllSections() { for (const p of reg.values()) p.reload(); }

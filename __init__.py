@@ -37,12 +37,12 @@ for _cls in PARTS:
 WEB_DIRECTORY = "./web"
 
 try:
-    compat.install()  # ほかの追加ノードが使うライブラリの場所の変更を埋める(torchao の nf4tensor)
+    compat.install()
 except Exception as _e:  # noqa: BLE001
     print(f"[CCA Generator] 互換の設定に失敗: {_e}")
 
 try:
-    model_dirs.apply_all()  # 追加したモデルフォルダを登録
+    model_dirs.apply_all()
 except Exception as _e:  # noqa: BLE001
     print(f"[CCA Generator] 追加フォルダの読み込みに失敗: {_e}")
 register_routes()

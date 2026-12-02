@@ -1,6 +1,5 @@
-# RVC の声の変換(推論だけ)。RVC-Project/Retrieval-based-Voice-Conversion-WebUI の infer/vc/pipeline.py・infer/vc/modules.py・
-# infer/hubert.py(MIT License、同じフォルダの LICENSE)をもとに、このノードで使う形にまとめたもの(変更しています)。
-# 声の高さの推定は RMVPE。学習で作る .index(似た特徴を探す表)は faiss が入っているときだけ使う(無ければ使わずに変換する)
+# RVC voice conversion (inference only). Based on infer/vc/pipeline.py, infer/vc/modules.py and infer/hubert.py
+# from RVC-Project/Retrieval-based-Voice-Conversion-WebUI (MIT License, see LICENSE in this folder). Modified.
 import os
 import traceback
 
@@ -13,20 +12,18 @@ from .models import (SynthesizerTrnMs256NSFsid, SynthesizerTrnMs256NSFsid_nono, 
                      SynthesizerTrnMs768NSFsid_nono)
 from .rmvpe import RMVPE
 
-SR = 16000       # HuBERT に渡す音の速さ
-WINDOW = 160     # 1 コマの点の数
-X_PAD, X_QUERY, X_CENTER, X_MAX = 1, 6, 38, 41  # 長い音を区切る間隔(秒)。RVC の既定(VRAM に余裕があるとき)と同じ
+SR = 16000
+WINDOW = 160
+X_PAD, X_QUERY, X_CENTER, X_MAX = 1, 6, 38, 41
 F0_MIN, F0_MAX = 50, 1100
 _BH, _AH = signal.butter(N=5, Wn=48, btype="high", fs=SR)
 
-# 自動でダウンロードするファイル(lj1995/VoiceConversionWebUI。MIT License)
 HF_BASE = "https://huggingface.co/lj1995/VoiceConversionWebUI/resolve/main"
 HUBERT_FILES = ["hubert_base/config.json", "hubert_base/preprocessor_config.json", "hubert_base/pytorch_model.bin"]
 RMVPE_FILE = "rmvpe.pt"
 
 
 def download(root, rel, log=print):
-    """root/rel が無ければ HF_BASE/rel から入れる(途中のファイルは .part で書き、終わったら名前を変える)"""
     import urllib.request
     dst = os.path.join(root, *rel.split("/"))
     if os.path.isfile(dst) and os.path.getsize(dst) > 0:
@@ -64,7 +61,6 @@ def load_hubert(path, device):
 
 
 def hubert_features(model, x, version):
-    """RVC v1 は 9 層目 + final_proj(256 次元)、v2 は最後の層(768 次元)"""
     if version == "v1":
         out = model(input_values=x, output_hidden_states=True, return_dict=True)
         return model.final_proj(out.hidden_states[9])
@@ -72,7 +68,6 @@ def hubert_features(model, x, version):
 
 
 def load_voice(path, device):
-    """RVC の .pth(学習で書き出した声のモデル)→ (net_g, 出力の速さ, f0 を使うか, v1 / v2, 話者の数)"""
     cpt = torch.load(path, map_location="cpu", weights_only=True)
     if not isinstance(cpt, dict) or "config" not in cpt or "weight" not in cpt:
         raise ValueError("RVC の声のモデル(.pth)ではありません(学習途中の G_*.pth・D_*.pth は使えません。書き出した小さい .pth を選びます)")
@@ -91,7 +86,6 @@ def load_voice(path, device):
 
 
 def load_index(path):
-    """faiss の .index → (index, 全部の特徴)。faiss が無い・読めないときは (None, None)"""
     if not path or not os.path.isfile(path):
         return None, None
     try:
@@ -108,7 +102,6 @@ def load_index(path):
 
 
 def change_rms(src, sr1, out, sr2, rate):
-    """出力の音量の動きを、元の音の音量の動きに rate の割合で近づける(0.5 秒ごと)"""
     def rms(x, sr):
         hop = sr // 2
         fl = hop * 2
@@ -128,7 +121,7 @@ class Converter:
 
     def get_f0(self, x, p_len, up_key):
         f0 = self.rmvpe.infer_from_audio(x, thred=0.03)
-        try:  # 声の無い所は前後をつないで埋める
+        try:
             uv = f0 == 0
             f0[uv] = np.interp(np.where(uv)[0], np.where(~uv)[0], f0[~uv])
         except Exception:  # noqa: BLE001
@@ -165,7 +158,7 @@ class Converter:
         feats = feats[:, :p_len]
         if pitch is not None:
             pitch, pitchf = pitch[:, :p_len], pitchf[:, :p_len]
-        if use_protect:  # 息・子音(声の高さが無い所)は元の特徴を残す
+        if use_protect:
             pf = pitchf.clone()
             pf[pitchf > 0] = 1
             pf[pitchf < 1] = protect
@@ -181,13 +174,12 @@ class Converter:
 
     def convert(self, net_g, tgt_sr, if_f0, version, audio16k, sid=0, up_key=0, index=None, big=None, index_rate=0.75,
                 rms_mix_rate=0.25, protect=0.33):
-        """16kHz・モノラルの float32 → tgt_sr の float32"""
         t_pad, t_pad_tgt = SR * X_PAD, tgt_sr * X_PAD
         t_pad2, t_query, t_center, t_max = t_pad * 2, SR * X_QUERY, SR * X_CENTER, SR * X_MAX
         audio = signal.filtfilt(_BH, _AH, audio16k).astype(np.float32)
         audio_pad = np.pad(audio, (WINDOW // 2, WINDOW // 2), mode="reflect")
         opt_ts = []
-        if audio_pad.shape[0] > t_max:  # 長い音は、静かな所で区切って変換する
+        if audio_pad.shape[0] > t_max:
             audio_sum = np.zeros_like(audio)
             for i in range(WINDOW):
                 audio_sum += np.abs(audio_pad[i:i - WINDOW])

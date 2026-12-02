@@ -1,15 +1,3 @@
-"""第29版: ワイルドカード。
-
-プロンプトに __名前__ と書くと、生成のたびに、その名前に登録した行のどれか 1 つに置き換わる。
-  - 置き換えはキューに入れるとき(split.py)。乱数はシードから作るので、同じシードなら同じ言葉になる
-    (生成情報の「このシードを使う」で同じ画像を作り直せるように)。シードが変われば選ばれる言葉も変わる
-  - 行の中にも __名前__ を書ける(8 段まで)。空の行と # で始まる行は使わない
-  - 登録の無い名前はそのまま残す
-保存先: user/default/cca_generator/wildcards.json
-  {"user": {"color": ["red", ...]}, "hidden": ["color", ...]}
-  名前は前後の __ を外して覚える。おすすめ(BUILTIN)は最初から使える。編集して保存すると user に同じ名前で入り、
-  おすすめより優先する。おすすめを消すと hidden に入る(「消したおすすめを戻す」で戻る)
-"""
 import random
 import re
 
@@ -22,11 +10,9 @@ MAX_LINES = 2000
 MAX_LINE = 1000
 MAX_NAME = 60
 MAX_DEPTH = 8
-# __名前__(名前の中の _ は 1 つずつなら使える: __clothing_cute__)
 TOKEN = re.compile(r"__([^\s_,()\[\]{}|<>:]+(?:_[^\s_,()\[\]{}|<>:]+)*)__")
 NAME_OK = re.compile(r"^[^\s_,()\[\]{}|<>:]+(?:_[^\s_,()\[\]{}|<>:]+)*$")
 
-# おすすめ(最初から入っているもの)
 BUILTIN = {
     "color": """red orange yellow green blue purple pink brown black white gray silver gold blonde aqua teal navy beige
 ivory lavender magenta cyan maroon crimson emerald turquoise violet peach mint coral scarlet rainbow burgundy lilac rose amber""",
@@ -58,7 +44,6 @@ BUILTIN = {k: v.split() for k, v in BUILTIN.items()}
 
 
 def norm_name(name):
-    """「__color__」「color」「 __color__ 」→「color」。使えない名前は ValueError"""
     s = str(name or "").strip()
     if s.startswith("__") and s.endswith("__") and len(s) > 4:
         s = s[2:-2]
@@ -95,7 +80,6 @@ def _write(user, hidden):
 
 
 def table():
-    """使えるワイルドカード {名前: [行]}(おすすめ → 編集した物の順に重ねる。消したおすすめは入れない)"""
     user, hidden = _data()
     out = {k: v for k, v in BUILTIN.items() if k not in hidden}
     out.update(user)
@@ -116,7 +100,6 @@ def listing():
 
 
 def save(name, lines, old=None):
-    """保存(同じ名前は上書き)。old があり名前が変わったら、元の名前のエントリを消す(名前の付け替え)"""
     name = norm_name(name)
     lines = clean_lines(lines)
     if not any(not x.startswith("#") for x in lines):
@@ -142,7 +125,6 @@ def save(name, lines, old=None):
 
 
 def delete(name, revert=False):
-    """消す。おすすめは一覧から外す(hidden)。revert=True ならおすすめの中身に戻すだけ(編集した内容を消す)"""
     name = norm_name(name)
     with store._lock:
         user, hidden = _data()
@@ -162,9 +144,7 @@ def unhide():
     return n
 
 
-# ---------------------------------------------------------------- 置き換え
 def expand(text, rng, tab, depth=0):
-    """text の __名前__ を、tab の行のどれか(rng で選ぶ)に置き換える。行の中の __名前__ も置き換える"""
     if not text or "__" not in text:
         return text
 
@@ -179,7 +159,6 @@ def expand(text, rng, tab, depth=0):
 
 
 def resolve(positive, negative, seed):
-    """(置き換えたプロンプト, 置き換えたネガティブ)。同じシードなら同じ結果"""
     if "__" not in str(positive or "") and "__" not in str(negative or ""):
         return positive, negative
     tab = table()

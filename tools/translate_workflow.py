@@ -1,11 +1,3 @@
-"""同梱ワークフローの表示(ノード名・入力名・メモ)を言語パックで訳したコピーを作る。
-
-    python tools/translate_workflow.py <元のワークフロー.json> <言語> <出力.json>
-    例: python tools/translate_workflow.py ../cca_generator_workflow.json en ../cca_generator_workflow_en.json
-
-訳すのは表示だけ(title・label・メモの文)。値や名前(name・widgets の値)は変えないので、動きは元と同じ。
-訳が無い文は日本語のまま残し、最後に一覧を出す。
-"""
 import json
 import os
 import re
@@ -22,7 +14,6 @@ def load_pack(code):
 
 
 def tr_md(text, pack, missing):
-    """メモ(Markdown)は行ごとに訳す(見出し・箇条書きの印はそのまま)"""
     out = []
     for line in text.split("\n"):
         m = re.match(r"^(\s*(?:#{1,3}\s+|- |\d+\. )?)(.*?)(\s*)$", line)

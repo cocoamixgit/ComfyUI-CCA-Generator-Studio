@@ -1,11 +1,4 @@
-// 第29版: 複数画像タイル生成
-// 生成回数ぶん(または「文字を置き換えて作る」の数 × 生成回数)をキューに入れ、全部できたら横 × 縦に並べて
-// 1 枚(またはページごと)にまとめる。まとめるのはサーバー(/cca_generator/tile。tile.py)。
-// 第30版: 文字の置き換えは「まとめる」のチェックが無くても使える(キューに入れるだけで、1 枚ずつ保存。動画の種別でも使える)
-// - 文字を置き換えて並べる(Prompt S/R と同じ書き方): 1 つ目の言葉をプロンプト・ネガティブから探し、2 つ目からの言葉に
-//   置き換えた物もキューに入れる(1 つ目のままの 1 枚も作る)。同じ行は同じシードにする(言葉の違いだけを比べられるように)
-// - キューに入れる中身は、送る直前に書き換える(api.queuePrompt を包む)。パネルの値は変えない
-// - できたかどうかは ComfyUI の履歴(/history)で確かめる。ページを開き直しても続きからまとめる(localStorage に覚える)
+import "./cca_dbg.js";
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
 import { T } from "./cca_i18n.js";
@@ -20,11 +13,10 @@ const DEF = {
 };
 const COLORS = [["white", "白"], ["black", "黒"], ["transparent", "透明(PNG のときだけ)"], ["custom", "色を選ぶ"]];
 const lsGet = (k, d) => { try { const v = localStorage.getItem(k); return v === null ? d : JSON.parse(v); } catch { return d; } };
-const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* 覚えなくても使える */ } };
+const lsSet = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { } };
 const clamp = (v, lo, hi, d) => { const x = Math.round(Number(v)); return Number.isFinite(x) ? Math.max(lo, Math.min(hi, x)) : d; };
 
 let ctx = null;
-// 設定は画像用と動画用に分ける。保存の形: { 画像の設定…, video: { 動画の設定… } }(前の版の形は画像の設定として読む)
 function split(v) {
   const o = v && typeof v === "object" ? v : {};
   const { video, ...image } = o;
@@ -36,8 +28,6 @@ let cfg = sets.image;
 let jobs = lsGet(LS_JOBS, []);
 let timer = null;
 
-// ---------------------------------------------------------------- 文字の置き換え(「,」で区切る。「,」を含む言葉は " で囲む)
-// 空の言葉も 1 つの言葉(元の言葉を消す): 「a,,b」の真ん中・「a,」の最後・「a, ,b」・「""」。改行だけの空の行は数えない
 export function parseSR(text) {
   const out = [];
   let cur = "", inQ = false, quoted = false, lastSep = false;
@@ -59,11 +49,9 @@ export function parseSR(text) {
   if (cur !== "" || quoted || lastSep) push(lastSep ? "," : "");
   return out;
 }
-// 見出し・表示では、空の言葉は「(なし)」
 export const srLabel = (x) => (x === "" ? T("(なし)") : x);
 const replaceAll = (s, a, b) => String(s ?? "").split(a).join(b);
 
-// ---------------------------------------------------------------- 画面
 const colorSel = (key) => `<select data-tk="${key}Color">${COLORS.map(([v, l]) => `<option value="${v}">${l}</option>`).join("")}</select>
   <input type="color" data-tk="${key}Custom" class="hide" title="色">`;
 export function tileHtml(ib, ibox) {
@@ -131,7 +119,6 @@ export const TILE_CSS = `
 
 const $ = (s) => ctx.root.querySelector(s);
 const $$ = (s) => [...ctx.root.querySelectorAll(s)];
-// 第31版: 設定はサーバーに覚える(ブラウザが変わっても・書き出しにも入る)。ブラウザにも写しを置く
 let saveTimer = null;
 const packed = () => ({ ...sets.image, video: sets.video });
 function save() {
@@ -139,21 +126,19 @@ function save() {
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
     api.fetchApi("/cca_generator/tile_settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ values: packed() }) })
-      .catch(() => { /* 覚えられなくても使える */ });
+      .catch(() => { });
   }, 400);
 }
-// サーバーの前回の設定を読む(無ければ、前の版のブラウザの設定をサーバーに移す)
 async function loadSaved() {
   try {
     const j = await (await api.fetchApi("/cca_generator/tile_settings", { cache: "no-store" })).json();
     const v = j?.values && typeof j.values === "object" ? j.values : {};
     if (Object.keys(v).length) { sets = split(v); cfg = sets[kind]; } else if (Object.keys(lsGet(LS, {})).length) save();
-  } catch { /* 読めなければブラウザの設定のまま */ }
+  } catch { }
   if (!ctx?.root) return;
   showSet();
   refreshTile();
 }
-// 今の設定(画像用 / 動画用)を欄に出す
 function showSet() {
   fillFields();
   const b = ctx?.root?.querySelector("#cca-batch");
@@ -187,13 +172,11 @@ export function setupTile(c) {
   }
   for (const b of $$("[data-tmode]")) b.onclick = () => { cfg.mode = b.dataset.tmode; save(); refreshTile(); };
   for (const b of $$("[data-paging]")) b.onclick = () => { cfg.paging = b.dataset.paging; save(); refreshTile(); };
-  // 生成回数も前回の設定として覚える
   const batch = $("#cca-batch");
   batch.value = clamp(cfg.batch, 1, 100, 1);
   batch.addEventListener("input", () => { cfg.batch = clamp(batch.value, 1, 100, 1); save(); refreshTile(); });
   batch.addEventListener("change", () => { batch.value = cfg.batch; });
   $("#cca-tile-fill").onclick = () => { batch.value = cfg.batch = Math.min(100, cfg.cols * cfg.rows); save(); refreshTile(); };
-  // 設定の読み込み(⚙ 設定の書き出し / 読み込み)のあとは読み直す
   window.addEventListener("cca-settings-imported", () => loadSaved());
   refreshTile();
   renderJobs();
@@ -206,27 +189,24 @@ function isVideo() {
   if (!n) return false;
   return ctx.CCA.SPEC?.types_info?.[ctx.W(n, "model_type")?.value]?.kind === "video";
 }
-// まとめる(画像の種別でチェックが入っている)
 export function tileCombine() { return !!cfg.on && !isVideo(); }
-// 生成ボタンをこちらで受け持つか(まとめる、または文字を置き換えて作る)
 export function tileActive() { return tileCombine() || cfg.mode === "sr"; }
 
-// 並べ方の見込み(何枚・横 × 縦・何ページ・おおよその大きさ)
 function plan() {
   const N = batchCount();
   const n = ctx.node();
   const sr = cfg.mode === "sr";
   const values = sr ? parseSR(cfg.sr) : [];
-  const G = sr ? Math.max(1, values.length) : 1; // 組の数(文字の置き換えの言葉ごと)
+  const G = sr ? Math.max(1, values.length) : 1;
   const total = G * N;
-  const cols = Math.min(cfg.cols, N); // 1 組の横
+  const cols = Math.min(cfg.cols, N);
   const rowsAll = Math.ceil(N / cols);
   const per = cfg.paging === "split" ? Math.min(cfg.rows, rowsAll) : rowsAll;
   const pages = Math.ceil(rowsAll / per);
   const sc = cfg.scale / 100;
   const cw = Math.round((Number(ctx.W(n, "width")?.value) || 1024) * sc), ch = Math.round((Number(ctx.W(n, "height")?.value) || 1024) * sc);
-  const gw = cols * cw + (cols - 1) * cfg.gap; // 1 組の幅
-  const ggap = G > 1 ? Math.max(cfg.gap * 3, 24) : 0; // 組の間(tile.py と同じ)
+  const gw = cols * cw + (cols - 1) * cfg.gap;
+  const ggap = G > 1 ? Math.max(cfg.gap * 3, 24) : 0;
   const W = cfg.bl + cfg.br + G * gw + (G - 1) * ggap;
   const H = cfg.bt + cfg.bb + per * ch + (per - 1) * cfg.gap;
   return { N, values, G, total, cols, rowsAll, per, pages, W, H, cw, ch, gw, ggap };
@@ -235,10 +215,8 @@ function plan() {
 export function refreshTile() {
   if (!ctx?.root) return;
   const video = isVideo();
-  // 画像の種別と動画の種別を切り替えたら、それぞれの設定に入れ替える
   if ((video ? "video" : "image") !== kind) { kind = video ? "video" : "image"; cfg = sets[kind]; showSet(); }
   const combine = tileCombine();
-  // 動画の種別では、まとめる(タイル)の部分は出さない(生成回数と作り方だけ)。項目の名前も「複数動画生成」
   $("#cca-tile-onrow").classList.toggle("hide", video);
   const title = $("#cca-tile-title");
   const name = video ? "複数動画生成" : "複数画像タイル生成";
@@ -260,7 +238,6 @@ export function refreshTile() {
     if (document.activeElement !== el) el.value = cfg[el.dataset.tk];
   }
   $("#cca-tile-srhint").classList.toggle("hide", cfg.mode !== "sr");
-  // 文字の置き換えの知らせ
   const info = $("#cca-tile-srinfo");
   if (cfg.mode === "sr") {
     const n = ctx.node();
@@ -273,12 +250,9 @@ export function refreshTile() {
     else info.textContent = T(isVideo() ? "「{0}」を {1} 通りに置き換えます: {2} × 生成回数 {3} = {4} 本生成予定" : "「{0}」を {1} 通りに置き換えます: {2} × 生成回数 {3} = {4} 枚生成予定",
       v[0], v.length, v.map((x) => T("「{0}」", srLabel(x))).join(" "), p.N, p.total);
   }
-  // 生成ボタンの文字: 2 枚以上なら「〇枚生成」(動画は「〇本生成」)、1 枚なら「生成」
-  // 日本語の文を入れ、訳は画面の自動の訳に任せる(言語を切り替えても元に戻せるように)。同じなら書き換えない
   const go = $("#cca-go");
   const label = p.total > 1 ? `${p.total} ${video ? "本" : "枚"}生成` : "生成";
   if (go && go.dataset.ccaLabel !== label) { go.dataset.ccaLabel = label; go.textContent = label; }
-  // 見込みの行: 生成予定の枚数(文字の置き換えのときは上の行に出す)と、まとめるときの並び・溢れる枚数・大きさ
   const sum = $("#cca-tile-sum");
   const sr = cfg.mode === "sr";
   const many = p.total > MAX_TILE;
@@ -288,7 +262,6 @@ export function refreshTile() {
   if (!combine) {
     if (sr && !video) parts.push(T("まとめ画像は作成されません。"));
   } else {
-    // 決めた横 × 縦(文字の置き換えは 1 組 = 1 つの言葉の生成回数ぶん)
     const cap = cfg.cols * cfg.rows;
     const fmt = { jpg: "JPG", png: "PNG", pdf: "PDF" }[cfg.format];
     let t;
@@ -317,12 +290,10 @@ export function refreshTile() {
   sum.classList.toggle("bad", big || many);
 }
 
-// ---------------------------------------------------------------- 並び方のプレビュー(1 ページ目を縮めて描く)
 const COLOR_HEX = { white: "#ffffff", black: "#000000" };
 function fillOf(g, key, x, y, w, h) {
   const v = cfg[`${key}Color`];
   if (v === "transparent" && cfg.format === "png") {
-    // 透明は市松模様
     const s = 6;
     for (let yy = 0; yy < h; yy += s) for (let xx = 0; xx < w; xx += s) {
       g.fillStyle = ((xx + yy) / s) % 2 ? "#c9ced6" : "#eef0f3";
@@ -344,7 +315,6 @@ function drawPreview(p) {
   const band = labels.length ? Math.round(px * 1.3) + Math.max(6, Math.floor(px / 2)) * 2 : 0;
   const W = p.W, H = p.H + band;
   const BOX = 230;
-  // 余白・枠は縮めても見えるように 2px 以上(色が分かるように)、組の間は 5px 以上。マスは縦横比を保って残りに収める
   const k0 = Math.min(BOX / W, BOX / H);
   const th = (v, m = 2) => (v > 0 ? Math.max(m, v * k0) : 0);
   const bl = th(cfg.bl), br = th(cfg.br), bt = th(cfg.bt), bb = th(cfg.bb), gp = th(cfg.gap), gg = G > 1 ? th(ggap, 5) : 0;
@@ -366,18 +336,16 @@ function drawPreview(p) {
     const gx = bl + gi * (gwd + gg);
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
-        const k = r * cols + c; // 組の中の何枚目
-        if (k >= p.N) continue; // 空きのマスは余白の色のまま(出来上がりと同じ)
+        const k = r * cols + c;
+        if (k >= p.N) continue;
         const x = gx + c * (cwd + gp), y = bt + bd + r * (chd + gp);
         g.fillStyle = "#5b6b84";
         g.fillRect(x, y, cwd, chd);
-        // 番号は作る順(文字の置き換えは行ごと: 各組の 1 枚目 → 各組の 2 枚目 …)
         const num = sr ? k * G + gi + 1 : k + 1;
         if (fs >= 8 && cwd > fs * 1.2 && chd > fs) { g.fillStyle = "#ffffff"; g.font = `700 ${fs}px system-ui,sans-serif`; g.fillText(String(num), x + cwd / 2, y + chd / 2); }
       }
     }
   }
-  // 置き換えた言葉の帯(組の上)
   if (bd) {
     const dark = cfg.borderColor === "black" || (cfg.borderColor === "custom" && /^#[0-3]/.test(cfg.borderCustom));
     g.fillStyle = dark ? "#ffffff" : "#222222";
@@ -394,8 +362,6 @@ function drawPreview(p) {
   cap2.textContent = p.pages > 1 ? T("1 ページ目(全部で {0} ページ)・{1}", p.pages, shape) : T("{0}・{1} × {2} px", shape, W, H);
 }
 
-// ---------------------------------------------------------------- キューに入れる
-// transforms[i](output): i 件目に送る中身(API 形式)を書き換える。戻り値: キューに入った prompt_id の一覧
 async function queueMany(transforms) {
   const ids = [];
   const orig = api.queuePrompt;
@@ -412,9 +378,7 @@ async function queueMany(transforms) {
 }
 function panelsIn(output) { return Object.values(output || {}).filter((x) => x?.class_type === "CCAGeneratorPanel"); }
 
-// 画像・PDF に入れる、タイルの設定(PNGinfo から戻せる)
 function tileInfo() { const { on, ...rest } = cfg; return { v: 1, ...rest }; }
-// PNGinfo から: 画像に入っていたタイルの設定を戻す
 export function applyTileSettings(o) {
   if (!o || typeof o !== "object") return false;
   const { v, video, on, ...rest } = o;
@@ -426,7 +390,6 @@ export function applyTileSettings(o) {
   return true;
 }
 
-// 生成ボタン(まとめるとき)。戻り値: true = 受け付けた
 export async function tileGenerate() {
   const n = ctx.node();
   const p = plan();
@@ -442,7 +405,6 @@ export async function tileGenerate() {
     if (v.length < 2) { ctx.notify(T("置き換える言葉を 2 つ以上書いてください(「,」で区切ります)"), "error", $("#cca-go")); return false; }
     if (v[0] === "") { ctx.notify(T("1 つ目は置き換える元の言葉です。空にできません"), "error", $("#cca-go")); return false; }
     if (!pos.includes(v[0]) && !neg.includes(v[0])) { ctx.notify(T("プロンプトに「{0}」がありません(置き換える所がありません)", v[0]), "error", $("#cca-go")); return false; }
-    // 同じ行は同じシード(行ごとに、生成後のシードの決め方で進める)
     const mode = ctx.W(n, "control_after_generate")?.value || "randomize";
     let s = Number(ctx.W(n, "seed")?.value) || 0;
     const seeds = [];
@@ -468,7 +430,7 @@ export async function tileGenerate() {
   } else transforms = Array.from({ length: p.N }, () => null);
   const ids = await queueMany(transforms);
   if (!ids.length) return false;
-  if (!combine) return ids.length; // まとめない: キューに入れるだけ(1 枚ずつ保存)
+  if (!combine) return ids.length;
   const saveIds = ctx.saveIds();
   const job = {
     id: Date.now(), ids, done: {}, mode: cfg.mode, saveIds, created: Date.now(),
@@ -488,7 +450,6 @@ export async function tileGenerate() {
   return ids.length;
 }
 
-// ---------------------------------------------------------------- できるのを待って、まとめる
 function imagesOf(h, saveIds) {
   const outs = h?.outputs || {};
   let keys = Object.keys(outs).filter((k) => saveIds.includes(String(k)));
@@ -522,20 +483,18 @@ async function pollOnce() {
   if (polling) return;
   polling = true;
   try {
-    // ほかのタブでまとめ終わった・やめた物は外す(同じブラウザで 2 つ開いていても 2 回まとめない)
     const live = new Set(lsGet(LS_JOBS, []).map((j) => j.id));
     jobs = jobs.filter((j) => live.has(j.id));
     for (const job of [...jobs]) {
-      // キューは前から順に動くので、まだの物の先頭から確かめる
       let q = null;
       for (const pid of job.ids) {
         if (pid in job.done) continue;
         let h = await history1(pid);
         if (!finished(h)) {
           q = q || (await queuedIds());
-          if (!q || q.has(pid)) break;          // まだ順番待ち・作っている途中
-          h = await history1(pid);               // ちょうど終わったところかもしれない
-          if (!finished(h) && h === null) { job.done[pid] = null; continue; } // キューから取り消された
+          if (!q || q.has(pid)) break;
+          h = await history1(pid);
+          if (!finished(h) && h === null) { job.done[pid] = null; continue; }
           if (!finished(h)) break;
         }
         job.done[pid] = imagesOf(h, job.saveIds);
@@ -549,7 +508,6 @@ async function pollOnce() {
     if (!jobs.length) stopPolling();
   }
 }
-// 覚えている一覧に、このタブの進み具合を書く(ほかのタブが足したジョブは残す)
 function saveJobs() {
   const mine = new Map(jobs.map((j) => [j.id, j]));
   const all = lsGet(LS_JOBS, []).map((j) => mine.get(j.id) || j);
@@ -561,12 +519,10 @@ function removeJob(job) {
   lsSet(LS_JOBS, lsGet(LS_JOBS, []).filter((j) => j.id !== job.id));
 }
 async function finishJob(job) {
-  // ほかのタブが先にまとめた(一覧から消えた)ときは何もしない
   if (!lsGet(LS_JOBS, []).some((j) => j.id === job.id)) { jobs = jobs.filter((j) => j.id !== job.id); return; }
   removeJob(job);
   let images;
   if (job.mode === "sr") {
-    // キューは行ごと(i 回目の言葉 1・言葉 2 …)。まとめるときは組(言葉)ごとに続けて並べる。できなかった所は空のマス
     const G = Math.max(1, job.opts.groups || 1), N = Math.ceil(job.ids.length / G);
     images = [];
     for (let gi = 0; gi < G; gi++) for (let i = 0; i < N; i++) { const pid = job.ids[i * G + gi]; images.push(pid ? (job.done[pid] || [])[0] || null : null); }
@@ -582,7 +538,7 @@ async function finishJob(job) {
     const made = images.filter(Boolean).length;
     const tinfo = { count: made, pages: j.pages, width: j.width, height: j.height };
     if (j.format !== "pdf") for (const f of [...j.files].reverse()) ctx.addResult(f, { tile: tinfo });
-    else for (const f of [...j.files].reverse()) { // PDF: 一覧には 1 ページ目の絵(thumb)を出し、押すと PDF を開く
+    else for (const f of [...j.files].reverse()) {
       const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: f.type || "output" });
       ctx.addResult(f, { tile: tinfo, pdf: true, pdfUrl: api.apiURL(`/view?${q}`), ...(j.thumb ? { url: j.thumb } : {}) });
     }
@@ -598,7 +554,6 @@ function startPolling() { if (!timer && jobs.length) timer = setInterval(pollOnc
 function stopPolling() { if (timer) clearInterval(timer); timer = null; }
 export function resumeTileJobs(c) {
   if (c) ctx = ctx || c;
-  // 1 日より前の物(終わらないまま残った物)は捨てる
   jobs = lsGet(LS_JOBS, []).filter((j) => Date.now() - (j.created || 0) < 864e5 && Array.isArray(j.ids));
   lsSet(LS_JOBS, jobs);
   startPolling();

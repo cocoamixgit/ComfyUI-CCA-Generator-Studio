@@ -1,20 +1,3 @@
-"""全設定の書き出し / 読み込み(第25版)。
-
-書き出すファイル(JSON):
-  {"format": "cca_generator.settings", "format_version": 1, "app_version": 25, "exported": "<日時>",
-   "server": {<種類>: {<ファイル名>: <中身>}},     ← この関数が作る(サーバーの user/default/cca_generator の中)
-   "browser": {<種類>: {<キー>: <値の文字列>}}}   ← ブラウザ側(web/cca_settings.js)が足す
-
-版が上がっても崩れないように:
-  - 保存しているものは SERVER_ITEMS の一覧だけで決める(設定のファイルを足したら、ここに書くだけで書き出しの対象になる)
-  - 知らない種類・知らないファイルは読み込まずに知らせる(新しい版で書き出したものを古い版で読んだとき)
-  - format_version が古ければ MIGRATIONS で今の形に直してから読む
-  - 「足す」は今ある物をそのまま残し、無い物だけ足す(同じ名前は上書きしない)。「置き換える」はその種類を読み込んだ物にする
-一時保存の履歴・透かしの画像・ハッシュの覚え書き(model_hashes.json)は大きい / 作り直せるので入れない。
-
-第28版: Stable Diffusion WebUI Forge / A1111 のスタイル(styles.csv)も読み込める。styles_csv が
-プロンプトのプリセットだけを入れた上の形にするので、読み込み(足す / 置き換える)は設定ファイルと同じ道を通る。
-"""
 import csv
 import datetime
 import io
@@ -30,23 +13,23 @@ FORMAT_VERSION = 1
 APP_VERSION = 1
 _lock = threading.Lock()
 
-# 種類 → [(ファイル名, 合わせ方)]
 SERVER_ITEMS = {
-    "panel": [("state_v2.json", "state"),                        # 前回の設定(モデル種別・タスクごと)
-              ("tile_settings.json", "prefs")],                  # 第31版: 複数画像タイル生成の前回の設定(生成回数も)
-    "presets": [("prompt_presets.json", "dict"),                 # プロンプトのプリセット
-                ("audio_presets.json", "dict"),                  # 第42版: 声・音楽のプリセット
-                ("prompt_presets_hidden.json", "hidden")],       # 消したおすすめ(★)
-    "styles": [("text_styles.json", "styles")],                  # 文字の書式のテンプレート
-    "wildcards": [("wildcards.json", "styles")],                 # 第29版: ワイルドカード(形は書式と同じ user / hidden)
-    "folders": [("model_dirs.json", "lists"), ("media_dirs.json", "lists")],                   # モデルフォルダ設定
+    "panel": [("state_v2.json", "state"),
+              ("tile_settings.json", "prefs"),
+              ("ms_prefs.json", "prefs")],
+    "presets": [("prompt_presets.json", "dict"),
+                ("audio_presets.json", "dict"),
+                ("prompt_presets_hidden.json", "hidden"),
+                ("ms_presets.json", "dict"),
+                ("ms_ignored.json", "hidden")],
+    "styles": [("text_styles.json", "styles")],
+    "wildcards": [("wildcards.json", "styles")],
+    "folders": [("model_dirs.json", "lists"), ("media_dirs.json", "lists")],
 }
-# 古い形式 → 今の形式(format_version ごと)。今は 1 だけ
 MIGRATIONS = {}
 
 
 def _merge(kind, cur, new):
-    """足す: cur(今の物)を優先し、new(読み込んだ物)からは無い物だけ足す"""
     if kind == "dict":
         out = dict(new)
         out.update(cur)
@@ -96,7 +79,6 @@ def export_all():
 
 
 def check(data):
-    """読み込めるか確かめて、(今の形に直したデータ, 知らせ) を返す"""
     if not isinstance(data, dict) or data.get("format") != FORMAT:
         raise ValueError(tr('CCA Generator の設定ファイルではありません'))
     ver = data.get("format_version")
@@ -112,8 +94,6 @@ def check(data):
 
 
 def import_all(data, mode="merge", cats=None):
-    """server の部分を読み込む。mode: merge(足す)/ replace(置き換える)。cats: 読み込む種類(None ですべて)。
-    戻り値: {"done": [種類], "skipped": [知らない種類・ファイル], "notes": [...]}"""
     data, notes = check(data)
     if mode not in ("merge", "replace"):
         raise ValueError(tr('読み込み方が不正です'))
@@ -138,7 +118,7 @@ def import_all(data, mode="merge", cats=None):
                     continue
                 cur = store._read(name, {})
                 if mode == "merge" and known[name] == "dict":
-                    kept += sum(1 for k in content if k in cur)  # 同じ名前は今の物のまま(足すとき)
+                    kept += sum(1 for k in content if k in cur)
                 elif mode == "merge" and known[name] == "styles" and isinstance(content.get("user"), dict):
                     cu = cur.get("user") if isinstance(cur.get("user"), dict) else {}
                     kept += sum(1 for k in content["user"] if k in cu)
@@ -147,18 +127,16 @@ def import_all(data, mode="merge", cats=None):
     if "folders" in done:
         try:
             from . import model_dirs
-            model_dirs.apply_all()  # 足したフォルダを登録(外したフォルダは ComfyUI の再起動で外れる)
+            model_dirs.apply_all()
         except Exception:  # noqa: BLE001
             pass
     return {"done": done, "skipped": skipped, "notes": notes, "kept": kept}
 
 
-# ---------------------------------------------------------------- 第28版: Forge / A1111 のスタイル(styles.csv)
 STYLES_MAX_BYTES = 20 * 1024 * 1024
 
 
 def _decode(raw):
-    """UTF-8(BOM 付きも)→ Shift_JIS(日本語の Windows で保存したとき)の順に読む"""
     for enc in ("utf-8-sig", "cp932"):
         try:
             return raw.decode(enc)
@@ -168,18 +146,14 @@ def _decode(raw):
 
 
 def _drop_prompt_tag(t):
-    """Forge の {prompt}(使う人のプロンプトが入る所)を外し、前後の区切り(, や空白)を整える。
-    この画面のプリセットは、今のプロンプトの後ろに足す使い方なので"""
     t = t.replace("{prompt}", "")
-    t = re.sub(r",[ \t]*(?:,[ \t]*)+", ", ", t)  # 「a, , b」→「a, b」
+    t = re.sub(r",[ \t]*(?:,[ \t]*)+", ", ", t)
     t = re.sub(r"^[\s,]+", "", t)
     t = re.sub(r"[\s,]+$", "", t)
     return t
 
 
 def styles_csv(raw):
-    """styles.csv(1 行目が name,prompt,negative_prompt …の見出し。中身に改行や , があれば " で囲む)を読み、
-    プロンプトのプリセットだけを入れた設定ファイルの形にする。戻り値: (data, info)"""
     if not isinstance(raw, (bytes, bytearray)) or not raw:
         raise ValueError(tr('ファイルが空です'))
     if len(raw) > STYLES_MAX_BYTES:
@@ -207,7 +181,7 @@ def styles_csv(raw):
         if tag:
             pos, neg = _drop_prompt_tag(pos), _drop_prompt_tag(neg)
         if not name or not (pos or neg):
-            info["empty"] += 1  # 名前が無い・中身が無い(A1111 の「None」・{prompt} だけのスタイルなど)
+            info["empty"] += 1
             continue
         if tag:
             info["prompt_tag"] += 1
@@ -215,7 +189,7 @@ def styles_csv(raw):
             name = name[:store.MAX_PRESET_NAME]
             info["cut_name"] += 1
         if name in presets:
-            info["dup"] += 1  # 同じ名前は最初の物
+            info["dup"] += 1
             continue
         if len(presets) >= store.MAX_PRESETS:
             info["over"] += 1

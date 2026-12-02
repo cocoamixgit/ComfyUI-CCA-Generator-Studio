@@ -1,15 +1,10 @@
-// CCA Generator: 文字とバウンディングボックス(画像編集・動画編集で共通)
-// - 文字の折り返し(書き出し videoedit.wrap_lines と同じ決まり)・canvas に文字を描く(縁のずれ・濃さ、背景の広さ・ずれ・角の丸み)
-// - 右の欄の「メイン」「縁」「背景」のまとまり(同じ項目・同じ色分け)と、値の入れ方
-// - バウンディングボックス(角で大きさ・辺で幅 / 高さ・下の丸で回転。Shift で 15 度ずつ)
+import "./cca_dbg.js";
 import { T } from "./cca_i18n.js";
 
 export const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 export const r3 = (v) => Math.round(v * 1000) / 1000;
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
-// ---------------------------------------------------------------- Forge 風のウェイト(Ctrl + ↑↓)
-// 選択範囲、無ければカーソルのある「,」区切りの 1 語を (語:1.1) にする。すでに (語:数) なら 0.1 ずつ増減し、1.0 に戻ったらかっこを外す
 export function weightEdit(text, start, end, dir, step = 0.1) {
   const isSep = (c) => c === "," || c === "\n";
   if (start === end) {
@@ -23,7 +18,6 @@ export function weightEdit(text, start, end, dir, step = 0.1) {
   while (end > start && /\s/.test(text[end - 1])) end--;
   if (start >= end) return null;
   let sel = text.slice(start, end);
-  // 選択が (語:数) の中身だけ・かっこごとのどちらでも扱う
   let s0 = start, e0 = end;
   if (text[s0 - 1] === "(" && text[e0] === ")" && !/^\(.*\)$/s.test(sel)) { s0--; e0++; sel = text.slice(s0, e0); }
   const m = /^\((.*):\s*(-?\d+(?:\.\d+)?)\)$/s.exec(sel);
@@ -43,42 +37,31 @@ export function weightKey(ta, dir) {
   return true;
 }
 
-// ---------------------------------------------------------------- コピー・貼り付け(画像編集と動画編集で共通。文字は行き来できる)
 export const clipboard = {
   item: null,
   set(x) { this.item = JSON.parse(JSON.stringify(x)); },
   get() { return this.item ? JSON.parse(JSON.stringify(this.item)) : null; },
 };
-// 文字として行き来する項目
 export const TEXT_KEYS = ["text", "font", "size", "color", "colorA", "stroke", "strokeWidth", "strokeGap", "strokeFront", "strokeDx", "strokeDy", "strokeAlpha", "strokeBlur", "bg", "bgAlpha", "bgPadX", "bgPadY",
   "bgOffX", "bgOffY", "bgRadius", "wrap", "align", "x", "y", "rot", "opacity"];
 export const pickText = (o) => Object.fromEntries(TEXT_KEYS.filter((k) => o[k] != null).map((k) => [k, o[k]]));
-// 入力の欄で Ctrl+Z などを、画面の「元に戻す」に使ってよいか(文字を打つ欄では、その欄の元に戻すを使う)
 export const isTextField = (t) => !!t && (t.tagName === "TEXTAREA" || (t.tagName === "INPUT" && /^(text|search|url|email|password|)$/i.test(t.type || "")) || t.isContentEditable);
-// プルダウン(作り直したもの)のボタン・一覧で押したキーのうち、プルダウンが使うもの(編集画面のキー操作には回さない)
 export const selectKey = (e) => !!e.target?.closest?.(".cca-select-button, .cca-select-menu") && ["ArrowUp", "ArrowDown", "Enter", " ", "Escape", "Home", "End"].includes(e.key);
 export const isField = (t) => !!t && (["INPUT", "TEXTAREA", "SELECT"].includes(t.tagName) || t.isContentEditable || !!t.closest?.(".cca-select-button, .cca-select-menu"));
 
-// ---------------------------------------------------------------- レイヤーの合成(描画モード。Photoshop・GIMP などと同じ名前の計算)
-// 値は canvas の globalCompositeOperation の名前(加算は "lighter"。CSS の mix-blend-mode では "plus-lighter")。"" = 通常
 export const BLENDS = [["", "通常"], ["multiply", "乗算"], ["screen", "スクリーン"], ["overlay", "オーバーレイ"], ["soft-light", "ソフトライト"], ["hard-light", "ハードライト"],
   ["darken", "比較(暗)"], ["lighten", "比較(明)"], ["color-dodge", "覆い焼きカラー"], ["color-burn", "焼き込みカラー"], ["lighter", "加算"],
   ["difference", "差の絶対値"], ["exclusion", "除外"], ["hue", "色相"], ["saturation", "彩度"], ["color", "カラー"], ["luminosity", "輝度"]];
 export const blendOf = (o) => (BLENDS.some(([v]) => v && v === o?.blend) ? o.blend : "");
 export const blendOptions = (cur) => BLENDS.map(([v, l]) => `<option value="${v}" ${(cur || "") === v ? "selected" : ""}>${esc(T(l))}</option>`).join("");
 
-// ---------------------------------------------------------------- 背景の表示(画像編集・動画編集で共通)
-// 透明な所をどう見せるか(透明柄 / 白 / 黒 / 色)。書き出しには関係しない。このブラウザに覚える
 const VBG_KEY = "cca_generator.view_bg";
 export function viewBg() {
   try { const v = JSON.parse(localStorage.getItem(VBG_KEY) || "{}"); return { mode: ["checker", "white", "black", "color"].includes(v.mode) ? v.mode : "checker", color: /^#[0-9a-f]{6}$/i.test(v.color || "") ? v.color : "#808080" }; }
   catch { return { mode: "checker", color: "#808080" }; }
 }
-export function setViewBg(v) { try { localStorage.setItem(VBG_KEY, JSON.stringify(v)); } catch { /* 覚えられなくても使える */ } }
+export function setViewBg(v) { try { localStorage.setItem(VBG_KEY, JSON.stringify(v)); } catch { } }
 
-// ---------------------------------------------------------------- スポイト(色の欄の横。画像編集・動画編集で共通)
-// root の中の色の欄(input[type=color]。data-no-dropper は除く)の横に「スポイト」を付ける。
-// 押すと start(put) を呼ぶ(編集画面が pickColor で、絵を押して色を取る)。put(hex) で欄に入れる
 export function attachDroppers(root, start) {
   const add = (inp) => {
     if (inp._dropper || inp.hasAttribute("data-no-dropper") || inp.closest("[data-no-dropper]")) return;
@@ -91,11 +74,9 @@ export function attachDroppers(root, start) {
     b.type = "button";
     b.className = "cca-dropper";
     b.textContent = T("スポイト");
-    // Chrome・Edge(EyeDropper が使える): ふつうは画面のどこからでも。Shift で、編集画面の絵を拡大して色の番号を見ながら
     b.title = window.EyeDropper ? T("画面のどこからでも(ほかのウィンドウからも)色を取ります。Shift を押しながら押すと、絵を拡大して色の番号を見ながら取れます")
       : T("絵を押して、その所の色を入れます(Esc でやめる)");
     wrap.append(inp, b);
-    // 欄を隠す・出すとき(hidden)は、スポイトも一緒に
     new MutationObserver(() => { wrap.hidden = inp.hidden; }).observe(inp, { attributes: true, attributeFilter: ["hidden"] });
     b.addEventListener("click", async (e) => {
       e.preventDefault(); e.stopPropagation();
@@ -105,8 +86,7 @@ export function attachDroppers(root, start) {
         inp.dispatchEvent(new Event("input", { bubbles: true }));
         inp.dispatchEvent(new Event("change", { bubbles: true }));
       };
-      // 画面のどこからでも(ブラウザの EyeDropper。拡大鏡はブラウザが出す)。使えないブラウザ・Shift のときは編集画面の絵から
-      if (window.EyeDropper && !e.shiftKey) { try { const r = await new window.EyeDropper().open(); put(r.sRGBHex); } catch { /* やめたとき */ } return; }
+      if (window.EyeDropper && !e.shiftKey) { try { const r = await new window.EyeDropper().open(); put(r.sRGBHex); } catch { } return; }
       start?.(put);
     });
   };
@@ -116,8 +96,6 @@ export function attachDroppers(root, start) {
   new MutationObserver(() => { if (!raf) raf = requestAnimationFrame(scan); }).observe(root, { childList: true, subtree: true });
 }
 const toHex = (d, i = 0) => `#${[d[i], d[i + 1], d[i + 2]].map((v) => v.toString(16).padStart(2, "0")).join("")}`;
-// 色を取るとき: カーソルの所を拡大した見本・色・番号を出し、area を押した所の色を put に渡す。
-// sample(clientX, clientY, n) → カーソルのまわり n × n の画素(Uint8ClampedArray、RGBA)。取れなければ null。Esc・area の外を押すとやめる
 let pickEnd = null;
 export function pickColor(area, sample, put) {
   pickEnd?.();
@@ -175,7 +153,6 @@ export function pickColor(area, sample, put) {
     if (pickEnd === end) pickEnd = null;
   };
   pickEnd = end;
-  // ボタンを押した、その押しで終わらないように、次の操作から受け付ける
   setTimeout(() => {
     if (pickEnd !== end) return;
     window.addEventListener("pointermove", show, true);
@@ -184,9 +161,7 @@ export function pickColor(area, sample, put) {
   }, 0);
 }
 
-// ---------------------------------------------------------------- 折り返し
 const WRAP_TOKEN = /[ \t]+|[A-Za-z0-9'’\-.,:;!?%&@#/_()[\]]+|./gsu;
-// measure(文字列) → 幅(px)。英数字の単語は途中で切らない(長すぎる単語だけ文字で切る)
 export function wrapLines(text, measure, maxW) {
   const out = [];
   for (const para of String(text ?? "").split("\n")) {
@@ -213,12 +188,10 @@ export function wrapLines(text, measure, maxW) {
   return out;
 }
 
-// ---------------------------------------------------------------- canvas に文字を描く(画像編集の見た目と書き込み)
 const hexRgb = (hex, d = [255, 255, 255]) => {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || "");
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : d;
 };
-// 行・大きさの計算。font: canvas の font(大きさ px 込み)、px: 文字の大きさ、wrapW: 折り返し幅(px、0 = しない)
 export function textLayout(g, o, px, font, wrapW = 0) {
   g.font = font;
   const lines = wrapW > 0 ? wrapLines(o.text, (s) => g.measureText(s).width, wrapW) : String(o.text ?? "").split("\n");
@@ -227,20 +200,18 @@ export function textLayout(g, o, px, font, wrapW = 0) {
   const spacing = Math.round(px * 0.2), lineH = asc + desc + spacing;
   const widths = lines.map((l) => g.measureText(l).width);
   const sw = Math.max(0, Math.round((o.strokeWidth ?? 0.08) * px));
-  // 縁を離す(文字と縁の間をあける。マイナスは縁を文字の内側へ寄せる)。縁の太さが 0 なら縁は無いので使わない。ow: 文字の外へ縁が届く幅
   const gap = sw > 0 ? Math.round(clamp(Number(o.strokeGap) || 0, -1, 1) * px) : 0, ow = Math.max(0, sw + gap);
-  const front = sw > 0 && !!o.strokeFront; // 縁を文字(塗り)の前に描く(文字の内側にも縁が入る)
-  const fa = clamp(Number(o.colorA ?? 1), 0, 1); // 文字の色の不透明度(縁・影はそのまま)
+  const front = sw > 0 && !!o.strokeFront;
+  const fa = clamp(Number(o.colorA ?? 1), 0, 1);
   const tw = Math.max(1, ...widths) + 2 * ow, th = lines.length * lineH - spacing + 2 * ow;
   const sdx = (o.strokeDx || 0) * px, sdy = (o.strokeDy || 0) * px;
-  const sb = Math.max(0, Number(o.strokeBlur || 0)) * px; // 縁(影)のぼかし
+  const sb = Math.max(0, Number(o.strokeBlur || 0)) * px;
   const ba = Number(o.bgAlpha || 0);
   const padx = (o.bgPadX ?? 0.3) * px, pady = (o.bgPadY ?? 0.3) * px, bgx = (o.bgOffX || 0) * px, bgy = (o.bgOffY || 0) * px;
   let ex = tw / 2 + Math.abs(sdx) + 2 + sb * 3, ey = th / 2 + Math.abs(sdy) + 2 + sb * 3;
   if (ba > 0) { ex = Math.max(ex, tw / 2 + padx + Math.abs(bgx) + 2); ey = Math.max(ey, th / 2 + pady + Math.abs(bgy) + 2); }
   return { lines, asc, desc, lineH, widths, sw, gap, ow, front, fa, tw, th, sdx, sdy, sb, ba, padx, pady, bgx, bgy, w: ex * 2, h: ey * 2 };
 }
-// 文字の寄せ(左寄せ・中央寄せ・右寄せ)。枠は一番長い行の幅で、短い行をその中で寄せる。無ければ中央寄せ
 export const ALIGNS = [["left", "左寄せ"], ["center", "中央寄せ"], ["right", "右寄せ"]];
 export const alignOf = (o) => (o?.align === "left" || o?.align === "right" ? o.align : "center");
 export function lineX(L, o, i) {
@@ -249,11 +220,8 @@ export function lineX(L, o, i) {
   if (a === "right") return L.tw / 2 - (L.ow ?? L.sw) - L.widths[i];
   return -L.widths[i] / 2;
 }
-// 描く文字の並び。一文字ずつ動かす(opt.fx)ときは 1 文字ずつ、それ以外は 1 行ずつ。
-// opt.lineH: 行の高さ(動画編集のプレビューは画面の文字と同じ 1.2 倍)・opt.reveal: 一文字ずつ出すときの進み(0〜1)
 export function textItems(g, o, L, opt = {}) {
   const lineH = opt.lineH || L.lineH, n = L.lines.length;
-  // 1 行目の文字の下の線(行の高さの真ん中に、文字の上下の高さが来る)
   const base0 = -(n * lineH) / 2 + (lineH - L.asc - (L.desc ?? 0)) / 2 + L.asc;
   const total = L.lines.reduce((a, l) => a + [...l].length, 0);
   let k = opt.reveal == null ? Infinity : Math.floor(clamp(opt.reveal, 0, 1) * total + 1e-9);
@@ -277,11 +245,10 @@ export function textItems(g, o, L, opt = {}) {
   if (opt.fx) out.forEach((it, i) => { it.tf = opt.fx(i, out.length, it); });
   return out;
 }
-// 形で出す・消す効果の形を、x, y, w, h の枠に作る(書き出し trans_mask と同じ形)。返り値: 塗りの決まり(clip に渡す)
 export function clipShape(c, tr, p, x, y, w, h) {
   const pp = clamp(p, 0, 1), q = pp * pp * (3 - 2 * pp), t = tr.type, rev = !!tr.rev;
   const rect = (a, b, cw, ch) => c.rect(x + a * w, y + b * h, cw * w, ch * h);
-  const outer = () => c.rect(x - w, y - h, w * 3, h * 3); // 抜く形のときの外側(枠より広く)
+  const outer = () => c.rect(x - w, y - h, w * 3, h * 3);
   const poly = (pts) => { pts.forEach(([u, v], k) => (k ? c.lineTo(x + u * w, y + v * h) : c.moveTo(x + u * w, y + v * h))); c.closePath(); };
   c.beginPath();
   if (t === "wipe_h") { if (tr.flipH) rect(1 - q, 0, q, 1); else rect(0, 0, q, 1); }
@@ -311,7 +278,6 @@ export function clipShape(c, tr, p, x, y, w, h) {
   }
   return "nonzero";
 }
-// 文字ごとの動き(位置のずれ・大きさ・回転・不透明度)を掛ける
 function tfApply(c, it) {
   const t = it.tf;
   if (!t) return;
@@ -321,7 +287,6 @@ function tfApply(c, it) {
   c.translate(-it.cx, -it.cy);
 }
 const opOf = (it) => clamp(it.tf?.op ?? 1, 0, 1);
-// 文字ごとの動き・形(形で出す効果)・ぼかしを掛ける(dx, dy: 縁をずらすときの量。形の枠も一緒にずらす)
 function prep(c, it, dx = 0, dy = 0) {
   tfApply(c, it);
   for (const [tr, p] of it.tf?.clips || []) {
@@ -332,8 +297,6 @@ function prep(c, it, dx = 0, dy = 0) {
   const b = it.tf?.blur || 0;
   if (b > 0.3) { const m = c.getTransform(); c.filter = `blur(${b * Math.hypot(m.a, m.b)}px)`; }
 }
-// 中心 (0, 0) に描く(呼ぶ側で translate・rotate する)。L は textLayout の結果。
-// opt: fx(i, n) → 文字ごとの動き { dx, dy, sc, rot, op }(一文字ずつ動かす)・noBg(背景を描かない)・lineH・reveal(textItems と同じ)
 export function drawTextAt(g, o, L, font, opt = {}) {
   g.save();
   g.font = font;
@@ -350,9 +313,7 @@ export function drawTextAt(g, o, L, font, opt = {}) {
   const items = textItems(g, o, L, opt);
   const stroke = o.stroke || "#000000", sa = clamp(o.strokeAlpha ?? 1, 0, 1);
   const gap = L.gap || 0, front = !!L.front, outer = L.sw + gap, fa = L.fa ?? 1;
-  // 縁の輪: 文字のふちから外へ inner 〜 outer の所(マイナスは文字の内側)。マイナスの所がある(内側に入る)ときは、縁を文字の前に描く
   const inner = front ? gap - L.sw : gap, inFront = front || gap < 0;
-  // 文字を r だけ太らせた形(r = 0 は文字の形)。dx, dy: ずらす
   const fat = (c, it, r, dx, dy) => { if (r > 0) { c.lineWidth = r * 2; c.strokeText(it.s, it.x + dx, it.y + dy); } c.fillText(it.s, it.x + dx, it.y + dy); };
   const each = (c, fn, alpha = true, dx = 0, dy = 0) => {
     for (const it of items) {
@@ -369,8 +330,6 @@ export function drawTextAt(g, o, L, font, opt = {}) {
   const layered = (L.sw > 0 || shadow) && (shadow || sa < 0.999 || gap !== 0 || front || fa < 0.999 || !!opt.fx);
   let drawLayer = null;
   if (layered) {
-    // 縁を別の層に描く(ずらす・透かす・ぼかす = 影。離す・前に描くときは輪の形にする)。重なった所が濃くならないように、まとめて透かす。
-    // 今の倍率で描く(拡大して見てもぼやけないように)
     const m = g.getTransform(), k0 = Math.hypot(m.a, m.b) || 1;
     const bw = Math.ceil(L.w) + 4 + (opt.margin || 0) * 2, bh = Math.ceil(L.h) + 4 + (opt.margin || 0) * 2;
     const k = clamp(Math.min(k0, 8192 / bw, 8192 / bh), 0.05, 8);
@@ -379,11 +338,9 @@ export function drawTextAt(g, o, L, font, opt = {}) {
     const s = cv.getContext("2d");
     const setup = (c) => { c.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2); c.font = font; c.textBaseline = "alphabetic"; c.lineJoin = "round"; c.fillStyle = c.strokeStyle = stroke; };
     setup(s);
-    // 文字を r だけ太らせた形(r < 0 は |r| だけ細らせた形)を、s の今の重ね方で描く
     let t = null;
     const shape = (r) => {
       if (r >= 0) { each(s, (c, it) => fat(c, it, r, L.sdx, L.sdy), true, L.sdx, L.sdy); return; }
-      // 細らせた形: 文字の形から、まわりの |r| の線を除いたもの(文字ごとに別の紙で作って重ねる)
       if (!t) { t = document.createElement("canvas"); t.width = cv.width; t.height = cv.height; }
       const tg = t.getContext("2d");
       for (const it of items) {
@@ -398,12 +355,10 @@ export function drawTextAt(g, o, L, font, opt = {}) {
     };
     shape(outer);
     s.globalCompositeOperation = "destination-out";
-    // 離す・前に描く・内側へ寄せる・文字が透けるときは、内側(inner より内)を抜いて輪にする
     if (inFront || gap > 0 || fa < 0.999) shape(inner);
-    else if (opt.fx) each(s, (c, it) => { if (opOf(it) < 0.999) { c.globalAlpha = 1; c.fillText(it.s, it.x, it.y); } }, false); // 消えかけの文字の中に縁の色が透けないように
+    else if (opt.fx) each(s, (c, it) => { if (opOf(it) < 0.999) { c.globalAlpha = 1; c.fillText(it.s, it.x, it.y); } }, false);
     drawLayer = () => {
       g.save();
-      // canvas のぼかしは拡大・縮小の影響を受けないので、今の倍率を掛ける(見る倍率が違っても描き込みと同じ見た目)
       if (L.sb > 0.3) g.filter = `blur(${L.sb * k0}px)`;
       g.globalAlpha *= sa;
       g.drawImage(cv, -cv.width / 2 / k, -cv.height / 2 / k, cv.width / k, cv.height / k);
@@ -418,27 +373,66 @@ export function drawTextAt(g, o, L, font, opt = {}) {
   g.restore();
 }
 
-// ---------------------------------------------------------------- 右の欄(文字のメイン・縁・背景)
-// ---------------------------------------------------------------- 説明文を ⓘ で折りたたむ(生成ページと同じ)
 const NOTE_SKIP = new Set(["info", "cvinfo", "msel", "outnote", "fmtnote", "adjtarget"]);
-export function enhanceNotes(root) {
+export function fieldInfo(root) {
+  const ownerOf = (n) => {
+    for (let p = n.previousElementSibling; p; p = p.previousElementSibling) {
+      if (p.matches("label")) return p;
+      if (!p.matches("select, input, textarea, .ibox, .rng, .hint, .note, .cca-select-wrap, .cca-tags")) return null;
+    }
+    return null;
+  };
+  for (const n of [...root.querySelectorAll(".hint.note, .note")]) {
+    if (n.hasAttribute("data-k") || n.hasAttribute("style") || (!n._for && n.closest(".row, .ibox, summary, h3, h4, .nav, .imgrow")) || n.closest(".ibox, summary, h3, h4, .nav, .imgrow")) continue;
+    const o = n._for || ownerOf(n); if (!o || (!n._for && o.parentElement?.closest(".row"))) continue;
+    if (!o._ib) {
+      const had = o.querySelector(":scope > button.ib.fi");
+      const hb = had && (had.nextElementSibling?.classList.contains("ibox") ? had.nextElementSibling : o.nextElementSibling?.classList.contains("ibox") ? o.nextElementSibling : null);
+      if (hb) o._ib = hb;
+      else if (!had) {
+        o._ib = document.createElement("div"); o._ib.className = "ibox hide"; (o.parentElement?.classList.contains("row") ? o.parentElement : o).after(o._ib);
+        const b = document.createElement("button"); b.type = "button"; b.className = "ib fi"; b.textContent = "ⓘ"; b.title = T("説明を表示"); o.appendChild(b);
+      } else continue;
+    }
+    const d = document.createElement("div"); d.innerHTML = n.innerHTML; o._ib.appendChild(d); n.remove();
+  }
+  if (root._fiBound) return; root._fiBound = true;
+  root.addEventListener("click", (e) => {
+    const b = e.target?.closest?.("button.ib.fi"); if (!b || !root.contains(b)) return;
+    const box = b.parentElement?._ib; if (!box) return;
+    e.preventDefault(); e.stopPropagation();
+    box.classList.toggle("hide"); b.classList.toggle("on", !box.classList.contains("hide"));
+  }, true);
+}
+export function enhanceNotes(root, opts = {}) {
   const opened = new Set();
   const keyOf = (n) => n.textContent.trim();
   const eligible = (n) => !NOTE_SKIP.has(n.dataset.c) && !n.classList.contains("kfnote") && !n.hasAttribute("style") && keyOf(n).length >= 24 && !/読み込んで/.test(n.textContent);
   const mk = () => { const b = document.createElement("button"); b.type = "button"; b.className = "ib"; b.textContent = "ⓘ"; b.title = T("説明を表示"); return b; };
-  // 説明の入っている欄(見出しのあるもの): 見出しの右に ⓘ を置く(欄の下に ⓘ だけの行ができないように)
   const boxOf = (n) => { const c = n.parentElement?.closest("details, section, .lcrop"); return c && root.contains(c) && [...c.children].some((x) => x.matches("summary, h4, .lch")) ? c : null; };
+  const place = (n, btn) => {
+    const p = n.previousElementSibling;
+    if (opts.each) {
+      btn.classList.add("fi");
+      let lab = p;
+      while (lab && lab.matches("select, input, textarea, .cca-select-wrap, .cca-tags, .rng")) lab = lab.previousElementSibling;
+      if (lab && lab !== p && lab.matches("label") && !lab.querySelector(":scope > button.ib")) { lab.appendChild(btn); return; }
+      const host = p && !p._ib ? (p.matches("summary") ? p : p.matches(".row") && !p.querySelector(":scope > button.ib") ? p : null) : null;
+      if (host) { host.appendChild(btn); return; }
+    }
+    n.before(btn);
+  };
   const sync = () => {
     const groups = new Map();
     for (const n of root.querySelectorAll(".note")) {
       const prev = n.previousElementSibling;
-      let btn = prev && prev.classList.contains("ib") && prev._note === n ? prev : null;
+      let btn = n._ibBtn?.isConnected ? n._ibBtn : prev && prev.classList.contains("ib") && prev._note === n ? prev : null;
       if (!eligible(n)) { btn?.remove(); n.classList.remove("nh"); n._ibKey = null; continue; }
       const key = keyOf(n);
       if (n._ibKey !== key) { n._ibKey = key; n.classList.toggle("nh", !opened.has(key)); }
-      const c = boxOf(n);
+      const c = opts.each ? null : boxOf(n);
       if (c) { btn?.remove(); if (!groups.has(c)) groups.set(c, []); groups.get(c).push(n); continue; }
-      if (!btn) { btn = mk(); btn._note = n; n.before(btn); }
+      if (!btn) { btn = mk(); btn._note = n; n._ibBtn = btn; place(n, btn); }
       btn.classList.toggle("on", !n.classList.contains("nh"));
     }
     for (const b of root.querySelectorAll("button.ib.hd")) if (!groups.has(b.parentElement)) { b.parentElement?.classList.remove("ibc"); b.remove(); }
@@ -463,20 +457,16 @@ export function enhanceNotes(root) {
 }
 export const num = (k, label, v, min, max, step, extra = "") => `<label class="fl">${T(label)}<input type="number" data-k="${k}" value="${v}" min="${min}" max="${max}" step="${step}" ${extra}></label>`;
 export const chk = (k, label, v, extra = "") => `<label class="ck"><input type="checkbox" data-k="${k}" ${v ? "checked" : ""} ${extra}><span>${T(label)}</span></label>`;
-// isOpen(cls) → 開いておくか
 export function sec(cls, title, body, open = true) {
   return `<details class="sec s-${cls}" data-sec="${cls}" ${open ? "open" : ""}><summary>${title}</summary><div class="sb">${body}</div></details>`;
 }
-// 100 倍して % で見せる文字の値と、範囲(0〜1 の値で)
 export const TEXT_PCT = new Set(["size", "colorA", "strokeWidth", "strokeGap", "strokeDx", "strokeDy", "strokeAlpha", "strokeBlur", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius", "wrap", "x", "y", "opacity"]);
 export const TEXT_RANGE = { size: [0.005, 1], colorA: [0, 1], strokeWidth: [0, 0.5], strokeGap: [-1, 1], strokeDx: [-1, 1], strokeDy: [-1, 1], strokeAlpha: [0, 1], strokeBlur: [0, 0.5], bgAlpha: [0, 1], bgPadX: [0, 3], bgPadY: [0, 3],
   bgOffX: [-3, 3], bgOffY: [-3, 3], bgRadius: [0, 1], wrap: [0, 2], x: [-1, 2], y: [-1, 2], rot: [-3600, 3600], opacity: [0, 1] };
 export const TEXT_DEFAULTS = { colorA: 1, strokeWidth: 0.08, strokeGap: 0, strokeDx: 0, strokeDy: 0, strokeAlpha: 1, strokeBlur: 0, bgAlpha: 0, bgPadX: 0.3, bgPadY: 0.3, bgOffX: 0, bgOffY: 0, bgRadius: 0, wrap: 0 };
-// テンプレートに無いものはふつうの値に戻す(前のテンプレートの影や帯が残らないように)
 export const STYLE_RESET = { colorA: 1, strokeGap: 0, strokeFront: false, strokeDx: 0, strokeDy: 0, strokeAlpha: 1, strokeBlur: 0, bgAlpha: 0, bgPadX: 0.3, bgPadY: 0.3, bgOffX: 0, bgOffY: 0, bgRadius: 0 };
 export const STYLE_KEYS = ["font", "size", "color", "colorA", "stroke", "strokeWidth", "strokeGap", "strokeFront", "strokeDx", "strokeDy", "strokeAlpha", "strokeBlur", "bg", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius"];
 const pv = (o, k) => r3((o[k] ?? TEXT_DEFAULTS[k] ?? 0) * 100);
-// h: { fontOptions(cur), tplHtml, size(今の大きさ 0〜1), open(cls) → bool, fontButtons(省略可), sizeLabel }
 export function textSectionsHtml(o, h) {
   const open = h.open || (() => true);
   return sec("main", T("メイン(文字・フォント・色)"), `<label class="fl">${T("文字")}<textarea data-k="text">${esc(o.text)}</textarea></label>
@@ -489,6 +479,7 @@ export function textSectionsHtml(o, h) {
       ${num("wrap", "折り返す幅(%)", pv(o, "wrap"), 0, 200, 1, `title="${esc(T("0 = 折り返さない。画面(画像)の幅に対しての %。枠の左右の □ をドラッグしても変えられます"))}"`)}
       <label class="fl">${T("文字の寄せ")}<select data-k="align">${ALIGNS.map(([v, l]) => `<option value="${v}" ${alignOf(o) === v ? "selected" : ""}>${T(l)}</option>`).join("")}</select></label>`, open("main"))
     + sec("stk", T("縁(ずらすと影)"), `<label class="fl">${T("縁の色")}<input type="color" data-k="stroke" value="${o.stroke || "#000000"}"></label>
+      ${h.swap ? `<button data-ta="swapcol" title="${esc(T("色と不透明度を、文字と縁で入れ替えます"))}">${esc(T("文字の色と縁の色を入れ替える"))}</button>` : ""}
       ${num("strokeWidth", "縁の太さ(%)", pv(o, "strokeWidth"), 0, 50, 1)}
       ${num("strokeGap", "縁を離す(%)", pv(o, "strokeGap"), -100, 100, 1, `title="${esc(T("文字と縁の間をあけます(枠のようになります)。マイナスにすると、縁を文字の内側へ寄せます。文字の大きさに対しての %"))}"`)}
       ${chk("strokeFront", "縁を文字の前に描く(文字の内側にも縁が入る)", !!o.strokeFront)}
@@ -504,7 +495,6 @@ export function textSectionsHtml(o, h) {
       ${num("bgOffX", "ずらす 横(%)", pv(o, "bgOffX"), -300, 300, 5)}${num("bgOffY", "ずらす 縦(%)", pv(o, "bgOffY"), -300, 300, 5)}
       <div class="note">${T("濃さが 0 なら背景は出ません。広さ・ずらすは文字の大きさに対しての %。")}</div>`, open("bgs"));
 }
-// 文字の欄の値を入れる(数・色・文字・フォント)。入れたら true
 export function applyTextField(o, k, el) {
   if (k === "font") { if (el.value) o.font = el.value; else delete o.font; return true; }
   if (k === "text" || el.type === "color" || el.tagName === "SELECT") { o[k] = el.value; return true; }
@@ -524,7 +514,6 @@ export function setTextField(el, o) {
   else if (el.type === "color" || k === "text") el.value = o[k] ?? "";
   else el.value = TEXT_PCT.has(k) ? r3((o[k] ?? TEXT_DEFAULTS[k] ?? 0) * 100) : r3(o[k] ?? 0);
 }
-// 色分けしたまとまりの見た目(scope: "#cca-vedit" など)
 export function sectionCss(scope) {
   return `
 ${scope} details.sec{--sc2:#8a6cff;border:1.5px solid transparent;border-radius:12px;margin-top:8px;
@@ -549,7 +538,10 @@ ${scope} .sec.s-eg{--sc:#7b8cff;--sc2:#3fd0e0;--st:#dde1ff}
 ${scope} .sec.s-mk{--sc:#c77dff;--sc2:#ff6fae;--st:#efdcff}
 ${scope} .sec.s-cl{--sc:#ff9ad5;--sc2:#7b8cff;--st:#ffe0f2}
 ${scope} .sec.s-ol{--sc:#ffb84d;--sc2:#ff6f61;--st:#ffe6c7}
-${scope} button.ib{display:flex;align-items:center;justify-content:center;width:22px;height:22px;padding:0!important;margin:4px 0 2px auto;border-radius:999px!important;font-size:13px!important;line-height:1;background:transparent!important;color:#9fb0c2!important;border:1px solid #4a5566!important;cursor:pointer}
+${scope} button.ib.fi{display:inline-flex!important;margin:-3px 0 4px 6px!important;vertical-align:middle;float:none}
+${scope} .ibox{background:#20252e;border:1px solid #303744;border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.6;color:#d5dbe2;margin:4px 0 6px;font-weight:400}
+${scope} .ibox.hide{display:none!important}
+${scope} button.ib{display:flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;max-width:22px;min-height:22px;box-sizing:border-box;aspect-ratio:1/1;flex:none;padding:0!important;margin:4px 0 2px auto;border-radius:999px!important;font-size:13px!important;line-height:1;background:transparent!important;color:#9fb0c2!important;border:1px solid #4a5566!important;cursor:pointer}
 ${scope} button.ib:hover,${scope} button.ib.on{color:#fff!important;border-color:#3db4a6!important}
 ${scope} .note.nh{display:none!important}
 ${scope} .ibc{position:relative}
@@ -570,8 +562,6 @@ ${scope} .cca-picking,${scope} .cca-picking *{cursor:crosshair!important}
 `;
 }
 
-// ---------------------------------------------------------------- バウンディングボックス
-// sides: "ew"(文字: 左右の辺で折り返し幅)・"all"(画像・動画: 4 辺)・""(角と回転だけ)
 export function bboxHtml(sides = "all") {
   const hs = ["nw", "ne", "sw", "se"];
   if (sides === "ew" || sides === "all") hs.push("e", "w");
@@ -595,8 +585,6 @@ ${scope} .snapg.h{left:0;right:0;height:0;border-top-width:1px}
 ${scope} .bb-rot{position:absolute;left:50%;top:100%;width:22px;height:22px;margin:16px 0 0 -11px;border-radius:50%;background:#4f8bff;color:#fff;font:bold 14px/22px sans-serif;text-align:center;font-style:normal;pointer-events:auto;cursor:grab}
 `;
 }
-// ---------------------------------------------------------------- 枠の吸い付き(スナップ)
-// 画面の px で計算する。rects: 吸い付く先の枠 {x0, y0, x1, y1}(キャンバス・ほかの物)。それぞれの端と真ん中にそろえる
 export const SNAP_PX = 6;
 export function snapLines(rects) {
   const xs = [], ys = [];
@@ -611,14 +599,12 @@ function nearest(vals, lines, thr) {
   }
   return best;
 }
-// 動かす: 動かす前の枠 box を dx・dy だけ動かしたとき、端・真ん中が近い線にそろうよう寄せる
 export function snapMove(box, dx, dy, L, thr = SNAP_PX) {
   const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2;
   const bx = nearest([box.x0 + dx, cx + dx, box.x1 + dx], L.xs, thr);
   const by = nearest([box.y0 + dy, cy + dy, box.y1 + dy], L.ys, thr);
   return { dx: dx + (bx ? bx.d : 0), dy: dy + (by ? by.d : 0), gx: bx ? [bx.at] : [], gy: by ? [by.at] : [] };
 }
-// 真ん中を中心に広げるとき: 半分の長さ half を、端が近い線に来る長さに寄せる(無ければ null)
 export function snapHalf(center, half, lines, thr = SNAP_PX) {
   let best = null;
   for (const at of lines) {
@@ -629,7 +615,6 @@ export function snapHalf(center, half, lines, thr = SNAP_PX) {
   }
   return best;
 }
-// 大きさ(角・辺)の吸い付き。res は bboxDrag の結果、box は動かす前の枠(回していないとき)。寄せた res と線を返す
 export function snapResize(res, box, L, thr = SNAP_PX) {
   const cx = (box.x0 + box.x1) / 2, cy = (box.y0 + box.y1) / 2, hw = (box.x1 - box.x0) / 2, hh = (box.y1 - box.y0) / 2;
   if (res.k != null) {
@@ -641,7 +626,6 @@ export function snapResize(res, box, L, thr = SNAP_PX) {
   if (res.h != null) { const sy = snapHalf(cy, res.h / 2, L.ys, thr); return sy ? { res: { h: sy.half * 2 }, gx: [], gy: [sy.at] } : { res, gx: [], gy: [] }; }
   return { res, gx: [], gy: [] };
 }
-// そろった所の線を出す(host: 線を置く要素。gx・gy は画面の px)。null で消す
 export function showSnapGuides(host, g) {
   if (!host) return;
   for (const el of host.querySelectorAll(":scope > .snapg")) el.remove();
@@ -660,14 +644,11 @@ export function showSnapGuides(host, g) {
     host.appendChild(el);
   }
 }
-// 回した枠の、画面に沿った外側の枠
 export function rotatedBounds(cx, cy, w, h, rot) {
   const a = ((rot || 0) * Math.PI) / 180, c = Math.abs(Math.cos(a)), s = Math.abs(Math.sin(a));
   const hw = (w * c + h * s) / 2, hh = (w * s + h * c) / 2;
   return { x0: cx - hw, y0: cy - hh, x1: cx + hw, y1: cy + hh };
 }
-// ドラッグ: o = { cx, cy(画面の px)・w, h(回す前の枠の px)・rot(度)・handle("move" | 角 | 辺 | "rot")・onMove(res, ev)・onEnd() }
-// res: move → {dx, dy} / 角 → {k}(真ん中を中心に何倍) / e・w → {w} / n・s → {h} / rot → {rot}
 export function bboxDrag(e, o) {
   e.preventDefault();
   e.stopPropagation();
@@ -685,8 +666,6 @@ export function bboxDrag(e, o) {
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
       res = { rot: r3(r) };
     } else {
-      // 大きさ: 反対側の辺(角なら対角の角)を止めて広げる。Alt を押している間は真ん中を止める(res.c = true)。
-      // 止める所が動かないよう、枠の真ん中が動く分(画面の px)を res.dcx・res.dcy で返す(呼ぶ側は位置にこれを足す)。res.handle = 持ち手
       const px = ev.clientX - o.cx, py = ev.clientY - o.cy;
       const lx = px * Math.cos(-th) - py * Math.sin(-th), ly = px * Math.sin(-th) + py * Math.cos(-th);
       const hw = o.w / 2, hh = o.h / 2;

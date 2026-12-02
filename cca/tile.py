@@ -1,23 +1,3 @@
-"""第29版: 複数画像タイル生成 — 生成した画像を横 × 縦に並べ、1 枚(またはページごと)にまとめて保存する。
-
-make(images, opts)
-  images  並べる順の画像 [{filename, subfolder, type} または None(できなかった画像 = 空のマス)]
-  opts
-    cols            1 組の横に並べる数(1〜50。1 組の枚数より多ければその数にする)
-    rows            1 ページの縦の数(paging = "split" のとき。1〜100)
-    paging          "one"(何枚でも 1 枚に入れる)/ "split"(rows 行ごとに次のページ)
-    scale           並べる大きさ(%。10〜100)
-    gap, gap_color  画像の間の余白(px)と色(white / black / transparent / #rrggbb。transparent は PNG だけ)
-    border          外側の枠 {top, right, bottom, left}(px)、border_color(色は余白と同じ)
-    groups          組の数(文字の置き換えの言葉の数。images は組ごとに続けて並べる)。組は横に並べ、group_gap(px)あける
-    labels          組の上に書く言葉(置き換えた言葉)。空なら書かない
-    format          jpg / png / pdf(PDF はページごとに 1 ページ)
-    quality         JPG・PDF の画質(1〜100)
-    png_compress    PNG の圧縮(0〜9。大きいほどファイルは小さく、保存は遅い)
-    name            ファイル名(「CCA_tile」)。保存先は 1 枚目の画像と同じフォルダ(output の中)
-    info            タイルの設定(画面の設定をそのまま)。生成情報と一緒に画像(PNG・JPG・PDF)へ入れ、PNGinfo から戻せるようにする
-戻り値: {"files": [{filename, subfolder, type}], "pages", "width", "height", "format", "count"}
-"""
 import base64
 import io
 import json
@@ -33,8 +13,8 @@ from PIL.PngImagePlugin import PngInfo
 from .i18n import tr
 
 MAX_IMAGES = 400
-MAX_SIDE = 65000          # JPG の上限(65535)より少し小さく
-MAX_PIXELS = 150_000_000  # 1 ページの画素数(メモリを使いすぎないように)
+MAX_SIDE = 65000
+MAX_PIXELS = 150_000_000
 FORMATS = {"jpg": ".jpg", "png": ".png", "pdf": ".pdf"}
 PDF_DPI = 150
 
@@ -48,7 +28,6 @@ def _int(v, lo, hi, d):
 
 
 def color(v, alpha_ok):
-    """色の指定 → RGBA。transparent は PNG のときだけ(ほかの形式は白)"""
     s = str(v or "").strip().lower()
     if s == "transparent":
         return (0, 0, 0, 0) if alpha_ok else (255, 255, 255, 255)
@@ -62,7 +41,6 @@ def color(v, alpha_ok):
 
 
 def image_path(item):
-    """{filename, subfolder, type} → ファイルのパス(output / input / temp の中だけ)。見つからなければ None"""
     if not isinstance(item, dict) or not item.get("filename"):
         return None
     typ = item.get("type") or "output"
@@ -80,7 +58,7 @@ def image_path(item):
 
 def _font(px):
     try:
-        from .videoedit import find_font  # 日本語も書けるフォント(動画編集と同じ探し方)
+        from .videoedit import find_font
         p = find_font()
         if p:
             return ImageFont.truetype(p, px)
@@ -93,14 +71,12 @@ def _font(px):
 
 
 def _wrap(draw, text, font, maxw, max_lines=4):
-    """幅に収まるように折り返す(英語は単語ごと、日本語などは 1 文字ごと)。max_lines(4 行)を超えたら … で切る"""
     words = re.findall(r"\S+\s*|\s+", str(text).strip()) or [""]
     lines, cur = [], ""
     for w in words:
         if draw.textlength(cur + w, font=font) <= maxw or not cur.strip():
             cur += w
             while draw.textlength(cur.rstrip(), font=font) > maxw and len(cur.strip()) > 1:
-                # 1 語で幅を超えるとき(日本語など)は文字で分ける
                 cut = len(cur)
                 while cut > 1 and draw.textlength(cur[:cut], font=font) > maxw:
                     cut -= 1
@@ -128,7 +104,6 @@ def _text_color(bg):
 
 
 def layout(n, opts):
-    """(組の数, 1 組の枚数, 横の数, 全部の行数, 1 ページの行数)。組は文字の置き換えの言葉ごと(無ければ 1 組)"""
     groups = _int(opts.get("groups"), 1, 50, 1)
     per_group = max(1, math.ceil(n / groups))
     cols = min(_int(opts.get("cols"), 1, 50, 3), per_group)
@@ -138,10 +113,6 @@ def layout(n, opts):
 
 
 def compose(images, opts):
-    """並べたページ(RGBA の画像)の一覧。
-    groups > 1 のとき images は組ごとに続けて並べる(1 組目の全部 → 2 組目の全部 …)。
-    1 組の中を横 cols 枚ずつ並べ、組は横に並べる(組の間は group_gap。無ければ余白の 3 倍・24px 以上)。
-    labels は組ごとの見出し(組の上に書く)"""
     n = len(images)
     if not n:
         raise ValueError(tr('まとめる画像がありません'))
@@ -167,15 +138,14 @@ def compose(images, opts):
         try:
             with Image.open(p_) as im:
                 sizes.append((max(1, round(im.width * scale)), max(1, round(im.height * scale))))
-        except Exception:  # noqa: BLE001  読めない画像は空のマス
+        except Exception:  # noqa: BLE001
             sizes.append(None)
     ok = [x for x in sizes if x]
     if not ok:
         raise ValueError(tr('まとめる画像が見つかりませんでした'))
     cw, ch = max(x[0] for x in ok), max(x[1] for x in ok)
-    gw = cols * cw + (cols - 1) * gap  # 1 組の幅
+    gw = cols * cw + (cols - 1) * gap
 
-    # 組の上の言葉(置き換えた言葉)
     labels = [str(x or "") for x in (opts.get("labels") or [])][:groups] if isinstance(opts.get("labels"), list) else []
     band, font, wrapped, line_h, pad = 0, None, [], 0, 0
     if any(x.strip() for x in labels):
@@ -230,7 +200,6 @@ def compose(images, opts):
 
 
 def _flat(page):
-    """透明を白に(JPG・PDF)"""
     if page.mode != "RGBA":
         return page.convert("RGB")
     bg = Image.new("RGB", page.size, (255, 255, 255))
@@ -238,9 +207,7 @@ def _flat(page):
     return bg
 
 
-# ---------------------------------------------------------------- 生成情報(PNGinfo で戻せるように入れる)
 def _source_meta(images):
-    """1 枚目の画像(PNG)に入っている生成情報 {parameters, prompt, workflow}。無ければ空"""
     for x in images:
         p_ = image_path(x)
         if not p_:
@@ -265,7 +232,6 @@ def _tile_json(opts):
 
 
 def build_meta(images, opts):
-    """{parameters, prompt, workflow, tile}。parameters は A1111 の書き方の最後の行に「CCA Tile」(タイルの設定)を足す"""
     m = dict(_source_meta(images))
     tj = _tile_json(opts)
     if m.get("parameters") and tj:
@@ -275,7 +241,6 @@ def build_meta(images, opts):
 
 
 def _exif(text):
-    """JPEG の EXIF UserComment(A1111 と同じ書き方)。EXIF は 64KB までなので、大きいときは UTF-8 にして小さくする"""
     if not text:
         return None
     try:
@@ -286,18 +251,17 @@ def _exif(text):
             b = ex.tobytes()
             if len(b) < 65000:
                 return b
-    except Exception:  # noqa: BLE001  入れられなくても保存は続ける
+    except Exception:  # noqa: BLE001
         pass
     return None
 
 
 def _tool_version():
-    from .pnginfo import TOOL_VERSION  # 生成情報に入れるものと同じ版
+    from .pnginfo import TOOL_VERSION
     return TOOL_VERSION
 
 
 def _pdf_keywords(text):
-    """PDF の Keywords に ASCII だけで入れる(PNGinfo が読める): \"CCA1:\" + base64(zlib(JSON))"""
     if not text:
         return None
     raw = json.dumps({"parameters": text}, ensure_ascii=False).encode("utf-8")
@@ -305,7 +269,6 @@ def _pdf_keywords(text):
 
 
 def thumb(page, side=640):
-    """PDF の 1 ページ目の小さな絵(結果の一覧に出す)。data URL"""
     im = _flat(page)
     im.thumbnail((side, side), Image.LANCZOS)
     buf = io.BytesIO()
@@ -345,7 +308,7 @@ def save(pages, images, opts):
             path = os.path.join(folder, file)
             if fmt == "png":
                 if p.getextrema()[3][0] == 255:
-                    p = p.convert("RGB")  # 透明な所が無ければ RGB で(小さくなる)
+                    p = p.convert("RGB")
                 pi = PngInfo()
                 for k in ("parameters", "prompt", "workflow"):
                     if meta.get(k):
@@ -369,5 +332,5 @@ def make(images, opts):
     fmt = opts.get("format") if opts.get("format") in FORMATS else "jpg"
     res = {"files": files, "pages": len(pages), "width": pages[0].width, "height": pages[0].height, "format": fmt, "count": len(images)}
     if fmt == "pdf":
-        res["thumb"] = thumb(pages[0])  # 結果の一覧(ギャラリー)に出す 1 ページ目の絵
+        res["thumb"] = thumb(pages[0])
     return res

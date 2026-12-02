@@ -1,13 +1,3 @@
-"""CCA Generator のノード。
-
-- CCAGeneratorPanel  : ワークフロー上の操作パネル(全項目を持つ)。
-- CCAGen*(内部ノード): キュー投入時に split.py がパネルを役割ごとに分割して置き換える先。
-  役割ごとに分けることで ComfyUI のキャッシュが効き、Seed だけ変えたときにモデルの読み直しや
-  プロンプトのエンコードが走らない(VRAM の少ない PC 向け)。
-- CCAGeneratorRoutes : route 番号 → ROUTE_COUNT 個の BOOLEAN(Flow Selector の置き換え)。
-
-ローダー類はコアノード(UNETLoader など)をそのまま呼ぶので、読み込み動作は元のノードと同じ。
-"""
 import hashlib
 import json
 import math
@@ -41,9 +31,6 @@ CATEGORY = "cca_generator"
 INTERNAL_CATEGORY = "cca_generator/internal"
 
 
-# ---------------------------------------------------------------------------
-# 選択肢
-# ---------------------------------------------------------------------------
 def _files(folder):
     try:
         return list(folder_paths.get_filename_list(folder))
@@ -52,7 +39,6 @@ def _files(folder):
 
 
 def _opts(spec, fallback):
-    """INPUT_TYPES のコンボ定義(旧: [..] / 新: ("COMBO", {"options": [..]}))から選択肢を取り出す。"""
     try:
         head = spec[0]
         if isinstance(head, (list, tuple)):
@@ -73,24 +59,22 @@ def _core_combo(node_name, key, fallback, section="required"):
 
 
 def _image_files():
-    """画像の選択肢: output フォルダの画像と、設定で追加したフォルダの画像(input と「最近入れた画像」は出さない)。ギャラリーの分はパネル側で先頭に足す"""
     out = []
     try:
         from . import media_dirs
         if media_dirs.shows("images", "output"):
             d = folder_paths.get_output_directory()
             out += [f"{n} [output]" for n in media_dirs._scan(d, "images")]
-        out += [f for f in media_dirs.list_images() if f not in out]  # 設定の「画像を読み込む場所」で追加したフォルダ
+        out += [f for f in media_dirs.list_images() if f not in out]
     except Exception:
         pass
     return out
 
 
-SN_CORE_PREFIX = "Core | "  # 「Core | ファイル名」= models/checkpoints の SenseNova(Comfy-Org 版)を ComfyUI 本体のノードで使う(自己修正は公式と同じ)
+SN_CORE_PREFIX = "Core | "
 
 
 class SNCore:
-    """ComfyUI 本体のノードで動かす SenseNova-U1.6 の部品(MODEL・CLIP・VAE)。処理ノード CCASenseNova が受け取る"""
 
     def __init__(self, model, clip, vae):
         self.model, self.clip, self.vae = model, clip, vae
@@ -108,9 +92,6 @@ def _sn_keep_loras(u1, loras):
 
 
 def sn_core_from_handle(u1):
-    """追加ノード方式で読み込んだモデルのまま自己修正を頼まれたとき: 追加ノード側の自己修正(interleave_gen)は
-    ライブラリの不具合で画像を作れないので、models/checkpoints にある SenseNova(Comfy-Org 版)を使い、
-    公式ワークフローと同じ方式にする。無ければ None"""
     cks = [f for f in _sn_core_files() if "sensenova" in f.lower()]
     if not cks:
         return None
@@ -118,7 +99,7 @@ def sn_core_from_handle(u1):
     have = set(_files("loras"))
     for l in getattr(u1, "_cca_sn_loras", None) or []:
         name = l["name"]
-        if name not in have:  # 追加ノード用の名前(SenseNova-U1.6-8B-MoT-LoRA-8step-v1.0)は本体用のファイルに読み替える
+        if name not in have:
             name = "sensenova_u1.6_8b_mot_8step_lora_bf16.safetensors" if "8step" in name and "sensenova_u1.6_8b_mot_8step_lora_bf16.safetensors" in have else name
         loras.append((name, float(l["strength"])))
     key = (cks[0], tuple(loras))
@@ -138,7 +119,6 @@ def sn_core_from_handle(u1):
 
 
 def _sn_load_ckpt(ckpt, mt):
-    """models/checkpoints のファイルは CheckpointLoaderSimple、models/diffusion_models に入れたファイルは同じ読み込み(フルパス)"""
     if ckpt in _files("checkpoints"):
         return _call("CheckpointLoaderSimple", ckpt_name=ckpt)[:3]
     _require_file(ckpt, "diffusion_models", LABELS["unet_name"], mt)
@@ -150,14 +130,13 @@ def _sn_load_ckpt(ckpt, mt):
 
 
 def _load_sn_core(model_type, info, p, ckpt):
-    """公式ワークフロー(CheckpointLoaderSimple → LoraLoaderModelOnly)と同じ読み込み"""
     mt = info["name"]
     model, clip, vae = _sn_load_ckpt(ckpt, mt)
     loras = _active_loras(p.get("loras"))
     if info["is_turbo"]:
         have = set(_files("loras"))
         name = p.get("turbo_lora_name")
-        if name not in have:  # 本体用の名前(Comfy-Org/SenseNova-U1)も探す
+        if name not in have:
             name = next((n for n in ("sensenova_u1.6_8b_mot_8step_lora_bf16.safetensors",) if n in have), name)
         _require_file(name, "loras", LABELS["turbo_lora_name"], mt, field="turbo_lora_name")
         loras = loras + [{"name": name, "strength": p["turbo_lora_strength"]}]
@@ -170,8 +149,6 @@ def _load_sn_core(model_type, info, p, ckpt):
 
 
 def _sn_core_files():
-    """他のモデルと同じ一覧: モデルフォルダの設定で足した場所も含む checkpoints と diffusion_models の全ファイル(名前では絞らない)。
-    自動で選ぶときだけ、SenseNova らしい名前・int8 を先にする"""
     fs = list(dict.fromkeys(list(_files("checkpoints")) + list(_files("diffusion_models"))))
     return sorted(fs, key=lambda f: (not re.search(r"sensenova", f.lower()), "int8" not in f.lower(), f))
 
@@ -182,7 +159,7 @@ def _sn_models():
     out = [SN_DEFAULT] + SN_LIGHT
     try:
         from . import hf_fetch
-        local = hf_fetch.folder_models()  # モデルフォルダの設定で足した場所の GGUF
+        local = hf_fetch.folder_models()
     except Exception:  # noqa: BLE001
         local = []
     for v in list(vals) + local + [SN_CORE_PREFIX + f for f in sorted(_sn_core_files())]:
@@ -199,16 +176,12 @@ def choice_lists():
         clips=[NONE] + _files("text_encoders"),
         vaes=[NONE] + vaes,
         loras=[NONE] + _files("loras"),
-        # Edit LoRA は models/loras に加えて models/model_patches(MOSS Edit の配布形式の置き場所)も探す
         edit_loras=[NONE] + _files("loras") + [f for f in _files("model_patches")
                                                if f.lower().endswith(".safetensors") and f not in _files("loras")],
         upscalers=list(HIRES_METHODS) + _files("upscale_models"),
-        # LTX-2.5 の潜在アップスケーラー(models/latent_upscale_models)
         latent_upscalers=[NONE] + _files("latent_upscale_models"),
         bg_models=_files("background_removal"),
-        # TRELLIS.2 の画像エンコーダー(DINOv3)
         clip_visions=[NONE] + _files("clip_vision"),
-        # SenseNova-U1.6: 追加ノードの読み込み方で選べるモデル(入っていなければ U1.6 だけ)
         sn_models=_sn_models(),
         inpaint_models=_files("inpaint"),
         images=[NONE] + _image_files(),
@@ -218,14 +191,11 @@ def choice_lists():
     )
 
 
-# ---------------------------------------------------------------------------
-# コアノードの呼び出し
-# ---------------------------------------------------------------------------
 def _call(node_name, **kwargs):
     cls = comfy_nodes.NODE_CLASS_MAPPINGS[node_name]
     inst = cls()
     result = getattr(inst, cls.FUNCTION)(**kwargs)
-    if hasattr(result, "result"):  # V3 ノードの NodeOutput
+    if hasattr(result, "result"):
         result = result.result
     return result
 
@@ -241,19 +211,23 @@ FOLDER_LABEL = {
     "clip_vision": "models/clip_vision", "background_removal": "models/background_removal",
 }
 
-# 追加ノードが必要な種別の案内(Kandinsky 6)
 NODE_INSTALL_HELP = {
     "Kandinsky6Sampler": (
         "Kandinsky 6 を使うには追加ノード「kandinsky6」が必要です。\n"
         "ComfyUI Manager の「Custom Nodes Manager」で kandinsky6(作者 kandinskylab)を検索してインストールし、"
         "ComfyUI を再起動してください。"),
+    "PrismNativeSampler": (
+        "Prism-T8 を使うには追加ノード「Comfyui-Prism-T8」(作者 T8mars)が必要です。\n"
+        "ComfyUI Manager の検索には出ないことがあるので、パネルの ⚠ の「入れ方を見る」にある「手で入れる」の手順で入れ、"
+        "ComfyUI を再起動してください。NVIDIA の GPU(CUDA)が必要です。"),
     "SenseNovaU1ModelLoader": (
         "SenseNova-U1.6 を使うには追加ノード「ComfyUI-SenseNova-U1」(作者 OpenSenseNova)が必要です。\n"
         "ComfyUI Manager の「Custom Nodes Manager」で ComfyUI-SenseNova-U1 を検索してインストールし、ComfyUI を再起動してください。"
         "モデルは初めて使うときに自動でダウンロードされます。"),
+    "UnlimitedSVG_ImageToSVG": (
+        'Unlimited-SVG を使うには追加ノード「ComfyUI-UnlimitedSVG」(作者 Nynxz)が必要です。\nComfyUI Manager の「Custom Nodes Manager」で ComfyUI-UnlimitedSVG を検索してインストールし、ComfyUI を再起動してください。モデル unlimited_svg_bf16.safetensors は models/text_encoders に入れます。'),
     "Trellis2Conditioning": (
         "TRELLIS.2 は ComfyUI 本体のノードを使います。ComfyUI を新しい版に更新してください。"),
-    # 第42版: 声・音楽
     "AILab_Qwen3TTSCustomVoice": (
         "Qwen3-TTS を使うには追加ノード「ComfyUI-QwenTTS」(作者 1038lab)が必要です。\n"
         "ComfyUI Manager の「Custom Nodes Manager」で ComfyUI-QwenTTS を検索してインストールし、ComfyUI を再起動してください。"
@@ -273,11 +247,9 @@ NODE_INSTALL_HELP = {
 
 
 def find_node(name):
-    """ComfyUI に登録されたノードのクラス(無ければ None)"""
     return comfy_nodes.NODE_CLASS_MAPPINGS.get(name) if name else None
 
 
-# 同じ役目の、追加ノードの古い版のノード(SenseNova: 0.2.0 までは Local Loader だけ)
 NODE_ALIASES = {"SenseNovaU1ModelLoader": ("SenseNovaU1LocalLoader",)}
 
 
@@ -286,8 +258,6 @@ def node_installed(node_name):
 
 
 def call_node(name, **vals):
-    """V3 ノードを、ノードの既定値に渡したい値を重ねて実行する(追加ノードの版で入力が違っても動くように)。
-    ノードに無い入力は渡さない"""
     import inspect
     cls = find_node(name)
     if cls is None:
@@ -315,14 +285,19 @@ def call_node(name, **vals):
 
 
 def missing_node_text(need):
-    """追加ノードが無いときの案内。フォルダはあるのに使えないときは、そのことも書く"""
     text = tr(NODE_INSTALL_HELP.get(need) or "追加ノード {need} が必要です。", need=need)
     try:
         from .addons import ADDONS
         folder = (ADDONS.get(need) or {}).get("folder")
         found = [os.path.join(d, n) for d in folder_paths.get_folder_paths("custom_nodes") if os.path.isdir(d)
                  for n in os.listdir(d) if folder and n.lower() == folder.lower()]
-        if found:
+        from .addons import clone_cmd, core_ready, core_update_cmd
+        if not found and clone_cmd(need):
+            # the command with the real place of this ComfyUI (the same command as in "How to install")
+            text += "\n" + tr('入れるときは、コマンドプロンプト(ターミナル)で次を実行し、ComfyUI を再起動してください。\n{cmd}', cmd=clone_cmd(need))
+        elif found and (ADDONS.get(need) or {}).get("core") and not core_ready(need):
+            text = tr('追加ノードのフォルダはありますが({path})、ComfyUI が古いため読み込めていません(この追加ノードは新しい ComfyUI の機能を使います)。ComfyUI を止めて、コマンドプロンプト(ターミナル)で次を実行し、ComfyUI を最新にしてから起動し直してください(StabilityMatrix で入れたときは、ComfyUI のカードの更新ボタンで更新します)。\n{cmd}', path=found[0], cmd=core_update_cmd())
+        elif found:
             text = tr("追加ノードのフォルダはありますが({path})、ノード {need} を読み込めていません。"
                       "ComfyUI の起動ログで、このフォルダの行とその前後に出ている警告・エラーを確かめてください"
                       "(追加ノードが使うパッケージが足りないと、こうなります)。", path=found[0], need=need)
@@ -351,13 +326,13 @@ def _require_file(name, folder, label, model_type, field=None):
     if not _on(name):
         raise ValueError(tr('[{model_type}] {label} が未選択です。パネルでファイルを選んでください。', model_type=model_type, label=tr(label)))
     if folder == "vae" and name in _core_combo("VAELoader", "vae_name", []):
-        return  # pixel_space / taesd など
+        return
     if folder_paths.get_full_path(folder, name) is None:
         try:
             where = "\n".join("  " + d for d in folder_paths.get_folder_paths(folder))
         except Exception:
             where = "  ComfyUI/" + FOLDER_LABEL.get(folder, folder)
-        try:  # パネルの「入れる場所」と同じ一覧(追加したフォルダ・ファイルの数つき)
+        try:
             from . import model_dirs
             ps = (model_dirs.info().get(folder) or {}).get("paths") or []
             if ps:
@@ -370,17 +345,13 @@ def _require_file(name, folder, label, model_type, field=None):
     check_not_broken(name, folder_paths.get_full_path(folder, name), label, model_type)
 
 
-# 配布元のファイル自体が途中までしか入っていないもの → 同じ配布ページにある、代わりに使うファイル
 KNOWN_BROKEN = {
-    # fal/flux-2-klein-4B-object-remove-lora: 中身の見出しは 76,039,072 バイト分あるのに、ファイルは 58,441,728 バイト
     "flux-object-remove-lora.safetensors": "kDEkt5q7tDLKOpQJIVMPx_pytorch_lora_weights_comfy_converted.safetensors",
 }
 _problem_cache = {}
 
 
 def file_problem(path):
-    """.safetensors が途中で切れている・見出しが読めないとき {"size": 実際のバイト数, "need": 本来のバイト数 or None}。
-    問題が無い・調べられない(.safetensors 以外など)ときは None。見出し(先頭の数 KB〜数 MB)だけを読む"""
     if not path or not str(path).lower().endswith(".safetensors"):
         return None
     try:
@@ -455,8 +426,6 @@ def _read_lora(path):
 
 
 def _moss_edit_patch_to_lora(sd, meta):
-    """MOSS Edit の配布形式(adapter_config 埋め込み・キーが <target>.lora_A)を ComfyUI の LoRA 形式に変換する。
-    ComfyUI-Moss-Image-Edit(Chenkin-x)と同じ変換。この形式は標準の LoRA ローダーでは 1 つも当たらない。"""
     try:
         cfg = json.loads(meta.get("adapter_config", "{}"))
     except Exception:
@@ -475,13 +444,10 @@ def _moss_edit_patch_to_lora(sd, meta):
 
 
 def lora_format(name, folders=("loras",)):
-    """"moss-edit"(chinoll 版の配布形式そのまま)/ "chinoll"(chinoll 版を ComfyUI 用に変換したもの・公式 rank64)
-    / "ai-toolkit"(MOSS-Image-Edit-HQ の armV3・armV5・armV7 など)/ "standard" / None(見つからない)"""
     return lora_format_info(name, folders)[0]
 
 
 def lora_format_info(name, folders=("loras",)):
-    """(形式, 判定の理由)"""
     path = _lora_path(name, folders) if _on(name) else None
     if not path:
         return None, "ファイルが見つかりません"
@@ -499,8 +465,6 @@ def lora_format_info(name, folders=("loras",)):
     except Exception:
         packed = False
     if packed and hq:
-        # HQ リポジトリ直下の armV*-moss-edit-lora は chinoll 形式に詰め直したもの。学習は ai-toolkit(参照画像を
-        # テキストエンコーダーにも見せる)なので ai-toolkit で読む(ComfyUI-Moss-Image-Edit-Native の検証でも HQ は画像なしだと失敗する)
         return "ai-toolkit-packed", "MOSS-Image-Edit-HQ を chinoll 形式に詰め直したファイル。学習は ai-toolkit なので ai-toolkit で読みます"
     if packed:
         return "moss-edit", "chinoll 版の配布形式(adapter_config)"
@@ -515,7 +479,6 @@ def lora_format_info(name, folders=("loras",)):
 
 def apply_lora(model, clip, name, strength_model, strength_clip, label, model_type,
                folders=("loras",)):
-    """LoRA を掛ける。1 つも当たらない(モデルと LoRA の種類が合わない・形式が違う)ときはエラーにする。"""
     strength_model = float(strength_model)
     strength_clip = float(strength_clip) if clip is not None else 0.0
     if not _on(name) or (strength_model == 0.0 and strength_clip == 0.0):
@@ -555,7 +518,6 @@ def _lora_only(model, name, strength, label, model_type, folders=("loras",)):
 
 
 def parse_loras(value):
-    """LoRA 一覧(JSON 文字列)を [{"name","strength","clip","target","on"}] に整える。"""
     if isinstance(value, list):
         items = value
     else:
@@ -598,8 +560,6 @@ def _type_info(model_type, task):
     return info
 
 
-# SenseNova の追加ノードが使うパッケージ sensenova-u1(公式ノードの requirements.txt と同じ版)と、それが使うライブラリ。
-# torch・torchvision・pillow などは ComfyUI のものをそのまま使う(sensenova-u1 の指定どおりに入れると torch が入れ替わるため)
 SN_PKG = "sensenova-u1 @ https://github.com/OpenSenseNova/SenseNova-U1/archive/refs/tags/comfyui-v0.3.0.tar.gz"
 SN_DEPS = {"accelerate": "accelerate>=1.1,<2", "sentencepiece": "sentencepiece", "httpx": "httpx>=0.27,<1",
            "safetensors": "safetensors>=0.4.3,<1", "huggingface_hub": "huggingface-hub>=0.34,<2"}
@@ -615,8 +575,6 @@ def _ver(name):
 
 
 def sn_pe_clip_for(name, task):
-    """PE のテキストエンコーダーは、テキスト→画像用(pe_t2i)と画像→画像用(pe_i2i)の 2 つ。選んだ方がタスクと違い、
-    もう一方のファイルが入っているときは、タスクに合う方を使う(欄は 1 つのまま)"""
     name = str(name or "")
     want, other = ("pe_i2i", "pe_t2i") if task == "I2I" else ("pe_t2i", "pe_i2i")
     if other in name:
@@ -627,16 +585,15 @@ def sn_pe_clip_for(name, task):
 
 
 def _sn_passes(u1, p):
-    """自己修正の最大回数(0〜5)を、読み込んだモデルに持たせる(処理ノード CCASenseNova が読む)"""
     try:
         n = max(0, min(5, int(p.get("sn_passes") or 0)))
     except (TypeError, ValueError):
         n = 0
     try:
         setattr(u1, "_cca_sn_passes", n)
-    except Exception:  # noqa: BLE001  付けられなければ自己修正なし
+    except Exception:  # noqa: BLE001
         pass
-    pe = None  # PE(テキストエンコーダーでプロンプトを書き直す)。ON のときだけテキストエンコーダーの名前を持たせる
+    pe = None
     if p.get("sn_pe"):
         mt = p.get("model_type")
         name = sn_pe_clip_for(p.get("clip_name"), p.get("task"))
@@ -649,7 +606,6 @@ def _sn_passes(u1, p):
 
 
 def _sn_pkg():
-    """入っている追加ノードの requirements.txt に書かれた sensenova-u1(追加ノードの版に合うもの)"""
     import inspect
     try:
         cls = find_node("SenseNovaU1ModelLoader") or find_node("SenseNovaU1LocalLoader")
@@ -664,13 +620,11 @@ def _sn_pkg():
 
 
 def _sn_ready(model_type, gguf):
-    """SenseNova の追加ノードが使うパッケージを、実際に読み込んで確かめる(公式ノードはどの失敗も「パッケージが必要」としか出さないため)。
-    足りないものは、この ComfyUI に入れるコマンドを出す(torch などは入れ替えない)"""
     import importlib
     import importlib.util
     from . import addons
     if os.environ.get("SENSENOVA_U1_SRC"):
-        return  # 開発用に元のソースを使う設定(追加ノードに任せる)
+        return
     py = addons._q(addons.environment()["python"])
     head = tr("[{model_type}] 追加ノード ComfyUI-SenseNova-U1 が使うパッケージが足りません。"
               "ComfyUI を止めてから、次のコマンドで入れて、ComfyUI を起動し直してください(torch などは今のまま変わりません):",
@@ -680,7 +634,6 @@ def _sn_ready(model_type, gguf):
         cmds.append(f'{py} -m pip install --no-deps "{_sn_pkg()}"')
     deps = [spec for mod, spec in SN_DEPS.items() if importlib.util.find_spec(mod) is None]
     tv, torch_v = _ver("transformers"), _ver("torch") or (0,)
-    # transformers 5 は torch 2.10 以降を前提にしている所がある(古い torch では読めない)ので、torch に合わせる
     tf_spec = "transformers>=4.57.1,<6" if torch_v >= (2, 10) else "transformers>=4.57.1,<5"
     if tv is None or tv < (4, 57, 1):
         deps.append(tf_spec)
@@ -690,7 +643,6 @@ def _sn_ready(model_type, gguf):
         cmds.append(f"{py} -m pip install " + " ".join(f'"{d}"' for d in deps))
     if cmds:
         raise ValueError(head + "\n" + "\n".join(cmds))
-    # そろっているのに読めないとき: 本当の理由を出す
     try:
         for m in ("sensenova_u1", "sensenova_u1.utils", "sensenova_u1.models.neo_unify.utils"):
             importlib.import_module(m)
@@ -698,7 +650,6 @@ def _sn_ready(model_type, gguf):
         miss = (getattr(e, "name", "") or "").split(".")[0] if isinstance(e, ModuleNotFoundError) else ""
         if miss:
             raise ValueError(head + "\n" + f"{py} -m pip install {PIP_NAMES.get(miss, miss)}") from e
-        # torch に無いものを読みに行って失敗した: 原因のライブラリを探し、今の torch に合う版を入れるコマンドを出す
         pkg = ""
         try:
             import traceback
@@ -737,18 +688,10 @@ def _sn_ready(model_type, gguf):
                                 model_type=model_type, cmd=f'{py} -m pip install --no-deps --force-reinstall "{_sn_pkg()}"'))
 
 
-_VRAM_BASE = {}  # ComfyUI 側の元の設定(「自動」で戻す用)
+_VRAM_BASE = {}
 
 
 def apply_vram_mode(mode):
-    """SenseNova-U1.6 以外のモデル用: VRAM の補い方を ComfyUI のメモリ管理に反映する。
-    (SenseNova-U1.6 は追加ノード自身の local_pipeline が層の転送を行うので、下の _sn_vram_kw で追加ノードに渡す)
-    自動     : ComfyUI の起動時の設定のまま
-    full     : モデル全体を GPU に置く
-    fast     : 載る分は GPU に置き、足りない層だけ CPU から非同期で送る
-    balanced : GPU に余裕を残し、層の転送と計算を並行して進める
-    low      : GPU の使用量を最小にし、層を同期転送で順に送る(いちばん遅いがいちばん省メモリ)
-    ComfyUI のバージョンで項目が無いときは、その部分だけ何もしない。"""
     try:
         import comfy.model_management as mm
     except Exception:  # noqa: BLE001
@@ -771,7 +714,7 @@ def apply_vram_mode(mode):
     for k, v in (("vram_state", state), ("NUM_STREAMS", streams), ("EXTRA_RESERVED_VRAM", reserve)):
         if v is not None and hasattr(mm, k):
             setattr(mm, k, v)
-    if base.get("last", VRAM_AUTO) != mode:  # 設定が変わったときだけ、読み込み済みのモデルを置き直す
+    if base.get("last", VRAM_AUTO) != mode:
         base["last"] = mode
         try:
             mm.unload_all_models()
@@ -779,17 +722,12 @@ def apply_vram_mode(mode):
             pass
 
 
-# NOTICE (Apache-2.0 §4): 下の VRAM モードの扱いは、OpenSenseNova/ComfyUI-SenseNova-U1 の local_pipeline.py の vram_mode(Apache-2.0。LICENSE-SenseNova-U1)の仕様に合わせて書いたものです(変更あり)。
+# NOTICE (Apache-2.0 §4): The VRAM mode handling below follows vram_mode in local_pipeline.py of
+# OpenSenseNova/ComfyUI-SenseNova-U1 (Apache-2.0, see LICENSE-SenseNova-U1). Modified.
 SN_VRAM_MODES = (VRAM_FULL, VRAM_FAST, VRAM_BALANCED, VRAM_LOW)
 
 
 def _sn_vram_kw(node_name, p):
-    """SenseNova-U1.6 の読み込みノードの vram_mode(追加ノードの local_pipeline と同じ 4 つ)に渡す値。
-    full     : 全モデルを GPU に置く(offload なし)
-    fast     : 非同期転送で速度重視(層を先読みして転送。生成に使う層は予算内で GPU に残す)
-    balanced : 転送と計算を並行(非同期で先読み)
-    low      : 同期転送で VRAM 使用量を抑える(いちばん遅い)
-    「自動」のときは何も渡さず、追加ノードの既定のままにする。追加ノードの版に vram_mode が無い・値が違うときも渡さない"""
     mode = str(p.get("vram_mode") or VRAM_AUTO)
     if mode not in SN_VRAM_MODES:
         return {}
@@ -803,7 +741,7 @@ def _sn_vram_kw(node_name, p):
             return {}
         if spec is None and "vram_mode" not in ((find_node(node_name).INPUT_TYPES().get("optional")) or {}):
             return {}
-    except Exception:  # noqa: BLE001  調べられないときは、そのまま渡す(ノードに無い入力は call_node が捨てる)
+    except Exception:  # noqa: BLE001
         pass
     print(f"[CCA Generator] SenseNova-U1.6 の VRAM モード: {mode}")
     return {"vram_mode": mode}
@@ -812,7 +750,7 @@ def _sn_vram_kw(node_name, p):
 def load_models(model_type, task, p):
     """(model, model_low, clip, vae, audio_vae)"""
     info = _type_info(model_type, task)
-    if info["loader"] != "sn" or str(p.get("unet_name") or "").startswith(SN_CORE_PREFIX):  # SenseNova(追加ノード方式)は追加ノード自身が VRAM を扱う。ComfyUI のメモリ管理は触らない
+    if info["loader"] != "sn" or str(p.get("unet_name") or "").startswith(SN_CORE_PREFIX):
         apply_vram_mode(p.get("vram_mode") or VRAM_AUTO)
     mt = info["name"]
     loader = info["loader"]
@@ -821,9 +759,6 @@ def load_models(model_type, task, p):
         return _load_sn_core(model_type, info, p, str(p["unet_name"])[len(SN_CORE_PREFIX):].strip())
 
     if loader == "sn":
-        # SenseNova-U1.6: 追加ノードの読み込み方(モデルの名前は、その選択肢のまま渡す)。
-        # 追加ノードが読み込める LoRA は 1 つだけ(Turbo は Turbo LoRA = 8 ステップの LoRA)。GGUF は LoRA を読めない。
-        # 読めない組み合わせは、models/checkpoints に Comfy-Org 版があればそちら(Core)で読み込む(LoRA はいくつでも・GGUF 選択時も使える)
         loras = _active_loras(p.get("loras"))
         n_loras = len(loras) + (1 if info["is_turbo"] else 0)
         if n_loras and (n_loras > 1 or str(p["unet_name"]).lower().endswith(".gguf")):
@@ -841,9 +776,8 @@ def load_models(model_type, task, p):
         from . import hf_fetch
         weights = hf_fetch.link_folder(str(p["unet_name"]))
         gguf = weights.lower().endswith(".gguf")
-        from . import hf_fetch  # 「HF | …」は先にダウンロード(進み具合をパネルに出す)
+        from . import hf_fetch
         if find_node("SenseNovaU1ModelLoader") is None:
-            # 追加ノード 0.2.0 まで: 古い読み込みノード(Hugging Face の名前か、手で入れたフォルダ。LoRA・GGUF は読めない)
             local = weights.startswith(hf_fetch.LOCAL_PREFIX)
             path = os.path.join(hf_fetch.sensenova_dir(), weights[len(hf_fetch.LOCAL_PREFIX):].strip()) if local else ""
             what = ("Turbo(8 ステップの LoRA)" if info["is_turbo"] else "LoRA") if loras else "GGUF の版" if gguf else \
@@ -866,6 +800,9 @@ def load_models(model_type, task, p):
         _sn_passes(u1, p)
         _sn_keep_loras(u1, loras)
         return u1, u1, None, None, None
+
+    if loader == "prism":
+        return _load_prism(mt, p)
 
     if loader == "ckpt":
         _require_file(p["ckpt_name"], "checkpoints", LABELS["ckpt_name"], mt, field="ckpt_name")
@@ -894,7 +831,6 @@ def load_models(model_type, task, p):
         _require_file(l["name"], "loras", f"LoRA {i}", mt)
 
     if loader == "k6":
-        # Kandinsky 6: Qwen2.5-VL + CLIP-L(種類 kandinsky5)。音声 VAE は追加ノードの読み込み方で
         clip = _call("DualCLIPLoader", clip_name1=p["clip_name"], clip_name2=p["clip_name_2"],
                      type="kandinsky5", device=p["clip_device"])[0]
     else:
@@ -922,7 +858,6 @@ def load_models(model_type, task, p):
         return high, low, clip, vae, audio_vae
 
     model = _call("UNETLoader", unet_name=p["unet_name"], weight_dtype=p["unet_dtype"])[0]
-    # 元のワークフローと同じ順序: UNet → Turbo LoRA → LoRA → (MOSS I2I のみ) Edit LoRA
     if info["is_turbo"]:
         model = _lora_only(model, p["turbo_lora_name"], p["turbo_lora_strength"],
                            LABELS["turbo_lora_name"], mt)
@@ -936,16 +871,129 @@ def load_models(model_type, task, p):
     return model, model, clip, vae, audio_vae
 
 
+class PrismBundle:
+    """Prism-T8 の部品一式(追加ノード Comfyui-Prism-T8 のパイプライン)と、VRAM の補い方。accel は Turbo(FreeVideo)の設定"""
+
+    def __init__(self, pipeline, offload="block", tiling=False, accel=None):
+        self.pipeline, self.offload, self.tiling, self.accel = pipeline, offload, tiling, accel
+
+
+PRISM_QUALITIES = ("High", "Standard", "Light", "Max")
+
+
+def _prism_budget(p):
+    """Turbo の GPU / パソコンのメモリの上限(GiB)。0 は自動: GPU は全体の 3/4、パソコンのメモリは空きの 6 割"""
+    gpu, cpu = float(p.get("gpu_gb") or 0), float(p.get("cpu_gb") or 0)
+    if gpu <= 0:
+        try:
+            gpu = torch.cuda.mem_get_info()[1] / 2 ** 30 * 0.75
+        except Exception:  # noqa: BLE001
+            gpu = 18.0
+    if cpu <= 0:
+        try:
+            import psutil
+            cpu = psutil.virtual_memory().available / 2 ** 30 * 0.6
+        except Exception:  # noqa: BLE001
+            cpu = 20.0
+    return min(192.0, max(4.0, round(gpu * 2) / 2)), min(512.0, max(8.0, float(round(cpu))))
+
+
+# 映像の High-Noise のファイル名から、同じ組のほかのファイル名を作る(prism_alpha_video_dit_… → prism_alpha_audio_dit_… など)
+PRISM_SIBLINGS = (("video_dit_2", "PrismLowNoiseDiTLoader", "映像の Low-Noise"),
+                  ("audio_dit", "PrismAudioDiTLoader", "音声"),
+                  ("dual_tower_bridge", "PrismBridgeLoader", "映像と音声のつなぎ"))
+# VRAM の補い方 → 追加ノードの offload(block: 少しずつ GPU に載せる / cpu: 文字と VAE を CPU に置く / none: すべて GPU)
+PRISM_OFFLOAD = {VRAM_FULL: ("none", False), VRAM_FAST: ("cpu", False), VRAM_BALANCED: ("block", False),
+                 VRAM_LOW: ("block", True)}
+
+
+def _prism_sibling(main, token, label, model_type):
+    rel = str(main).replace("\\", "/")
+    d, b = (rel.rsplit("/", 1) if "/" in rel else ("", rel))
+    if "video_dit" not in b or "video_dit_2" in b:
+        raise ValueError(tr("[{model_type}] 「{field}」には、映像の High-Noise のファイル(名前に video_dit が入り、video_dit_2 ではないもの。"
+                            "例: prism_alpha_video_dit_int8_convrot.safetensors)を選んでください。",
+                            model_type=model_type, field=tr(LABELS["unet_name"])))
+    want = b.replace("video_dit", token, 1)
+    names = [n for n in folder_paths.get_filename_list("diffusion_models")]
+    hit = next((n for n in names if n.replace("\\", "/") == (f"{d}/{want}" if d else want)), None) or next(
+        (n for n in names if n.replace("\\", "/").rsplit("/", 1)[-1] == want), None)
+    if not hit:
+        raise ValueError(tr("[{model_type}] Prism-T8 の「{part}」のファイル {name} が見つかりません。"
+                            "Prism-T8 は 7 つのファイルを同じ組でそろえて使います。{name} を {folder} に置いてください"
+                            "(t8star/Prism-Comfy で配布されています)。", model_type=model_type, part=tr(label), name=want,
+                            folder=FOLDER_LABEL["diffusion_models"]) + _guide_text(model_type, "unet_name"))
+    return hit
+
+
+def _load_prism(model_type, p):
+    require_node(model_type)
+    _require_file(p["unet_name"], "diffusion_models", LABELS["unet_name"], model_type, field="unet_name")
+    _require_file(p["clip_name"], "text_encoders", LABELS["clip_name"], model_type, field="clip_name")
+    _require_file(p["vae_name"], "vae", LABELS["vae_name"], model_type, field="vae_name")
+    _require_file(p["audio_vae_name"], "vae", LABELS["audio_vae_name"], model_type, field="audio_vae_name")
+    parts = {"video_dit": _call("PrismVideoDiTLoader", model_name=p["unet_name"])[0]}
+    for (token, node, label), key in zip(PRISM_SIBLINGS, ("wan_low_unet", "prism_audio_unet", "prism_bridge_unet")):
+        name = p.get(key)
+        if _on(name):
+            _require_file(name, "diffusion_models", LABELS[key], model_type, field=key)
+        else:  # not chosen: the file of the same set next to the video model
+            name = _prism_sibling(p["unet_name"], token, label, model_type)
+        parts[token] = _call(node, model_name=name)[0]
+    parts["text_encoder"] = _call("PrismTextEncoderLoader", model_name=p["clip_name"])[0]
+    parts["video_vae"] = _call("PrismVideoVAELoader", model_name=p["vae_name"])[0]
+    parts["audio_vae"] = _call("PrismAudioVAELoader", model_name=p["audio_vae_name"])[0]
+    pipe = _call("PrismNativePipeline", **parts)[0]
+    offload, tiling = PRISM_OFFLOAD.get(str(p.get("vram_mode") or VRAM_AUTO), ("block", False))
+    accel = _prism_accel(model_type, p) if TYPE_INFO[model_type]["is_turbo"] else None
+    bundle = PrismBundle(pipe, offload, tiling, accel)
+    return bundle, bundle, None, None, None
+
+
+def _triton_command():
+    """The command that installs Triton for this Python (Windows: triton-windows of the version that matches torch)."""
+    import sys
+    py = f'"{sys.executable}" -m pip install -U'
+    if sys.platform != "win32":
+        return f"{py} triton"
+    m = re.match(r"(\d+)\.(\d+)", str(torch.__version__))
+    if m and int(m.group(1)) == 2 and int(m.group(2)) >= 6:
+        return f'{py} "triton-windows<3.{int(m.group(2)) - 3}"'  # torch 2.N works with Triton 3.(N-4)
+    return f"{py} triton-windows"
+
+
+def _prism_accel(model_type, p):
+    import importlib.util
+    if importlib.util.find_spec("triton") is None:
+        # the accelerated sampler runs a worker that needs Triton; without it, it stops after loading everything
+        raise ValueError(tr("[{model_type}] Turbo(加速・FreeVideo)には Triton が必要ですが、この ComfyUI の Python に入っていません。ComfyUI を止めて、コマンドプロンプト(ターミナル)で次のコマンドを実行し、ComfyUI を起動し直してください。\n{cmd}\nTriton を入れないときは、種別を「Prism-T8」(Turbo なし)にすると使えます。", model_type=model_type, cmd=_triton_command()))
+    if not node_installed("PrismAcceleratedSampler"):
+        raise ValueError(tr("[{model_type}] この Comfyui-Prism-T8 には加速(FreeVideo)のノードがありません。"
+                            "追加ノードを新しい版に更新してから、ComfyUI を再起動してください。", model_type=model_type))
+    quality = str(p.get("prism_quality") or "High")
+    if quality not in PRISM_QUALITIES:
+        quality = "High"
+    loras = None
+    if quality != "Max":
+        for k in ("turbo_lora_name", "turbo_lora_low_name"):
+            if not _on(p.get(k)):
+                raise ValueError(tr("[{model_type}] 加速の品質 {quality} には、蒸留 LoRA が 2 つ(High と Low)必要です。"
+                                    "Turbo LoRA を 2 つとも選ぶか、品質を Max(LoRA なし・20 ステップ)にしてください。",
+                                    model_type=model_type, quality=quality) + _guide_text(model_type, k))
+            _require_file(p[k], "loras", LABELS[k], model_type, field=k)
+        loras = _call("PrismDistillLoRALoader", high_noise_lora=p["turbo_lora_name"], low_noise_lora=p["turbo_lora_low_name"])[0]
+    gpu, cpu = _prism_budget(p)
+    print(f"[CCA Generator] Prism-T8 Turbo: 品質 {quality}・GPU の上限 {gpu} GB・パソコンのメモリの上限 {cpu} GB")
+    return {"quality": quality, "loras": loras, "gpu": gpu, "cpu": cpu}
+
+
 def k6_audio_vae(model_type, unet_name=""):
-    """Kandinsky 6 の音声 VAE(MMAudio の v1-44.pth + BigVGAN)。配布元の値で読む:
-    蒸留版(Pro distill / Lite distill)は scaling 0.417、非蒸留版は 0.5302"""
     cls = comfy_nodes.NODE_CLASS_MAPPINGS["Kandinsky6AudioVAELoader"]
     req = cls.INPUT_TYPES()["required"]
     tods = [t for t in _opts(req["tod_vae"], []) if t]
     dirs = [d for d in _opts(req["bigvgan_dir"], []) if d]
     tod = next((t for t in tods if "v1-44" in t.lower()), tods[0] if tods else None)
     big = next((d for d in dirs if "bigvgan" in d.lower()), dirs[0] if dirs else None)
-    # 追加ノードは、ファイルが無くても既定の名前(v1-44.pth / bigvgan_vocoder)を一覧に出すので、実際にあるか確かめる
     audio_dir = os.path.join(folder_paths.models_dir, "audio_vae")
     tod_path = (folder_paths.get_full_path("kandinsky6_audio_vae", tod) if tod else None) or (
         os.path.join(audio_dir, tod) if tod else "")
@@ -959,7 +1007,6 @@ def k6_audio_vae(model_type, unet_name=""):
 
 
 def load_latent_upscale(model_type, task, p):
-    """LTX-2.5 の潜在アップスケーラー(使わない種別は None)"""
     info = _type_info(model_type, task)
     if not info["latent_upscale"]:
         return None
@@ -969,17 +1016,12 @@ def load_latent_upscale(model_type, task, p):
 
 
 def minimax_image_turbo_shift(model):
-    """MiniMax-H3-Image Turbo(pDMD 2 ステップ): 配布元の手順どおりシフト 12(音声 3)にする。
-    MiniMax-H3-Image の既定(通常の 6 ステップ)にはシフトが無いため、Turbo のときだけ掛ける"""
     from comfy_extras.nodes_minimax_h3 import MiniMaxH3SigmaShift
     out = MiniMaxH3SigmaShift.execute(model=model, shift_video=12.0, shift_audio=3.0)
     return out.result[0] if hasattr(out, "result") else out[0]
 
 
 def resolve_edit_format(edit_format, edit_lora_name):
-    """Edit 形式。「自動」は Edit LoRA から決める:
-    chinoll 版(配布形式・変換版・公式 rank64)は Moss-Image-Edit、それ以外(HQ 系 armV* など ai-toolkit 製)は ai-toolkit。
-    分からないときは ai-toolkit(ComfyUI の MOSS 参照画像の既定と同じ。編集 LoRA の多くは ai-toolkit 製)。"""
     return edit_format_info(edit_format, edit_lora_name)["format"]
 
 
@@ -1006,9 +1048,6 @@ def _image_exists(name):
 
 
 def ref_edge(ref_size, edit_format=None):
-    """参照画像の大きさ(選択肢 or 数値)→ 長辺 px。0 = 出力と同じ。
-    自動: Edit 形式が chinoll 版(Moss-Image-Edit)なら長辺 512(配布元ワークフローの reference_max_edge)、
-    それ以外(ai-toolkit)は出力と同じ。"""
     ref_size = REF_SIZE_OLD.get(ref_size, ref_size)
     if ref_size in REF_SIZES:
         v = REF_SIZES[ref_size]
@@ -1018,14 +1057,11 @@ def ref_edge(ref_size, edit_format=None):
         except (TypeError, ValueError):
             v = -1
     if v < 0:
-        # 自動 = 出力と同じ(ComfyUI 公式の MOSS 編集と同じく ImageScaleToTotalPixels 1MP)。
-        # Moss-Image-Edit 形式は参照画像を VAE だけで読むので、小さくすると画像を読み取れなくなる(第15版まで長辺 512 にしていた)
         return 0
     return v
 
 
 def image_size(name):
-    """input フォルダの画像の幅・高さ(LoadImage と同じく EXIF の向きを反映)。無ければ None"""
     if not _on(name) or not _image_exists(name):
         return None
     try:
@@ -1038,7 +1074,6 @@ def image_size(name):
 
 
 def scaled_size(model_type, w, h, scale):
-    """画像1 × 倍率(Forge の Resize by)。辺は種別ごとの単位(画像 16 / 動画・MiniMax 32)の倍数に丸める"""
     step = size_step(model_type)
     s = max(0.01, float(scale))
     return (max(step, round(w * s / step) * step), max(step, round(h * s / step) * step))
@@ -1049,7 +1084,6 @@ def by_scale(model_type, task, size_mode):
 
 
 def by_resize(model_type, task, size_mode, resize_mode):
-    """画像→画像の「サイズ指定」で、幅・高さに合わせる変え方が選ばれているか(今まで通り以外)"""
     return (not by_scale(model_type, task, size_mode) and resize_supported(model_type, task)
             and resize_mode in RESIZE_MODES and resize_mode != RESIZE_KEEP)
 
@@ -1060,14 +1094,12 @@ def fit_size(model_type, width, height):
 
 
 def resize_by_mode(image, mask, w, h, mode):
-    """Forge の Resize mode と同じ: そのまま拡大縮小 / 切り抜いて拡大縮小 / 余白を埋めて拡大縮小(端の色で埋める)"""
     if mode == RESIZE_JUST:
         return _resize(image, w, h), _resize_mask(mask, w, h)
     if mode == RESIZE_CROP:
         img = comfy.utils.common_upscale(image.movedim(-1, 1), w, h, "lanczos", "center").movedim(1, -1)
         m = comfy.utils.common_upscale(mask.unsqueeze(1), w, h, "bilinear", "center").squeeze(1)
         return img, m
-    # 余白を埋めて拡大縮小: 収まる大きさに縮めて、足りない所は端の色で埋める(埋めた所はマスク 1 = 描き直す)
     ih, iw = image.shape[1], image.shape[2]
     s = min(w / iw, h / ih)
     fw, fh = max(1, min(w, round(iw * s))), max(1, min(h, round(ih * s)))
@@ -1092,13 +1124,10 @@ def _resize_mask(mask, w, h):
     return comfy.utils.common_upscale(mask.unsqueeze(1), int(w), int(h), "bilinear", "disabled").squeeze(1)
 
 
-# マスクを描いた画像→画像の、元の画像と塗った所(最後に、塗っていない所へ元の画像を貼り戻す。CCAHiresFix で使う)。
-# 同じ実行の中で、画像を読む部品が入れて、最後の部品が使う(実行は 1 つずつなので、ほかの実行と混ざらない)
 _PASTE = {"img": None, "mask": None, "model_type": None}
 
 
 def _paste_back(out, model_type, task):
-    """塗っていない所に元の画像を戻す(境目は少し広げてぼかす)。大きさが違えば合わせる"""
     p = _PASTE
     if p["img"] is None or task != "I2I" or p["model_type"] != model_type or not uses_mask(model_type, task):
         return out
@@ -1106,9 +1135,9 @@ def _paste_back(out, model_type, task):
     org = _resize(p["img"][:, :, :, :3], w, h).to(out.device, out.dtype)
     m = _resize_mask(p["mask"], w, h).to(out.device, out.dtype).unsqueeze(1)
     r = max(1, int(round(min(w, h) * 0.006)))
-    m = torch.nn.functional.max_pool2d(m, 2 * r + 1, stride=1, padding=r)  # 塗った所を少し広げる
+    m = torch.nn.functional.max_pool2d(m, 2 * r + 1, stride=1, padding=r)
     k = 2 * r + 1
-    m = torch.nn.functional.avg_pool2d(torch.nn.functional.pad(m, (r, r, r, r), mode="replicate"), k, stride=1)  # 境目をぼかす
+    m = torch.nn.functional.avg_pool2d(torch.nn.functional.pad(m, (r, r, r, r), mode="replicate"), k, stride=1)
     m = m.clamp(0, 1).squeeze(1).unsqueeze(-1)
     if org.shape[0] != out.shape[0]:
         org = org[:1].expand(out.shape[0], -1, -1, -1)
@@ -1117,10 +1146,6 @@ def _paste_back(out, model_type, task):
 
 def load_images(model_type, task, image, image_2, ref_size=REF_SIZE_AUTO, edit_format=None,
                 size_mode=SIZE_MODE_KEEP, size_scale=1.0, width=None, height=None, resize_mode=RESIZE_KEEP):
-    """(image_1, mask_1, image_2, ref_image_1)。
-    入力画像2が無いときは None(受け側は「画像なし」として扱う)。
-    ref_image_1 は MOSS Edit に渡す入力画像1の参照(参照画像の大きさ = ref_size)。
-    倍率指定(画像1 × 倍率)の画像→画像では、入力画像1とマスクをその大きさにしてから渡す。"""
     _type_info(model_type, task)
     img1, mask1 = _blank_image()
     img2 = None
@@ -1130,9 +1155,8 @@ def load_images(model_type, task, image, image_2, ref_size=REF_SIZE_AUTO, edit_f
         if not _image_exists(image):
             raise ValueError(tr('[{model_type}] 入力画像1が見つかりません: {image}', model_type=model_type, image=image))
         img1, mask1 = _call("LoadImage", image=image)[:2]
-        painted = uses_mask(model_type, task) and 0.0 < float(mask1.max()) and float(mask1.min()) < 1.0  # マスクを描いた
+        painted = uses_mask(model_type, task) and 0.0 < float(mask1.max()) and float(mask1.min()) < 1.0
         if full_mask_if_empty(model_type, task) and float(mask1.max()) <= 0.0:
-            # マスクが描かれていない → 画像全体を作り直す(参照画像をもとに編集)
             mask1 = torch.ones((1, img1.shape[1], img1.shape[2]), dtype=torch.float32)
         if max_images(model_type, task) >= 2 and _on(image_2):
             if not _image_exists(image_2):
@@ -1160,7 +1184,6 @@ def load_images(model_type, task, image, image_2, ref_size=REF_SIZE_AUTO, edit_f
             if img2 is not None:
                 img2 = _limit_edge(img2, edge)
         else:
-            # 出力とまったく同じ大きさにする(今まで通り = ImageScaleToTotalPixels 1MP・16 の倍数 / 倍率指定 = 画像1 × 倍率)
             mp = (img1.shape[1] * img1.shape[2]) / (1024 * 1024) if scaled else 1.0
             ref1 = img1 if scaled else _total_pixels(img1)
             if img2 is not None:
@@ -1169,7 +1192,6 @@ def load_images(model_type, task, image, image_2, ref_size=REF_SIZE_AUTO, edit_f
 
 
 def load_image_3(model_type, task, image_3):
-    """入力画像3(MiniMax H3 画像→動画の途中のフレーム)。使わないときは None"""
     if max_images(model_type, task) < 3 or not _on(image_3):
         return None
     if not _image_exists(image_3):
@@ -1177,13 +1199,10 @@ def load_image_3(model_type, task, image_3):
     return _call("LoadImage", image=image_3)[0]
 
 
-# 参照画像の一覧を使う種別(処理ノードに画像の一覧で渡す)
-REF_LIST_FAMILIES = ("FLUX.2 Klein", "FLUX.3 Klein", "LTX-2.5", "Kandinsky 6", "SenseNova-U1.6")
+REF_LIST_FAMILIES = ("FLUX.2 Klein", "FLUX.3 Klein", "LTX-2.5", "Kandinsky 6", "Prism-T8", "SenseNova-U1.6")
 
 
 def load_ref_images(model_type, task, img1, names):
-    """参照画像の一覧(CCA_IMAGES): [入力画像1(サイズ変更後), 入力画像2, 3, …]。
-    空いている欄は詰める(パネルでも外したときに後ろを詰めるので、番号は画面と同じになる)。使わない種別は空"""
     info = _type_info(model_type, task)
     if info["family"] not in REF_LIST_FAMILIES or not needs_image(task):
         return []
@@ -1198,7 +1217,6 @@ def load_ref_images(model_type, task, img1, names):
 
 
 def _total_pixels(image, megapixels=1.0, steps=16):
-    """ComfyUI の ImageScaleToTotalPixels(lanczos, 1MP, resolution_steps 16)と同じ計算(拡大・縮小どちらも)"""
     h, w = image.shape[1], image.shape[2]
     scale = math.sqrt(megapixels * 1024 * 1024 / (w * h))
     nw = round(w * scale / steps) * steps
@@ -1209,7 +1227,6 @@ def _total_pixels(image, megapixels=1.0, steps=16):
 
 
 def _limit_edge(image, max_edge, steps=16):
-    """長辺を max_edge 以下に縮小し(拡大はしない)、辺を steps の倍数に揃える(MOSS Edit の reference_max_edge と同じ)。"""
     h, w = image.shape[1], image.shape[2]
     scale = min(1.0, max_edge / max(h, w))
     nh = max(steps, round(h * scale / steps) * steps)
@@ -1234,7 +1251,6 @@ def _hash_images(*names):
 def sampling_values(model_type, task, steps, cfg, sampler_name, scheduler, denoise, width,
                     height, auto_image_size, size_mode=SIZE_MODE_KEEP, size_scale=1.0, image=None,
                     video_length=81, video_fps=16.0, resize_mode=RESIZE_KEEP, video_shift=8.0):
-    """倍率指定(画像1 × 倍率)のときは、幅・高さを画像1の大きさ × 倍率にする(サイズ自動は使わない)。"""
     _type_info(model_type, task)
     steps = int(steps)
     scaled = False
@@ -1255,14 +1271,11 @@ def sampling_values(model_type, task, steps, cfg, sampler_name, scheduler, denoi
 
 def route_of(model_type, task):
     info = _type_info(model_type, task)
-    if info["kind"] in ("audio", "3d"):  # 第42版: 声・音楽(と 3D)はワークフローを使わない(生成パネルの「生成」で作る)
+    if info["kind"] in ("audio", "3d") or info.get("gen") == "usvg":
         raise ValueError(f"{model_type} は生成パネルの「生成」ボタンで作ります(ComfyUI のキューのボタンでは作れません)")
     return int(info["routes"][task])
 
 
-# ---------------------------------------------------------------------------
-# パネルの出力と、分割先(内部ノード)の対応
-# ---------------------------------------------------------------------------
 OUTPUTS = [
     ("positive", "STRING"), ("negative", "STRING"), ("width", "INT"), ("height", "INT"),
     ("image_1", "IMAGE"), ("mask_1", "MASK"), ("image_2", "IMAGE"),
@@ -1271,13 +1284,10 @@ OUTPUTS = [
     ("model", "MODEL"), ("model_low", "MODEL"), ("clip", "CLIP"), ("vae", "VAE"),
     ("audio_vae", "VAE"), ("auto_image_size", "BOOLEAN"), ("image_prefix", "STRING"),
     ("video_prefix", "STRING"), ("split_step", "INT"), ("route", "INT"),
-    # 第4版で追加(既存の出力番号を変えないよう末尾に足す)
     ("ref_image_1", "IMAGE"), ("edit_format", list(EDIT_FORMATS)), ("hires", "CCA_HIRES"),
-    # 第6版で追加
     ("image_3", "IMAGE"), ("mid_frame_pos", "INT"), ("size_by_scale", "BOOLEAN"),
     ("video_length", "INT"), ("video_fps", "FLOAT"),
     ("video_shift", "FLOAT"),
-    # 第9版で追加: 参照画像の一覧(FLUX.2/3 Klein・LTX-2.5・Kandinsky 6)と LTX-2.5 の潜在アップスケーラー
     ("ref_images", "CCA_IMAGES"), ("latent_upscale", "LATENT_UPSCALE_MODEL"),
 ]
 OUTPUT_TYPE = {n: t for n, t in OUTPUTS}
@@ -1288,6 +1298,7 @@ MODEL_KEYS = [
     "loras", "turbo_lora_name",
     "turbo_lora_strength", "turbo_lora_low_name", "edit_lora_name", "edit_lora_strength",
     "edit_format", "clip_name_2", "latent_upscale_name", "sn_passes", "sn_pe", "vram_mode",
+    "prism_quality", "gpu_gb", "cpu_gb", "prism_audio_unet", "prism_bridge_unet",
 ]
 HIRES_KEYS = ["hires_enable", "hires_upscaler", "hires_scale", "hires_steps", "hires_denoise",
               "hires_cfg"]
@@ -1302,6 +1313,7 @@ INPUT_KIND = {
     "turbo_lora_strength": "FLOAT",
     "edit_lora_strength": "FLOAT", "cfg": "FLOAT", "denoise": "FLOAT",
     "seed": "INT", "steps": "INT", "width": "INT", "height": "INT", "sn_passes": "INT", "sn_pe": "BOOLEAN",
+    "gpu_gb": "FLOAT", "cpu_gb": "FLOAT",
     "auto_image_size": "BOOLEAN", "ref_size": "STRING", "size_scale": "FLOAT", "mid_frame_pos": "INT",
     "video_length": "INT", "video_fps": "FLOAT", "video_shift": "FLOAT",
     "hires_enable": "BOOLEAN", "hires_scale": "FLOAT", "hires_steps": "INT",
@@ -1310,7 +1322,6 @@ INPUT_KIND = {
 
 
 class _Part:
-    """分割先の内部ノード。値はパネルが検証済みなので、ここでは範囲・選択肢の検証をしない。"""
     CATEGORY = INTERNAL_CATEGORY
     FUNCTION = "run"
     DESCRIPTION = "CCA Generator Panel の内部ノード(キュー投入時に自動で使われます)。"
@@ -1347,9 +1358,6 @@ class CCAGenModels(_Part):
 
 @_part("prompt", ["positive", "negative"], ["positive", "negative"])
 class CCAGenPrompt(_Part):
-    """positive は枠(レイアウト)を組み込んだ後の文字列(split.py が組み込む)。
-    positive_text(書いたままのプロンプト)と layout_boxes は生成情報の表示用。
-    第29版: ワイルドカード(__名前__)は split.py が置き換えてから渡す。wildcard_template は置き換える前の文(生成情報の表示用)"""
     @classmethod
     def INPUT_TYPES(cls):
         t = super().INPUT_TYPES()
@@ -1401,7 +1409,6 @@ def image_values(model_type, task, image, image_2, image_3=NONE, ref_size=REF_SI
 class CCAGenImages(_Part):
     @classmethod
     def IS_CHANGED(cls, image=None, image_2=None, image_3=None, **kwargs):
-        # マスクを描いた画像→画像は毎回読み直す(前の結果を使い回すと、最後に塗っていない所へ元の画像を貼り戻す準備がされないため)
         if kwargs.get("task") == "I2I" and _on(image) and "cca_masks/" in str(image).replace("\\", "/"):
             return float("nan")
         return _hash_images(image, image_2, image_3, *[kwargs.get(k) for k in IMAGE_WIDGETS[3:]])
@@ -1428,7 +1435,6 @@ class CCAGenHires(_Part):
 class CCAGenOutput(_Part):
     @classmethod
     def IS_CHANGED(cls, image_output_prefix="", video_output_prefix="", **kwargs):
-        # 日付が変わったら(時刻を含む書式なら毎回)作り直す
         return expand_prefix(image_output_prefix) + "|" + expand_prefix(video_output_prefix)
 
     def run(self, image_output_prefix, video_output_prefix):
@@ -1437,7 +1443,6 @@ class CCAGenOutput(_Part):
 
 PARTS = [CCAGenModels, CCAGenPrompt, CCAGenSeed, CCAGenSampling, CCAGenRoute, CCAGenImages,
          CCAGenOutput, CCAGenHires]
-# パネルの出力番号 -> (分割先クラス, 分割先の出力番号)
 OUTPUT_MAP = {}
 for _i, (_name, _t) in enumerate(OUTPUTS):
     for _cls in PARTS:
@@ -1447,9 +1452,6 @@ for _i, (_name, _t) in enumerate(OUTPUTS):
 assert len(OUTPUT_MAP) == len(OUTPUTS), "パネルの出力に分割先が無いものがあります"
 
 
-# ---------------------------------------------------------------------------
-# パネル
-# ---------------------------------------------------------------------------
 class CCAGeneratorPanel:
     CATEGORY = CATEGORY
     FUNCTION = "run"
@@ -1478,14 +1480,12 @@ class CCAGeneratorPanel:
                 "audio_vae_name": (c["vaes"], {"default": NONE}),
                 "wan_high_unet": (c["unets"], {"default": NONE}),
                 "wan_low_unet": (c["unets"], {"default": NONE}),
-                # LoRA の一覧(JSON)。web/cca_generator.js が表形式の入力欄を出す
                 "loras": ("STRING", {"default": "[]", "multiline": False}),
                 "turbo_lora_name": (c["loras"], {"default": NONE}),
                 "turbo_lora_strength": lora_strength,
                 "turbo_lora_low_name": (c["loras"], {"default": NONE}),
                 "edit_lora_name": (c["edit_loras"], {"default": NONE}),
                 "edit_lora_strength": lora_strength,
-                # MOSS Edit: Edit 形式(自動 = Edit LoRA の中身から判定)と参照画像の長辺
                 "edit_format": ([EDIT_FORMAT_AUTO] + list(EDIT_FORMATS), {"default": EDIT_FORMAT_AUTO}),
                 "ref_size": (list(REF_SIZES), {"default": REF_SIZE_AUTO}),
                 "seed": ("INT", {"default": 0, "min": 0, "max": 0xFFFFFFFFFFFFFFFF,
@@ -1499,46 +1499,32 @@ class CCAGeneratorPanel:
                 "width": ("INT", {"default": 1024, "min": 16, "max": 16384, "step": 8}),
                 "height": ("INT", {"default": 1024, "min": 16, "max": 16384, "step": 8}),
                 "auto_image_size": ("BOOLEAN", {"default": True}),
-                # 出力サイズ: サイズ指定(今まで通り)/ 画像1 × 倍率(Forge の Resize by)
                 "size_mode": (SIZE_MODES, {"default": SIZE_MODE_KEEP}),
                 "size_scale": ("FLOAT", {"default": 1.0, "min": 0.05, "max": 8.0, "step": 0.05}),
-                # 画像→画像の「サイズ指定」での変え方(今まで通り / そのまま / 切り抜き / 余白を埋める)
                 "resize_mode": (RESIZE_MODES, {"default": RESIZE_KEEP}),
-                # 動画の長さ(フレーム数)と fps
                 "video_length": ("INT", {"default": 81, "min": 1, "max": 3600}),
                 "video_fps": ("FLOAT", {"default": 16.0, "min": 1.0, "max": 120.0, "step": 1.0}),
-                # Wan のシフト(ModelSamplingSD3)。通常 8、Wan2.2 14B Turbo は 5
                 "video_shift": ("FLOAT", {"default": 8.0, "min": 0.1, "max": 100.0, "step": 0.1}),
-                # Hires. fix(テキスト→画像のみ)
                 "hires_enable": ("BOOLEAN", {"default": False}),
                 "hires_upscaler": (c["upscalers"], {"default": c["upscalers"][0]}),
                 "hires_scale": ("FLOAT", {"default": 1.5, "min": 1.0, "max": 4.0, "step": 0.05}),
                 "hires_steps": ("INT", {"default": 0, "min": 0, "max": 1000}),
                 "hires_denoise": ("FLOAT", {"default": 0.45, "min": 0.0, "max": 1.0, "step": 0.01}),
                 "hires_cfg": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 100.0, "step": 0.1}),
-                # 入力画像1は標準のアップロード/プレビュー/マスクエディタを使う
                 "image": (c["images"], {"default": NONE, "image_upload": True}),
-                # 入力画像2のアップロードボタンとプレビューは web/cca_generator.js が追加する
                 "image_2": (c["images"], {"default": NONE}),
-                # 入力画像3(MiniMax H3 画像→動画の途中のフレーム)と、その位置(動画の長さに対する %)
                 "image_3": (c["images"], {"default": NONE}),
                 "mid_frame_pos": ("INT", {"default": 50, "min": 0, "max": 100}),
                 "image_output_prefix": ("STRING", {
                     "default": "comfyui/%date:yyyy%-%date:M%-%date:d%/image"}),
                 "video_output_prefix": ("STRING", {
                     "default": "comfyui/%date:yyyy%-%date:M%-%date:d%/video"}),
-                # 第9版で追加(保存済みの値の並びを変えないよう末尾に足す)
-                # Kandinsky 6 の 2 本目のテキストエンコーダー(CLIP-L)/ LTX-2.5 の潜在アップスケーラー
                 "clip_name_2": (c["clips"], {"default": NONE}),
                 "latent_upscale_name": (c["latent_upscalers"], {"default": NONE}),
-                # 入力画像4〜10(FLUX.2 Klein は 4 枚、FLUX.3 Klein は 10 枚まで)
                 **{k: (c["images"], {"default": NONE}) for k in IMAGE_WIDGETS[3:]},
-                # 第10版で追加: 枠(バウンディングボックス)で指定した配置(JSON。web/cca_layout.js の編集画面で作る)
                 "layout_boxes": ("STRING", {"default": "", "multiline": False}),
-                # 第42版で追加: 音楽・音声の設定(JSON。生成パネルの「音楽・音声の設定」で編集する)と音声の保存先
                 "audio_opts": ("STRING", {"default": "{}", "multiline": False}),
                 "audio_output_prefix": ("STRING", {"default": "comfyui/%date:yyyy%-%date:M%-%date:d%/audio"}),
-                # マイナス重み 相当 / 領域プロンプト 相当(regional.py。対応する種別・T2I だけ使う)
                 "negw_enable": ("BOOLEAN", {"default": True}),
                 "negw_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 3.0, "step": 0.05}),
                 "regional_enable": ("BOOLEAN", {"default": False}),
@@ -1550,7 +1536,6 @@ class CCAGeneratorPanel:
                 "regional_crop": (["領域の範囲だけを見て描く", "前半は領域の範囲だけ、後半は全体を見て描く", "画像全体を見て描き、領域でつなぐ"], {"default": "領域の範囲だけを見て描く"}),
                 "regional_switch": ("INT", {"default": 100, "min": 0, "max": 100, "step": 1}),
                 "layout_native": ("BOOLEAN", {"default": False}),
-                # マイナスプロンプト・範囲別指定の共通設定(おすすめ設定 / 処理方法 / 各種数値)
                 "negw_preset": (["おすすめ", "自分の設定"], {"default": "おすすめ"}),
                 "negw_method": (["自動(モデルに合わせる)", "Value に負の重みを掛ける(UNet 系だけ)", "予測の差を引く"],
                                 {"default": "自動(モデルに合わせる)"}),
@@ -1558,12 +1543,14 @@ class CCAGeneratorPanel:
                 "regional_feather": ("FLOAT", {"default": 3.0, "min": 0.5, "max": 32.0, "step": 0.5}),
                 "regional_margin": ("INT", {"default": 8, "min": 0, "max": 64, "step": 1}),
                 "regional_preset": (["おすすめ", "自分の設定"], {"default": "おすすめ"}),
-                # SenseNova-U1.6 の自己修正(最大回数。0 で使わない)。既存の並びを変えないよう末尾
                 "sn_passes": ("INT", {"default": 0, "min": 0, "max": 5, "step": 1}),
-                # SenseNova-U1.6 画像→画像の PE(テキストエンコーダーでプロンプトを書き直す)。clip_name を使う
                 "sn_pe": ("BOOLEAN", {"default": False}),
-                # VRAM の補い方(足りない分を CPU のメモリで補う)。既存の並びを変えないよう末尾
                 "vram_mode": (list(VRAM_MODES), {"default": VRAM_AUTO}),
+                "prism_quality": (list(PRISM_QUALITIES), {"default": "High"}),
+                "prism_audio_unet": (c["unets"], {"default": NONE}),
+                "prism_bridge_unet": (c["unets"], {"default": NONE}),
+                "gpu_gb": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 192.0, "step": 0.5}),
+                "cpu_gb": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 512.0, "step": 1.0}),
             }
         }
 
@@ -1574,18 +1561,15 @@ class CCAGeneratorPanel:
                         image_3=None, ref_size=None, clip_name_2=None, latent_upscale_name=None,
                         image_4=None, image_5=None, image_6=None, image_7=None, image_8=None,
                         image_9=None, image_10=None, **_adv):
-        # 使わないファイル項目が未設定・欠損でも弾かない(使う項目は実行時に確認して分かりやすく伝える)
         return True
 
     @classmethod
     def IS_CHANGED(cls, image=None, image_2=None, image_output_prefix="",
                    video_output_prefix="", image_3=None, **kwargs):
-        # 通常は split.py で内部ノードに分割されるため、これは分割されなかった場合のみ使われる
         return (_hash_images(image, image_2, image_3, *[kwargs.get(k) for k in IMAGE_WIDGETS[3:]])
                 + expand_prefix(image_output_prefix) + expand_prefix(video_output_prefix))
 
     def run(self, **kw):
-        """分割されなかった場合(API から直接など)の一括実行。"""
         mt, task = kw["model_type"], kw["task"]
         model, model_low, clip, vae, audio_vae = load_models(
             mt, task, {k: kw[k] for k in MODEL_KEYS if k not in ("model_type", "task")})
@@ -1607,9 +1591,6 @@ class CCAGeneratorPanel:
         )
 
 
-# ---------------------------------------------------------------------------
-# Hires. fix(Forge と同じく、生成した画像を拡大してから少しだけ描き直す)
-# ---------------------------------------------------------------------------
 class CCAHiresFix:
     CATEGORY = CATEGORY
     FUNCTION = "run"
@@ -1643,7 +1624,6 @@ class CCAHiresFix:
 
     def run(self, image, hires, model=None, clip=None, vae=None, positive="", negative="", seed=0,
             steps=20, cfg=1.0, sampler_name="euler", scheduler="simple"):
-        # マスクを描いた画像→画像は、最後に塗っていない所へ元の画像を貼り戻す(高解像度化で全体が変わらないように)
         mt, tk = (hires or {}).get("model_type"), (hires or {}).get("task")
         if not (hires or {}).get("enabled"):
             return (_paste_back(image, mt, tk),)
@@ -1671,7 +1651,7 @@ class CCAHiresFix:
         else:
             neg = _call("ConditioningZeroOut", conditioning=pos)[0]
         m = model
-        if info["base"] == "Qwen Image":  # 元の T2I サブグラフと同じ ModelSamplingAuraFlow
+        if info["base"] == "Qwen Image":
             m = _call("ModelSamplingAuraFlow", model=m, shift=3.1)[0]
         steps_h = int(hires["steps"]) or int(steps)
         cfg_h = float(hires["cfg"]) or float(cfg)
@@ -1680,14 +1660,7 @@ class CCAHiresFix:
         return (_call("VAEDecode", samples=out, vae=vae)[0],)
 
 
-# ---------------------------------------------------------------------------
-# 出力サイズの切り替え(MOSS / Qwen Image の画像→画像)
-# 今まで通り = 処理の中の「ImageScaleToTotalPixels」の出力をそのまま使う(元の動作のまま)
-# 倍率指定   = パネルで画像1 × 倍率にした画像をそのまま使う
-# ---------------------------------------------------------------------------
 class CCAEditLatent:
-    """MOSS の画像→画像の生成の始まり。マスクを描いていなければ元の画像をそのまま VAEEncode(全体を編集。
-    ノイズ除去強度が 1 未満なら元の画像を残す)、描いていれば VAEEncodeForInpaint(塗った所だけ作り直す)。"""
     CATEGORY = CATEGORY
     FUNCTION = "run"
     DESCRIPTION = ("MOSS の画像→画像: マスクが無ければ元の画像をそのまま潜在にし(全体を編集)、"
@@ -1724,9 +1697,6 @@ class CCASizeSelect:
         return (by_scale_image if size_by_scale else image,)
 
 
-# ---------------------------------------------------------------------------
-# 途中のフレーム(MiniMax H3 画像→動画)。画像が無ければ素通し
-# ---------------------------------------------------------------------------
 class CCAMidFrameGuide:
     CATEGORY = CATEGORY
     FUNCTION = "run"
@@ -1755,9 +1725,6 @@ class CCAMidFrameGuide:
         return (out.result[0] if hasattr(out, "result") else out[0],)
 
 
-# ---------------------------------------------------------------------------
-# ルート (route 番号 → 23 個の BOOLEAN)
-# ---------------------------------------------------------------------------
 class CCAGeneratorRoutes:
     CATEGORY = CATEGORY
     FUNCTION = "run"
@@ -1773,7 +1740,6 @@ class CCAGeneratorRoutes:
 
     def run(self, route, prompt=None, unique_id=None):
         r = int(route)
-        # 選んだ種別の処理が、このワークフローに無い(前の版で保存したワークフロー)。そのままだと代わりの黒い画像になる
         if isinstance(prompt, dict) and unique_id is not None and not _route_used(prompt, str(unique_id), r):
             raise ValueError(tr("このワークフローには、選んだ種別の処理(ルート {route})がありません。前の版で保存したワークフローです。"
                                 "同梱の cca_generator_workflow.json を開き直してください(パネルの設定・プリセットはそのまま残ります)。", route=r))
@@ -1781,7 +1747,6 @@ class CCAGeneratorRoutes:
 
 
 def _route_used(prompt, uid, route):
-    """ルートの出力(route 番目)を使っているノードがあるか"""
     for node in prompt.values():
         for v in (node.get("inputs") or {}).values():
             if isinstance(v, list) and len(v) == 2 and str(v[0]) == uid and str(v[1]) == str(route):

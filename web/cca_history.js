@@ -1,13 +1,9 @@
-// CCA Generator: 一時保存(動画編集・画像編集で共通)
-// - 「📌 一時保存」で、今の編集の中身をサーバー(user/default/cca_generator/edit_history)に残す
-// - 自動保存: 編集画面を開いている間、1 つの項目を数分ごと・閉じたときに上書きする(新しい 10 件まで残る)
-// - 「🕘 履歴」の一覧から開き直す・名前を付ける(付けると自動保存でも消えずに残る)・消す
 import { api } from "../../scripts/api.js";
 import { T, confirm, prompt } from "./cca_i18n.js";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const pad = (n) => String(n).padStart(2, "0");
-export const HIST_EVERY = 120000; // 自動保存の間隔(変わったときだけ)
+export const HIST_EVERY = 120000;
 
 export function newSid() {
   const d = new Date();
@@ -20,30 +16,34 @@ export function fmtTime(sec) {
 const mb = (n) => (n >= 1048576 ? `${(n / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(n / 1024))} KB`);
 async function ok(r) {
   let j = null;
-  try { j = await r.json(); } catch { /* 下で */ }
+  try { j = await r.json(); } catch { }
   if (!r.ok || j?.ok === false) throw new Error(j?.error || `${r.status}`);
   return j;
 }
 const toBlob = (c, type, q) => new Promise((res) => { try { c.toBlob((b) => res(b), type, q); } catch { res(null); } });
 
-// 一覧に出す小さな絵(JPEG)。draw(g, w, h) で描く。透明な所は市松模様
+function checkerCols() {
+  const el = document.getElementById("cca-vedit") || document.getElementById("cca-imged");
+  const v = (k, d) => { try { return (el && getComputedStyle(el).getPropertyValue(`--ov-${k}`).trim()) || d; } catch { return d; } };
+  return [v("checker", "#eeeeee"), v("checker2", "#bbbbbb")];
+}
 export async function makeThumb(srcW, srcH, draw, checker = false) {
   const k = Math.min(1, 240 / Math.max(1, srcW, srcH));
   const w = Math.max(1, Math.round(srcW * k)), h = Math.max(1, Math.round(srcH * k));
   const c = document.createElement("canvas");
   c.width = w; c.height = h;
   const g = c.getContext("2d");
-  g.fillStyle = "#2a2e35";
+  const [ca, cb] = checkerCols();
+  g.fillStyle = checker ? ca : "#2a2e35";
   g.fillRect(0, 0, w, h);
   if (checker) {
-    g.fillStyle = "#3a3f48";
+    g.fillStyle = cb;
     for (let y = 0; y < h; y += 8) for (let x = (y / 8) % 2 ? 8 : 0; x < w; x += 16) g.fillRect(x, y, 8, 8);
   }
-  try { draw(g, w, h); } catch { /* 描けなくても保存はする */ }
+  try { draw(g, w, h); } catch { }
   try { return await toBlob(c, "image/jpeg", 0.8); } catch { return null; }
 }
 
-// 保存する。opts: { data, name, auto, id, title, info, thumb(Blob), img(Blob), orig(Blob), files({名前: Blob}) } → 保存した項目
 export async function saveEntry(kind, opts) {
   const fd = new FormData();
   fd.append("kind", kind);
@@ -54,7 +54,6 @@ export async function saveEntry(kind, opts) {
   fd.append("title", opts.title || "");
   fd.append("info", JSON.stringify(opts.info || {}));
   for (const k of ["thumb", "img", "orig"]) if (opts[k]) fd.append(k, opts[k], `${k}.${k === "thumb" ? "jpg" : "png"}`);
-  // レイヤーの画像(画像編集): { "L12.png": Blob, … }
   for (const [n, b] of Object.entries(opts.files || {})) if (b) fd.append(`file:${n}`, b, n);
   return (await ok(await api.fetchApi("/cca_generator/history/save", { method: "POST", body: fd }))).item;
 }
@@ -163,6 +162,12 @@ function infoText(it) {
     if (i.overlays) parts.push(T("レイヤー {0}", i.overlays));
     return parts.join(T("・"));
   }
+  if (it.kind === "manuscript") {
+    const parts = [];
+    if (i.chars) parts.push(T("{0} 字", i.chars));
+    if (i.pages) parts.push(T("{0} ページ", i.pages));
+    return parts.join(T("・"));
+  }
   const parts = [];
   if (i.w && i.h) parts.push(`${i.w}×${i.h}`);
   if (i.images > 1) parts.push(T("画像 {0}", i.images));
@@ -183,7 +188,7 @@ function render() {
   ls.innerHTML = items.map((it) => {
     const name = it.name || it.title || T("(名前なし)");
     const badge = it.id === now ? `<span class="bd c">${esc(T("今の作業"))}</span>` : it.auto ? `<span class="bd a">${esc(T("自動保存"))}</span>` : `<span class="bd m">${esc(T("一時保存"))}</span>`;
-    const th = it.thumb ? `<img src="${esc(fileUrl(it.kind, it.id, "thumb.jpg", it.updated))}" alt="">` : it.kind === "video" ? "🎬" : "🖼";
+    const th = it.thumb ? `<img src="${esc(fileUrl(it.kind, it.id, "thumb.jpg", it.updated))}" alt="">` : it.kind === "video" ? "🎬" : it.kind === "manuscript" ? "📝" : "🖼";
     const sub2 = [it.name && it.title ? it.title : "", mb(it.bytes || 0)].filter(Boolean).join(T("・"));
     return `<div class="it${it.id === now ? " cur" : ""}" data-id="${esc(it.id)}">
       <div class="th" title="${esc(T("クリックで開きます"))}">${th}</div>
@@ -238,13 +243,12 @@ function done(v) {
   cur = null;
   r(v);
 }
-// opts: { kind: "video" | "image", notify(msg, kind, el), current() → 今の作業の自動保存の id, onOpen(項目) → false で開いたままにする, onDelete(項目) }
 export function openHistory(opts) {
   if (!box) build();
   if (cur) done(null);
   return new Promise((resolve) => {
     cur = { opts, items: [], filter: "all", loading: true, resolve };
-    box.querySelector("[data-t]").textContent = T(opts.kind === "video" ? "🕘 一時保存の履歴(動画編集)" : "🕘 一時保存の履歴(画像編集)");
+    box.querySelector("[data-t]").textContent = T(opts.kind === "video" ? "🕘 一時保存の履歴(動画編集)" : opts.kind === "manuscript" ? "🕘 一時保存の履歴(文章編集)" : "🕘 一時保存の履歴(画像編集)");
     box.querySelector("[data-note]").textContent = T("「📌 一時保存」(Ctrl+S)のほかに、編集中の内容を数分ごとと閉じたときに自動で保存します(自動保存は新しい 10 件まで)。名前を付けると消えずに残ります。");
     box.classList.add("open");
     box.focus();
@@ -253,12 +257,10 @@ export function openHistory(opts) {
   });
 }
 export const isHistoryOpen = () => !!box?.classList.contains("open");
-// 編集の画面のキー操作より先に呼ぶ(開いているときはここで受ける)
 export function historyKey(e) {
   if (!isHistoryOpen()) return false;
   e.stopPropagation();
   if (e.key === "Escape") { e.preventDefault(); done(null); }
   return true;
 }
-// テスト用
 window.CCA_HIST = { isOpen: isHistoryOpen, close: () => done(null), items: () => cur?.items || [] };

@@ -16,7 +16,7 @@
 | `web/lib/pdfjs/pdf.min.mjs`・`pdf.worker.min.mjs`(PDF を画像にして取り込む。pdfjs-dist 4.10.38) | [mozilla/pdf.js](https://github.com/mozilla/pdf.js) | Apache-2.0 | `web/lib/pdfjs/LICENSE` |
 | `web/lib/pdfjs/cmaps/`(PDF の文字の対応表) | [mozilla/pdf.js](https://github.com/mozilla/pdf.js)(Adobe の CMap) | BSD-3-Clause | `web/lib/pdfjs/cmaps/LICENSE` |
 | `web/lib/pdfjs/standard_fonts/`(PDF に入っていない標準フォントの代わり) | [mozilla/pdf.js](https://github.com/mozilla/pdf.js)(Foxit・Liberation) | BSD-3-Clause・SIL Open Font License 1.1 | `web/lib/pdfjs/standard_fonts/LICENSE_FOXIT`・`LICENSE_LIBERATION` |
-| `web/lib/three/`(生成した 3D モデルを表示する。three.js 0.170.0 の three.module.min.js・GLTFLoader・OrbitControls・BufferGeometryUtils / Shows generated 3D models) | [mrdoob/three.js](https://github.com/mrdoob/three.js) | MIT | `web/lib/three/LICENSE` |
+| `web/lib/three/`(生成した 3D モデルを表示する。three.js 0.170.0 の three.module.min.mjs・GLTFLoader・OrbitControls・BufferGeometryUtils / Shows generated 3D models) | [mrdoob/three.js](https://github.com/mrdoob/three.js) | MIT | `web/lib/three/LICENSE` |
 
 - `rvc/rmvpe.py` と `rvc/infer.py` は、元のファイルから推論に使う部分だけを取り出して変更しています(各ファイルの先頭に書いています)。
 - SenseNova-U1.6 の追加ノード本体(ComfyUI-SenseNova-U1)と sensenova-u1 パッケージは同梱していません。上の行は、その仕様に合わせて書いた部分(Apache-2.0 §4 に従い、ライセンスの文を `LICENSE-SenseNova-U1` に同梱し、変更したことを該当ファイルの先頭に書いています)です。
@@ -34,3 +34,8 @@
 | ComfyUI 本体と、そこに入っているライブラリ(PyTorch・torchaudio・transformers・scipy・Pillow・PyAV など) | ComfyUI に入っているものを使う | 各ライブラリのライセンス(ComfyUI は GPL-3.0) |
 | Google Fonts のフォント | 動画編集で使う人がダウンロード | フォントごと(多くは SIL Open Font License) |
 | `.index` を使うときの faiss | 使う人が入れる(任意) | MIT |
+| 文章を書く AI のモデル(Qwen3.5-9B・Qwen3 Swallow など。`.gguf`・Hugging Face の形式) | 使う人が用意(配布元のライセンスに従う) | モデルごと |
+| transformers・bitsandbytes・llama-cpp-python | 使う人が入れる(任意。transformers は ComfyUI に入っているものを使う) | Apache-2.0・MIT・MIT |
+| textlint と、そのルール | **同梱しません**。使う人が Node.js と npm で入れる(任意) | MIT(ルールごとに別) |
+| pypdf(PDF の読み込み) | 使う人が入れる(任意) | BSD-3-Clause |
+<!-- | comfyui_LLM_party | **同梱していません**。使う場合は、使う人が ComfyUI Manager などで入れます(入れ方はパネルに出ます)。使う版を固定してください(このパネルで対応を確かめた版: v1.5.0・コミット 3790b26 / Tested version: v1.5.0, commit 3790b26) | AGPL-3.0(部品ごとに別のライセンスが重なります) | -->

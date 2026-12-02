@@ -1,5 +1,3 @@
-// 一覧の項目(画像・動画のファイル)にカーソルを乗せたとき、その絵をカーソルの横に重ねて出す。
-// 動画は最初のほうのコマ。色は、その一覧の背景・枠の色に合わせる
 import { api } from "../../scripts/api.js";
 
 const IMG = /\.(png|jpe?g|webp|gif|bmp|avif)$/i;
@@ -30,7 +28,6 @@ function box() {
   return pv;
 }
 export function hidePreview() { if (pv) pv.style.display = "none"; }
-// 背景が透明でない、いちばん近い要素の色
 function colorsOf(el) {
   for (let e = el; e && e.nodeType === 1; e = e.parentElement) {
     const c = getComputedStyle(e);
@@ -43,7 +40,6 @@ function place(x, y) {
   pv.style.left = `${x + g + w > window.innerWidth ? Math.max(4, x - g - w) : x + g}px`;
   pv.style.top = `${y + g + h > window.innerHeight ? Math.max(4, y - g - h) : y + g}px`;
 }
-// list: 一覧の要素。valueOf(項目の要素) → ファイルの値(「フォルダ/名前 [output]」など)。出さない項目は空
 export function hoverPreview(list, itemSel, valueOf) {
   if (list._ccaPv) return;
   list._ccaPv = true;
@@ -51,7 +47,7 @@ export function hoverPreview(list, itemSel, valueOf) {
     const it = e.target.closest?.(itemSel);
     const v = it && list.contains(it) ? valueOf(it) : "";
     const kind = v ? mediaKind(v) : "";
-    if (!kind) { hidePreview(); return; }
+    if (!kind) { if (!it?.hasAttribute?.("data-pvt")) hidePreview(); return; }
     box();
     if (pv.dataset.v !== v) {
       pv.dataset.v = v;
@@ -60,7 +56,7 @@ export function hoverPreview(list, itemSel, valueOf) {
       Object.assign(m.style, { display: "block", maxWidth: "260px", maxHeight: "260px", borderRadius: "4px" });
       if (kind === "video") { m.muted = true; m.preload = "metadata"; m.src = `${url}#t=0.1`; } else { m.alt = ""; m.src = url; }
       const x = e.clientX, y = e.clientY;
-      m.onload = m.onloadeddata = () => { if (pv.dataset.v === v) place(x, y); }; // 大きさが分かったら置き直す
+      m.onload = m.onloadeddata = () => { if (pv.dataset.v === v) place(x, y); };
       pv.replaceChildren(m);
     }
     const c = colorsOf(list);
@@ -71,4 +67,34 @@ export function hoverPreview(list, itemSel, valueOf) {
   });
   list.addEventListener("mouseleave", hidePreview);
   list.addEventListener("scroll", hidePreview);
+}
+
+export function hoverText(list, itemSel, getText) {
+  if (list._ccaPvT) return;
+  list._ccaPvT = true;
+  let key = 0;
+  list.addEventListener("mousemove", (e) => {
+    const it = e.target.closest?.(itemSel);
+    if (!it || !list.contains(it)) { key++; if (!e.target.closest?.("[data-pv]")) hidePreview(); return; }
+    box();
+    const x = e.clientX, y = e.clientY;
+    if (it._ccaPvK && it._ccaPvK === pv.dataset.t && pv.style.display === "block") { place(x, y); return; }
+    const my = ++key;
+    Promise.resolve(getText(it)).then((r) => {
+      if (my !== key) return;
+      if (!r || !(r.title || r.text)) { hidePreview(); return; }
+      const c = colorsOf(list);
+      pv.style.background = c.bg; pv.style.borderColor = c.bd;
+      const d = document.createElement("div");
+      Object.assign(d.style, { maxWidth: "340px", fontSize: "13px", lineHeight: "1.7", whiteSpace: "pre-wrap", overflowWrap: "anywhere", padding: "4px 6px", color: getComputedStyle(list).color });
+      if (r.title) { const b = document.createElement("b"); b.textContent = r.title; b.style.display = "block"; b.style.marginBottom = "4px"; d.appendChild(b); }
+      const body = document.createElement("span"); body.textContent = String(r.text || "").replace(/\s+/g, " ").slice(0, 200) + (String(r.text || "").length > 200 ? "…" : ""); d.appendChild(body);
+      pv.replaceChildren(d);
+      pv.dataset.t = it._ccaPvK = String(Math.random());
+      pv.style.display = "block";
+      place(x, y);
+    }).catch(() => {});
+  });
+  list.addEventListener("mouseleave", () => { key++; hidePreview(); });
+  list.addEventListener("scroll", () => { key++; hidePreview(); });
 }

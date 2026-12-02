@@ -1,5 +1,5 @@
-# RVC-Project/Retrieval-based-Voice-Conversion-WebUI の infer/module/commons.py(MIT License、同じフォルダの LICENSE)。
-# もとは VITS(MIT License、LICENSE-VITS)。変えたのは import の書き方(このフォルダの中を読む)だけ
+# From RVC-Project/Retrieval-based-Voice-Conversion-WebUI, infer/module/commons.py (MIT License, see LICENSE in this folder).
+# Originally from VITS (MIT License, see LICENSE-VITS). Modified: import paths only.
 from typing import List, Optional
 import math
 

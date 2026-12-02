@@ -1,11 +1,9 @@
-// PNGinfo: 画像(PNG・JPEG・WebP)のメタデータ(A1111 の parameters / ComfyUI の prompt / NovelAI の Comment など)を読み、
-// 項目ごとにコピー・生成ページへの反映ができる。使えない項目は「その他」に入れる。
+import "./cca_dbg.js";
 import { T } from "./cca_i18n.js";
 
 let ui = null, ctx = null, cur = null, curFile = null, objUrl = null;
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
-// ---------------------------------------------------------------- PNG の文字チャンクを読む
 const utf8 = new TextDecoder("utf-8", { fatal: true }), latin = new TextDecoder("latin1");
 const text = (u) => { try { return utf8.decode(u); } catch { return latin.decode(u); } };
 async function inflate(u8) {
@@ -13,7 +11,6 @@ async function inflate(u8) {
   w.write(u8); w.close();
   return new Uint8Array(await new Response(ds.readable).arrayBuffer());
 }
-// JPEG・WebP: EXIF(UserComment など)と JPEG のコメントから読む
 function exifTexts(ex, out) {
   if (ex.length < 8) return;
   const dv = new DataView(ex.buffer, ex.byteOffset, ex.byteLength), le = ex[0] === 0x49;
@@ -34,7 +31,7 @@ function exifTexts(ex, out) {
         } else t = text(b);
         t = t.replace(/\0+$/, "");
         if (!t.trim()) continue;
-        const m = /^([A-Za-z_]+):(\{[\s\S]*)$/.exec(t); // ComfyUI の WebP: "prompt:{...}"
+        const m = /^([A-Za-z_]+):(\{[\s\S]*)$/.exec(t);
         if (tag === 0x9286) out[/Steps: \d+/.test(t) ? "parameters" : "UserComment"] = t;
         else if (m) out[m[1]] = m[2]; else out[`Exif ${NAMES[tag]}`] = t;
       }
@@ -66,7 +63,6 @@ function readWebpText(u) {
   }
   return out;
 }
-// 動画(MP4・MOV・WebM・MKV): 中に入っている JSON(ComfyUI の prompt / workflow)と A1111 形式の文を探す
 const looseUtf8 = new TextDecoder("utf-8");
 function scanJson(u, out) {
   const t = looseUtf8.decode(u);
@@ -87,7 +83,7 @@ function scanJson(u, out) {
         else if (Object.values(j).some((n) => n && n.class_type && n.inputs)) out.prompt ??= raw;
         else if (j.uc != null && j.steps != null) out.Comment ??= raw;
       }
-    } catch { /* JSON ではない */ }
+    } catch { }
     i = end;
   }
   const m = /[^\x00-\x08\x0b\x0c\x0e-\x1f]*Steps: \d+[^\x00-\x08\x0b\x0c\x0e-\x1f]*/.exec(t);
@@ -108,7 +104,7 @@ async function readVideoText(file) {
       p += size;
     }
   }
-  if (!found || !Object.keys(out).length) { // WebM・MKV など: 先頭と末尾を探す
+  if (!found || !Object.keys(out).length) {
     const N = 4 * 1024 * 1024;
     scanJson(await u8(0, Math.min(N, file.size)), out);
     if (file.size > N) scanJson(await u8(Math.max(N, file.size - N), file.size), out);
@@ -117,7 +113,6 @@ async function readVideoText(file) {
 }
 const isVideo = (f) => /^video\//.test(f.type) || /\.(mp4|m4v|mov|webm|mkv)$/i.test(f.name);
 const isPdf = (f) => f.type === "application/pdf" || /\.pdf$/i.test(f.name);
-// PDF: Info の Keywords に入れた「CCA1:」+ base64(zlib(JSON {parameters}))を探す(文字は ASCII でも UTF-16 でも読める)
 async function readPdfText(file) {
   const out = {}, N = 1024 * 1024, M = 4 * N;
   const parts = [file.slice(0, Math.min(N, file.size))];
@@ -133,15 +128,14 @@ async function readPdfText(file) {
       const j = JSON.parse(utf8.decode(await inflate(u)));
       if (j?.parameters) out.parameters = j.parameters;
       break;
-    } catch { /* 読めなければ無視 */ }
+    } catch { }
   }
   return out;
 }
 async function readMeta(file) { return isPdf(file) ? readPdfText(file) : isVideo(file) ? readVideoText(file) : readPngText(await file.arrayBuffer()); }
 
-// ---------------------------------------------------------------- メタデータを消して保存(再エンコードしない=劣化なし)
 const cat = (parts) => new Blob(parts);
-function stripPng(u, add) { // add: 入れ直す文字チャンク(主要項目のみ残して保存)
+function stripPng(u, add) {
   const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), parts = [u.subarray(0, 8)];
   let p = 8;
   while (p + 12 <= u.length) {
@@ -150,7 +144,7 @@ function stripPng(u, add) { // add: 入れ直す文字チャンク(主要項目�
     p += 12 + len;
     if (type === "IEND") break;
   }
-  if (add) parts.splice(2, 0, add); // IHDR の直後
+  if (add) parts.splice(2, 0, add);
   return cat(parts);
 }
 function stripJpeg(u, add) {
@@ -160,7 +154,7 @@ function stripJpeg(u, add) {
     const m = u[p + 1];
     if (m === 0xda) break;
     if (m === 0x01 || (m >= 0xd0 && m <= 0xd8)) { parts.push(u.subarray(p, p + 2)); p += 2; continue; }
-    if (add && !ins && m !== 0xe0) { parts.push(add); ins = true; } // JFIF の次に EXIF を入れる
+    if (add && !ins && m !== 0xe0) { parts.push(add); ins = true; }
     const len = (u[p + 2] << 8) | u[p + 3], head = latin.decode(u.subarray(p + 4, p + 4 + 28));
     if (!(m === 0xfe || (m === 0xe1 && (head.startsWith("Exif") || head.startsWith("http://ns.adobe.com/xap"))))) parts.push(u.subarray(p, p + 2 + len));
     p += 2 + len;
@@ -169,7 +163,7 @@ function stripJpeg(u, add) {
   parts.push(u.subarray(p));
   return cat(parts);
 }
-function stripWebp(u, ex) { // ex: 入れ直す EXIF(主要項目のみ残して保存)
+function stripWebp(u, ex) {
   const dv = new DataView(u.buffer, u.byteOffset, u.byteLength), chunks = [];
   let p = 12, total = 4, hasX = false, img = null, alpha = false;
   while (p + 8 <= u.length) {
@@ -178,13 +172,13 @@ function stripWebp(u, ex) { // ex: 入れ直す EXIF(主要項目のみ残して
     if (tag === "ALPH") alpha = true;
     if (tag !== "EXIF" && tag !== "XMP ") {
       let c = u.slice(p, p + 8 + size + pad);
-      if (tag === "VP8X") { hasX = true; c[8] = (c[8] & ~(0x08 | 0x04)) | (ex ? 0x08 : 0); } // EXIF・XMP の印を付け直す
+      if (tag === "VP8X") { hasX = true; c[8] = (c[8] & ~(0x08 | 0x04)) | (ex ? 0x08 : 0); }
       chunks.push(c); total += c.length;
     }
     p += 8 + size + pad;
   }
   if (ex) {
-    if (!hasX) { // 簡易形式には、拡張の見出し(VP8X)を付ける
+    if (!hasX) {
       if (!img) throw new Error(T("この形式は主要項目のみ残して保存できません(PNG・JPEG・WebP)"));
       const d = img.d; let w, h;
       if (img.tag === "VP8L") { const b = (d[1] | (d[2] << 8) | (d[3] << 16) | (d[4] << 24)) >>> 0; w = (b & 0x3fff) + 1; h = ((b >>> 14) & 0x3fff) + 1; alpha = alpha || ((b >>> 28) & 1) === 1; }
@@ -200,10 +194,10 @@ function stripWebp(u, ex) { // ex: 入れ直す EXIF(主要項目のみ残して
   const head = u.slice(0, 12); new DataView(head.buffer).setUint32(4, total, true);
   return cat([head, ...chunks]);
 }
-async function stripMp4(file) { // udta・meta・uuid を同じ大きさの free に置き換える(動画の中身・位置は変えない)
+async function stripMp4(file) {
   const bytes = async (a, b) => new Uint8Array(await file.slice(a, b).arrayBuffer());
   const kill = ["udta", "meta", "uuid"];
-  const edits = []; // [箱の位置, 大きさ, 見出しの長さ]
+  const edits = [];
   const walk = async (a, b, inMoov) => {
     let p = a;
     while (p + 8 <= b) {
@@ -220,7 +214,7 @@ async function stripMp4(file) { // udta・meta・uuid を同じ大きさの free
   await walk(0, file.size, false);
   if (!edits.length) return file;
   const parts = []; let last = 0;
-  for (const [at, size, hd] of edits) { // 種類を free にして、中身を 0 で埋める(箱の大きさは変えない)
+  for (const [at, size, hd] of edits) {
     parts.push(file.slice(last, at + 4), new Uint8Array([0x66, 0x72, 0x65, 0x65]), file.slice(at + 8, at + hd), new Uint8Array(size - hd));
     last = at + size;
   }
@@ -242,8 +236,6 @@ async function saveStripped() {
   if (!curFile) return;
   try { await saveBlob(await stripMeta(curFile), curFile, "_clean", T("メタデータを消して保存しました")); } catch (e) { msg(e.message, true); }
 }
-// ---------------------------------------------------------------- 主要項目のみ残して保存(PNG・JPEG・WebP。再エンコードしない)
-// 残す: プロンプト(範囲別・マイナスプロンプトを含む)・ネガティブプロンプト・モデル(VAE・テキストエンコーダ・LoRA を含む)・ Hires. fix の設定・CFG・ステップ数・サンプラー・シード・CCA の版
 const KEEP_SET = ["Steps", "Sampler", "Schedule type", "CFG scale", "Seed", "Model", "Model hash", "Model type", "VAE", "VAE hash", "Text encoder", "Text encoder 2", "Lora hashes", "Denoising strength", "Hires upscale", "Hires steps", "Hires upscaler", "Hires CFG Scale", "CCA Minus Prompt", "CCA Range"];
 const quoteVal = (s) => (/[,\n:"]/.test(String(s)) ? JSON.stringify(String(s)) : String(s));
 async function mainText(file) {
@@ -253,8 +245,8 @@ async function mainText(file) {
     const a = parseParams(ch.parameters);
     pos = a.positive; neg = a.negative;
     for (const k of KEEP_SET) if (a.set[k] != null && a.set[k] !== "") set[k] = a.set[k];
-    if (/^CCA Generator\b/.test(a.set.Version || "")) set.Version = a.set.Version; // CCA の版(他のツールの版は残さない)
-  } else { // ComfyUI の prompt などから読める分だけ
+    if (/^CCA Generator\b/.test(a.set.Version || "")) set.Version = a.set.Version;
+  } else {
     const { info } = interpret(ch);
     pos = info.positive || ""; neg = info.negative || "";
     const map = { Steps: info.steps, Sampler: info.sampler, "Schedule type": info.scheduler, "CFG scale": info.cfg, Seed: info.seed, Model: info.model, "Model hash": info.hash, "Model type": info.model_type, "CCA Minus Prompt": info.negw, "CCA Range": info.range };
@@ -268,7 +260,7 @@ async function mainText(file) {
   return lines.join("\n");
 }
 const be16 = (n) => [(n >> 8) & 255, n & 255], be32 = (n) => [(n >>> 24) & 255, (n >>> 16) & 255, (n >>> 8) & 255, n & 255];
-function exifOf(txt) { // UserComment だけの EXIF(TIFF 部分)。UTF-16 で入らないほど長ければ UTF-8 で入れる
+function exifOf(txt) {
   const utf16 = (s) => { const o = new Uint8Array(s.length * 2); for (let i = 0; i < s.length; i++) { const c = s.charCodeAt(i); o[i * 2] = c >> 8; o[i * 2 + 1] = c & 255; } return o; };
   const asc = (s) => Uint8Array.from(s, (c) => c.charCodeAt(0));
   const bodies = [[asc("UNICODE\0"), utf16(txt)], [asc("ASCII\0\0\0"), new TextEncoder().encode(txt)]];
@@ -337,16 +329,15 @@ async function readPngText(buf) {
       else if (type === "zTXt") { const z = d.indexOf(0); out[latin.decode(d.subarray(0, z))] = text(await inflate(d.subarray(z + 2))); }
       else if (type === "iTXt") {
         const z = d.indexOf(0), comp = d[z + 1];
-        let q = z + 3; q = d.indexOf(0, q) + 1; q = d.indexOf(0, q) + 1; // 言語タグ・翻訳したキーワードを飛ばす
+        let q = z + 3; q = d.indexOf(0, q) + 1; q = d.indexOf(0, q) + 1;
         const body = d.subarray(q);
         out[latin.decode(d.subarray(0, z))] = text(comp ? await inflate(body) : body);
       }
-    } catch { /* 読めないチャンクは無視 */ }
+    } catch { }
   }
   return out;
 }
 
-// ---------------------------------------------------------------- 中身の解釈
 function parseParams(t) {
   const lines = t.split("\n");
   let si = -1;
@@ -357,7 +348,7 @@ function parseParams(t) {
     if (!inNeg && l.startsWith("Negative prompt:")) { inNeg = true; neg.push(l.slice(16).trimStart()); } else (inNeg ? neg : pos).push(l);
   }
   const set = {};
-  if (si >= 0) for (const m of lines[si].matchAll(/\s*([\w][\w \-/.]*?):\s*("(?:\\.|[^\\"])*"|[^,]*)(?:,|$)/g)) set[m[1].trim()] = (() => { const r = m[2].trim(); if (r.startsWith('"')) { try { return JSON.parse(r); } catch { /* そのまま */ } } return r.replace(/^"(.*)"$/s, "$1"); })();
+  if (si >= 0) for (const m of lines[si].matchAll(/\s*([\w][\w \-/.]*?):\s*("(?:\\.|[^\\"])*"|[^,]*)(?:,|$)/g)) set[m[1].trim()] = (() => { const r = m[2].trim(); if (r.startsWith('"')) { try { return JSON.parse(r); } catch { } } return r.replace(/^"(.*)"$/s, "$1"); })();
   return { positive: pos.join("\n").trim(), negative: neg.join("\n").trim(), set };
 }
 function parseComfy(txt) {
@@ -379,17 +370,16 @@ function parseComfy(txt) {
     o.positive = strOf(ks.inputs.positive); o.negative = strOf(ks.inputs.negative);
     for (const [k, a] of [["seed", "seed"], ["seed", "noise_seed"], ["steps", "steps"], ["cfg", "cfg"], ["sampler", "sampler_name"], ["scheduler", "scheduler"]]) if (o[k] == null && ks.inputs[a] != null && !Array.isArray(ks.inputs[a])) o[k] = ks.inputs[a];
   }
-  for (const n of nodes) { // CCA のノードなど、値を直接持っているもの
+  for (const n of nodes) {
     const i = n.inputs, lit = (v) => (v != null && !Array.isArray(v) ? v : undefined);
     for (const [k, a] of [["positive", "positive"], ["negative", "negative"], ["steps", "steps"], ["cfg", "cfg"], ["seed", "seed"], ["sampler", "sampler_name"], ["scheduler", "scheduler"], ["width", "width"], ["height", "height"], ["model", "ckpt_name"], ["model", "unet_name"]]) {
       const v = lit(i[a]);
       if (o[k] == null && v !== undefined && (typeof v !== "string" || v !== "")) o[k] = v;
     }
-    // CCA のノードに残っているモデルの種別(モデルを反映するとき、先に種別を切り替える)
     if (o.model_type == null && /^CCAGen/.test(n.class_type || "") && typeof i.model_type === "string" && i.model_type) o.model_type = i.model_type;
     if (typeof i.negw_settings === "string" && i.negw_settings) o.negw = o.negw ?? i.negw_settings;
     if (typeof i.layout_boxes === "string" && i.layout_boxes && o.range == null) {
-      try { const l = JSON.parse(i.layout_boxes), st = i.regional_settings ? JSON.parse(i.regional_settings) : null; if (l?.boxes?.length) o.range = JSON.stringify(st ? { ...l, settings: st } : l); } catch { /* 読めない枠は使わない */ }
+      try { const l = JSON.parse(i.layout_boxes), st = i.regional_settings ? JSON.parse(i.regional_settings) : null; if (l?.boxes?.length) o.range = JSON.stringify(st ? { ...l, settings: st } : l); } catch { }
     }
     if (/lora/i.test(n.class_type) && typeof i.lora_name === "string") extra.push(["LoRA", `${i.lora_name} (${i.strength_model ?? i.strength ?? ""})`]);
   }
@@ -415,26 +405,25 @@ function interpret(ch) {
     if (s["CCA Minus Prompt"]) take({ negw: s["CCA Minus Prompt"] });
     if (s["CCA Range"]) take({ range: s["CCA Range"] });
     if (s["CCA Tile"]) take({ tile: s["CCA Tile"] });
-    if (s["CCA Adv"]) { // 前の版の書き方(まとめて1つ): マイナスプロンプトと範囲別指定に分ける
+    if (s["CCA Adv"]) {
       try {
         const a = JSON.parse(s["CCA Adv"]), pick = (re) => Object.fromEntries(Object.entries(a).filter(([k]) => re.test(k)));
         const ng = pick(/^negw_/), rg = pick(/^(regional_|layout_native)/);
         if (Object.keys(ng).length) take({ negw: JSON.stringify({ settings: ng }) });
         if (Object.keys(rg).length) { const r = (() => { try { return JSON.parse(s["CCA Range"]); } catch { return {}; } })(); take({ range: JSON.stringify({ ...r, settings: rg }) }); }
-      } catch { /* 読めない設定は使わない */ }
+      } catch { }
     }
     const done = new Set(["CCA Minus Prompt", "CCA Range", "CCA Tile", "CCA Adv", "Steps", "CFG scale", "Seed", "Sampler", "Schedule type", "Model", "Model hash", "Model type", "Size"]);
     for (const [k, v] of Object.entries(s)) if (!done.has(k) || (k === "CFG scale" && num(k) === undefined) || (k === "Steps" && num(k) === undefined) || (k === "Seed" && num(k) === undefined)) extra.push([k, v]);
     if (!a.set.Steps && !a.positive && !a.negative) extra.push(["parameters", ch.parameters]);
   }
-  if (ch["CCA Tile"]) { used.add("CCA Tile"); take({ tile: ch["CCA Tile"] }); } // 生成情報の無い元画像のタイル
+  if (ch["CCA Tile"]) { used.add("CCA Tile"); take({ tile: ch["CCA Tile"] }); }
   if (ch.prompt) { const c = parseComfy(ch.prompt); if (c) { used.add("prompt"); take(c.o); extra.push(...c.extra); } }
   if (ch.Comment) { const n = parseNai(ch); if (n) { used.add("Comment"); used.add("Description"); take(n.o); extra.push(...n.extra); } }
   for (const [k, v] of Object.entries(ch)) if (!used.has(k) && String(v).trim()) extra.push([k, v]);
   return { info, extra };
 }
 
-// ---------------------------------------------------------------- 項目の作成と反映
 function buildItems(info) {
   const L = [["positive", "プロンプト", true], ["negative", "ネガティブプロンプト", true], ["negw", "マイナスプロンプト", true], ["range", "範囲別指定", true], ["tile", "タイル設定", true], ["model", "利用モデル"], ["cfg", "CFG"], ["steps", "ステップ数"], ["sampler", "サンプラー"], ["scheduler", "スケジューラー"], ["seed", "シード"], ["width", "幅"], ["height", "高さ"]];
   return L.filter(([k]) => info[k] != null && info[k] !== "").map(([k, label, long]) => ({ k, label: T(label), value: String(info[k]), long: !!long, mt: k === "model" ? info.model_type : undefined, note: k === "model" && info.hash ? `${T("モデルハッシュ")}: ${info.hash}` : "" }));
@@ -452,31 +441,29 @@ function samplerOf(raw) {
   return { s, sch };
 }
 const pick = (opts, want) => opts.find((o) => String(o).toLowerCase() === String(want).toLowerCase());
-// 反映する。成功なら null、失敗なら理由
 async function apply(it) {
   const v = it.value;
-  if (it.k === "positive" || it.k === "negative") { // 追加: 画像合成の「プロンプトを作る」と同じく欄の最後に足す / 入れ替え: 欄の中身を置き換える
+  if (it.k === "positive" || it.k === "negative") {
     const c = String(ctx.get(it.k) || "").trim();
     await ctx.set(it.k, mode() === "replace" || !c ? v : `${c}\n${v}`);
     return null;
   }
-  const setAll = async (o) => { for (const [k, x] of Object.entries(o || {})) { if (/_preset$/.test(k)) continue; try { await ctx.set(k, x); } catch { /* 無い項目は飛ばす */ } } };
-  if (it.k === "negw") { // マイナスプロンプトの設定(語はプロンプトに入っている)
+  const setAll = async (o) => { for (const [k, x] of Object.entries(o || {})) { if (/_preset$/.test(k)) continue; try { await ctx.set(k, x); } catch { } } };
+  if (it.k === "negw") {
     let a; try { a = JSON.parse(v); } catch { return T("読み取れません"); }
     await setAll(negwFix(a.settings || (a.terms ? {} : a))); await ctx.advCommit?.(); return null;
   }
-  if (it.k === "range") { // 範囲別指定: 枠とそのプロンプト + 設定
+  if (it.k === "range") {
     let a; try { a = JSON.parse(v); } catch { return T("読み取れません"); }
     const { settings, ...layout } = a || {};
     if (layout.boxes?.length) await ctx.set("layout_boxes", JSON.stringify(layout));
     await setAll(negwFix(settings)); await ctx.advCommit?.(); return null;
   }
-  if (it.k === "tile") { // 複数画像タイル生成の設定(文字の置き換え・並べ方・保存形式など)
+  if (it.k === "tile") {
     let a; try { a = JSON.parse(v); } catch { return T("読み取れません"); }
     return ctx.applyTile?.(a) ? null : T("読み取れません");
   }
   if (it.k === "model") {
-    // 種別が違うまま別の種別のモデルを入れると、生成できない組み合わせになるので、先に種別を合わせる
     if (it.mt && ctx.get("model_type") !== it.mt) {
       if (!ctx.options("model_type").includes(it.mt)) return T("このモデルの種別がありません") + `: ${it.mt}`;
       await ctx.set("model_type", it.mt);
@@ -504,7 +491,6 @@ async function apply(it) {
   await ctx.set(it.k, n); return null;
 }
 
-// ---------------------------------------------------------------- 画面
 function css() {
   if (document.getElementById("cca-pnginfo-style")) return;
   const s = document.createElement("style");
@@ -562,13 +548,13 @@ function build() {
     i.click();
   };
   $('[data-p="pick"]').onclick = pick;
-  $('[data-p="body"]').addEventListener("click", () => { if (!cur) pick(); }); // 何も読んでいないときは、中をクリックして選ぶ
-  try { const m = localStorage.getItem(MODE_KEY); if (m) ui.querySelector(`input[name="cca-pi-mode"][value="${m}"]`).checked = true; } catch { /* 無視 */ }
-  for (const r of ui.querySelectorAll('input[name="cca-pi-mode"]')) r.onchange = () => { try { localStorage.setItem(MODE_KEY, mode()); } catch { /* 無視 */ } };
+  $('[data-p="body"]').addEventListener("click", () => { if (!cur) pick(); });
+  try { const m = localStorage.getItem(MODE_KEY); if (m) ui.querySelector(`input[name="cca-pi-mode"][value="${m}"]`).checked = true; } catch { }
+  for (const r of ui.querySelectorAll('input[name="cca-pi-mode"]')) r.onchange = () => { try { localStorage.setItem(MODE_KEY, mode()); } catch { } };
   $('[data-p="all"]').onclick = applyAll;
   $('[data-p="strip"]').onclick = saveStripped;
   $('[data-p="keep"]').onclick = saveMain;
-  let downOutside = false; // モーダルの外(暗い所)をクリックしたら閉じる。中から外へドラッグして離したときは閉じない
+  let downOutside = false;
   ui.addEventListener("mousedown", (e) => { downOutside = e.target === ui; });
   ui.addEventListener("click", (e) => { if (e.target === ui && downOutside) close(); });
   ui.addEventListener("dragover", (e) => { e.preventDefault(); ui.classList.add("drag"); });
@@ -583,7 +569,6 @@ async function copyText(t) {
     const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a); a.select(); document.execCommand("copy"); a.remove();
   }
 }
-// 個別の反映メッセージ: 押した項目の下だけに出す(画像合成の「プロンプトを作る」と同じ × 付き。成功は 5 秒で消える)
 function itemMsg(sec, text, err) {
   sec._msg?.remove();
   const d = document.createElement("div");

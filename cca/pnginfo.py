@@ -1,15 +1,3 @@
-"""生成した画像に生成情報を入れて保存する(第25版)。
-
-PNG に次を入れる:
-  parameters … A1111 / Forge と同じ書き方の生成情報(プロンプト・ネガティブ・ステップ数・サンプラー・CFG・シード・
-                サイズ・モデルとハッシュ・LoRA とハッシュ・Hires など)。多くの投稿サイト・ツールが読める形
-  prompt / workflow … ComfyUI 本体の SaveImage と同じ(ComfyUI にドラッグして開き直せる)
-
-ハッシュ(投稿サイトがモデルを見分ける値):
-  モデル・VAE … ファイル全体の SHA256 の先頭 10 文字(A1111 の Model hash。サイトの AutoV2)
-  LoRA       … safetensors は中身(先頭の見出しを除いた所)の SHA256 の先頭 12 文字(A1111 の Lora hashes。AutoV3)
-大きいファイルは計算に時間が掛かるので、ファイルの大きさ・更新日時と一緒に user/default/cca_generator/model_hashes.json に覚える。
-"""
 import hashlib
 import json
 import logging
@@ -26,11 +14,10 @@ from .panel import parse_loras
 from .specs import NONE, TYPE_INFO, hires_supported
 from .store import _base_dir
 
-from .version import TOOL_NAME, VERSION as TOOL_VERSION  # 版は pyproject.toml の version の 1 か所で設定する
+from .version import TOOL_NAME, VERSION as TOOL_VERSION
 HASH_FILE = "model_hashes.json"
 _lock = threading.Lock()
 
-# ComfyUI のサンプラー名 → A1111 / Forge の書き方(無いものはそのまま)
 SAMPLER_NAMES = {
     "euler": "Euler", "euler_ancestral": "Euler a", "euler_cfg_pp": "Euler CFG++", "euler_ancestral_cfg_pp": "Euler a CFG++",
     "heun": "Heun", "heunpp2": "Heun++ 2", "dpm_2": "DPM2", "dpm_2_ancestral": "DPM2 a", "lms": "LMS",
@@ -48,7 +35,6 @@ SCHEDULER_NAMES = {
 }
 
 
-# ---------------------------------------------------------------- ハッシュ
 def _hash_path():
     return os.path.join(_base_dir(), HASH_FILE)
 
@@ -58,7 +44,7 @@ def _read_hashes():
         with open(_hash_path(), "r", encoding="utf-8") as f:
             d = json.load(f)
         return d if isinstance(d, dict) else {}
-    except Exception:  # noqa: BLE001  無い・壊れている → 計算し直す
+    except Exception:  # noqa: BLE001
         return {}
 
 
@@ -86,7 +72,6 @@ def _safetensors_offset(path):
 
 
 def file_hashes(path, lora=False):
-    """{"sha256": ファイル全体, "tensors": safetensors の中身(LoRA のときだけ)}。覚えた値があれば計算しない"""
     path = os.path.abspath(path)
     st = os.stat(path)
     sig = [st.st_size, int(st.st_mtime)]
@@ -127,7 +112,7 @@ def model_hash(folder, name):
         return ""
     try:
         return file_hashes(p)["sha256"][:10]
-    except Exception:  # noqa: BLE001  読めなくても保存は続ける
+    except Exception:  # noqa: BLE001
         logging.exception("[CCA Generator] モデルのハッシュを計算できませんでした: %s", name)
         return ""
 
@@ -146,9 +131,7 @@ def lora_hash(name, folders=("loras",)):
     return ""
 
 
-# ---------------------------------------------------------------- 実行した設定(prompt の CCA の内部ノードから読む)
 def collect(prompt):
-    """prompt(API 形式)から、パネルの値を {キー: 値} で返す。パネルが無ければ None"""
     if not isinstance(prompt, dict):
         return None
     by = {}
@@ -162,7 +145,6 @@ def collect(prompt):
     out = dict(panel)
     for p in parts:
         out.update(by.get(p, {}))
-    # つないだ入力(リスト)は値ではないので使わない
     return {k: v for k, v in out.items() if not isinstance(v, list)}
 
 
@@ -182,7 +164,6 @@ def _num(v):
 
 
 def build_parameters(v, width, height):
-    """A1111 / Forge の書き方の生成情報(文字列)"""
     mt, task = v.get("model_type"), v.get("task")
     info = TYPE_INFO.get(mt) or {}
     loader = info.get("loader")
@@ -190,7 +171,6 @@ def build_parameters(v, width, height):
     positive = str(positive or "")
     negative = str(v.get("negative") or "")
 
-    # LoRA(パネルの一覧・Turbo・MOSS の Edit)
     loras = []
     try:
         for l in parse_loras(v.get("loras")):
@@ -235,7 +215,6 @@ def build_parameters(v, width, height):
     else:
         f.append(("Size", f"{width}x{height}"))
 
-    # モデル
     if loader == "ckpt":
         name, folder = v.get("ckpt_name"), "checkpoints"
     elif loader == "wan14":
@@ -247,7 +226,7 @@ def build_parameters(v, width, height):
         if h:
             f.append(("Model hash", h))
         f.append(("Model", _stem(name)))
-    if mt:  # CCA のモデルの種別(PNGinfo で反映するとき、先に種別を切り替えるため)
+    if mt:
         f.append(("Model type", str(mt)))
     if loader != "ckpt" and v.get("vae_name") not in (None, "", NONE):
         h = model_hash("vae", v["vae_name"])
@@ -280,8 +259,7 @@ def build_parameters(v, width, height):
         f.append(("Lora hashes", ", ".join(hs)))
     tmpl = v.get("wildcard_template")
     if isinstance(tmpl, str) and tmpl.strip() and tmpl != positive:
-        f.append(("Template", tmpl))  # ワイルドカードを置き換える前の文(Dynamic Prompts と同じ名前)
-    # マイナスプロンプト(語と設定)と、範囲別指定(枠・枠ごとのプロンプトと設定)。PNGinfo・履歴から戻せるように入れる
+        f.append(("Template", tmpl))
     def _json(src):
         raw = v.get(src)
         try:
@@ -293,7 +271,6 @@ def build_parameters(v, width, height):
         from .regional import METHOD_AUTO, METHOD_DIFF, METHOD_VALUE
         st = mp.get("settings")
         if isinstance(st, dict) and st.get("negw_method") in (METHOD_AUTO, METHOD_VALUE, METHOD_DIFF):
-            # 方式は日本語の表示名ではなく英語の値(auto / value / diff)で入れる(PNGinfo で戻すときに表示名に直す)
             mp = dict(mp, settings=dict(st, negw_method={METHOD_AUTO: "auto", METHOD_VALUE: "value", METHOD_DIFF: "diff"}[st["negw_method"]]))
         f.append(("CCA Minus Prompt", json.dumps(mp, ensure_ascii=False, separators=(",", ":"))))
     lay = _json("layout_boxes")
@@ -307,7 +284,6 @@ def build_parameters(v, width, height):
     return "\n".join(lines)
 
 
-# ---------------------------------------------------------------- 保存するノード(SaveImage の代わり)
 class CCASaveImage:
     CATEGORY = "CCA Generator"
     FUNCTION = "save_images"
@@ -337,7 +313,7 @@ class CCASaveImage:
                 v = collect(prompt)
                 if v:
                     params = build_parameters(v, int(images[0].shape[1]), int(images[0].shape[0]))
-            except Exception:  # noqa: BLE001  生成情報が作れなくても画像は保存する
+            except Exception:  # noqa: BLE001
                 logging.exception("[CCA Generator] 生成情報を作れませんでした")
         results = []
         for batch_number, image in enumerate(images):

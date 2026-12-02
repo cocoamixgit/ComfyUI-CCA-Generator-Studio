@@ -1,9 +1,3 @@
-"""画像・動画を読み込む場所の追加(ComfyUI 標準の input 以外)。
-
-追加したフォルダは media_dirs.json(model_dirs.json と同じ形)に保存する。
-画像は、input/cca_links の下にフォルダへのリンク(Windows はジャンクション)を作って、
-ComfyUI の画像ノードが直接読める名前(cca_links/<名前>/<ファイル>)で入力画像のプルダウンに出す。コピーはしない。
-"""
 import asyncio
 import hashlib
 import json
@@ -37,7 +31,6 @@ def _path():
 
 
 def _raw():
-    """{"images": [...], "videos": [...], "hidden": {"images": [...], "videos": [...]}}(hidden = 外した標準の場所)"""
     try:
         with open(_path(), "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -54,7 +47,6 @@ def _raw():
 
 
 def options():
-    """{recursive: サブフォルダも探す(既定 False), history_top: 生成履歴のファイルを一番上に足す(既定 True)}"""
     return _raw()["options"]
 
 
@@ -68,7 +60,6 @@ def set_option(name, value):
 
 
 def _scan(p, kind):
-    """フォルダ内のファイル名(サブフォルダを含める設定なら、p からの相対パス)"""
     exts = EXTS[kind]
     if not options()["recursive"]:
         return sorted(f.name for f in os.scandir(p) if f.is_file() and f.name.lower().endswith(exts))
@@ -81,7 +72,6 @@ def _scan(p, kind):
 
 
 def history_files(kind):
-    """ComfyUI の生成履歴にある出力ファイル(新しい順)。\"サブフォルダ/ファイル [output]\" の形"""
     out = []
     try:
         from server import PromptServer
@@ -116,7 +106,6 @@ def _shown_standard(kind, raw=None):
 
 
 def shows(kind, which):
-    """標準の場所(which = "input" か "output")を、この種類の一覧に出しているか(外していなければ True)"""
     d = folder_paths.get_input_directory() if which == "input" else folder_paths.get_output_directory()
     return any(_same(d, p) for p in _shown_standard(kind))
 
@@ -136,7 +125,6 @@ def normalize(path):
 
 
 def _standard(kind):
-    """標準の場所(外せない。最低 1 個)"""
     return [os.path.normpath(p) for p in (folder_paths.get_input_directory(), folder_paths.get_output_directory())]
 
 
@@ -154,7 +142,7 @@ def add(kind, path):
     with _lock:
         data = _raw()
         std = next((s for s in _standard(kind) if _same(s, p)), None)
-        if std:  # 外していた標準の場所を戻す
+        if std:
             if std in _shown_standard(kind, data):
                 raise ValueError(tr("このフォルダはすでにあります"))
             data["hidden"][kind] = [h for h in data["hidden"][kind] if not _same(h, std)]
@@ -164,7 +152,7 @@ def add(kind, path):
             raise ValueError(tr("このフォルダはすでにあります"))
         data[kind].append(p)
         _save(data)
-    ensure_link(p)  # 画像・動画とも、input の中のリンク経由で ComfyUI のノードに渡す
+    ensure_link(p)
     return p
 
 
@@ -179,7 +167,7 @@ def remove(kind, path):
             raise ValueError(tr("一覧にないフォルダです"))
         if len(_shown_standard(kind, data)) + len(data[kind]) <= 1:
             raise ValueError(tr("最低 1 個は残す必要があります"))
-        if std is not None:  # 標準の場所は、外した記録を残す(あとから追加で戻せる)
+        if std is not None:
             data["hidden"][kind].append(std)
         else:
             data[kind].remove(p)
@@ -198,7 +186,6 @@ def _link_path(p):
 
 
 def ensure_link(p):
-    """input/cca_links/<名前> → フォルダ のリンクを作る(あれば何もしない)。リンクの相対名を返す"""
     link = _link_path(p)
     if not os.path.lexists(link):
         os.makedirs(os.path.dirname(link), exist_ok=True)
@@ -217,18 +204,16 @@ def _drop_link(p):
         if os.path.islink(link):
             os.unlink(link)
         elif os.path.lexists(link):
-            os.rmdir(link)  # ジャンクションは中身ごと消さず、リンクだけ外れる
+            os.rmdir(link)
     except OSError:
         pass
 
 
 def list_images():
-    """追加したフォルダの画像(入力画像のプルダウン用)。cca_links/<名前>/<ファイル> の形"""
     return list_files("images")
 
 
 def list_files(kind, suffix=""):
-    """追加したフォルダのファイル。cca_links/<名前>/<ファイル><suffix> の形(動画は " [input]" を付ける)"""
     out = []
     for p in load()[kind]:
         if not os.path.isdir(p):
@@ -250,7 +235,6 @@ def _count(p, kind):
 
 
 def info():
-    """model_dirs.info() と同じ形: {kind: {label, help, paths: [{path, registered, custom, source, count}]}}"""
     raw = _raw()
     out = {}
     for kind, label in KINDS.items():
@@ -258,14 +242,12 @@ def info():
         entries = [(x, False) for x in _shown_standard(kind, raw)] + [(x, True) for x in raw[kind]]
         for p, custom in entries:
             if os.path.isdir(p):
-                # custom = 「外す」を出すか(標準の場所も外せる。最後の 1 個だけは外せない)
                 items.append({"path": p, "registered": p, "custom": len(entries) > 1,
                               "source": "custom" if custom else "default", "real": "", "count": _count(p, kind), "more": False})
         out[kind] = {"label": label, "help": KIND_HELP[kind], "paths": items}
     return out
 
 
-# Windows 標準の「フォルダーの選択」画面(エクスプローラーと同じ形式)。いまの前面のウィンドウ(ブラウザ)の持ち物として開くので、後ろに隠れない
 _WIN_PICKER_CS = r"""
 using System; using System.Runtime.InteropServices;
 public class CCAFolderPicker {
@@ -324,12 +306,12 @@ def _pick_blocking(initial, title=""):
         import base64
         env["CCA_INITIAL"], env["CCA_TITLE"] = initial or "", title
         env["CCA_OK"], env["CCA_NAMELABEL"] = tr("フォルダーの選択"), tr("フォルダー:")
-        env["CCA_LANGID"] = {"ja": "1041"}.get(current(), "0")  # 日本語のときだけ、画面の言語を日本語にする
+        env["CCA_LANGID"] = {"ja": "1041"}.get(current(), "0")
         ps = ("$ErrorActionPreference='Stop';[Console]::OutputEncoding=[Text.Encoding]::UTF8;"
               "Add-Type -TypeDefinition @'\n" + _WIN_PICKER_CS + "\n'@\n"
               "[CCAFolderPicker]::Pick($env:CCA_TITLE,$env:CCA_INITIAL)")
         cmd = ["powershell", "-NoProfile", "-STA", "-EncodedCommand", base64.b64encode(ps.encode("utf-16-le")).decode()]
-        kw["creationflags"] = 0x08000000  # 黒い窓を出さない
+        kw["creationflags"] = 0x08000000
     elif sys.platform == "darwin":
         cmd = ["osascript", "-e", 'POSIX path of (choose folder with prompt "%s")' % (title or "Folder")]
     else:
@@ -340,11 +322,10 @@ def _pick_blocking(initial, title=""):
     out = r.stdout.decode("utf-8", "replace").strip()
     if r.returncode != 0 and not out:
         if sys.platform == "darwin":
-            return ""  # 取り消し
+            return ""
         raise ValueError(tr("フォルダを選ぶ画面を開けませんでした。パスを直接入力してください"))
     return out
 
 
 async def pick_folder(initial="", title=""):
-    """フォルダを選ぶ画面(ComfyUI を動かしているパソコンで開く)。選んだパス(取り消しは空)を返す"""
     return await asyncio.get_running_loop().run_in_executor(None, _pick_blocking, initial, title)

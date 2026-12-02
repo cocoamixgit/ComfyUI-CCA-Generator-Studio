@@ -1,14 +1,9 @@
-"""LoRA の詳細(ⓘ)。.safetensors の先頭に書かれている説明(メタデータ)と、隣の同名 .json のメモを読んで返す。
-
-safetensors の形式: 先頭 8 バイト = 見出しの長さ(little-endian)、続けて JSON の見出し。その中の "__metadata__" に学習時の情報が入る。
-中身(重み)は読まない。
-"""
 import json
 import os
 import struct
 
-HEADER_MAX = 64 * 1024 * 1024  # 見出しの上限(これより大きいものは読まない)
-_KEYS = (  # (メタデータのキー, 表示名)。表示名は日本語で、画面側で訳す
+HEADER_MAX = 64 * 1024 * 1024
+_KEYS = (
     ("modelspec.title", "名前"), ("ss_output_name", "出力名"), ("modelspec.architecture", "種類"),
     ("ss_base_model_version", "ベースモデル"), ("ss_sd_model_name", "学習に使ったモデル"),
     ("ss_network_module", "ネットワーク"), ("ss_network_dim", "次元(dim)"), ("ss_network_alpha", "alpha"),
@@ -36,7 +31,6 @@ def _read_header(path):
 
 
 def _top_tags(meta, limit=40):
-    """学習に使ったタグの回数(ss_tag_frequency)を、多い順にまとめる"""
     try:
         freq = json.loads(meta.get("ss_tag_frequency") or "{}")
     except (TypeError, ValueError):
@@ -53,7 +47,6 @@ def _top_tags(meta, limit=40):
 
 
 def _sidecar(path):
-    """隣の <名前>.json(説明・トリガーワード・メモ)。無ければ空"""
     p = os.path.splitext(path)[0] + ".json"
     try:
         with open(p, encoding="utf-8") as f:

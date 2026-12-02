@@ -1,8 +1,8 @@
 {
   "id": "11c2c016-8e68-4660-a3b3-a9fc91c26e8a",
   "revision": 2,
-  "last_node_id": 404,
-  "last_link_id": 1582,
+  "last_node_id": 406,
+  "last_link_id": 1598,
   "nodes": [
     {
       "id": 379,
@@ -688,7 +688,7 @@
       "title": "使い方",
       "properties": {},
       "widgets_values": [
-        "# CCA Generator\n\n1. 画面上部の **CCA 生成パネル** ボタンを押すと、生成パネルが開きます。\n2. パネルの **? 使い方** で、モデルごとの使い方を見られます。\n3. 項目は見出しを押すと折りたためます。「⇅ 並べ替え」を押している間は、見出しをドラッグして位置を変えられます\n   (つかんだ項目は中身ごと動き、入る所が空きます)。「✔ 完了」で固定、「移動を戻す」で並べ替えを始める前の並びに、「デフォルトの状態に戻す」で最初の並びに戻ります。  \n4. 「⚙ 設定の書き出し / 読み込み」で、パネルの設定・プロンプトのプリセット・テンプレート・編集画面の設定・項目の並びを\n   1 つのファイルにまとめて、別の PC に持っていけます。  \n5. 何枚も作って 1 枚に並べる(文字を置き換えて比べる)には「複数画像タイル生成」、プロンプトの言葉を生成のたびに変えるには  \n   「🎲 ワイルドカード」を使います(? 使い方 の「複数画像タイル生成・ワイルドカード」)。  \n"
+        "# CCA Generator\n\n1. 画面上部の **CCA 生成パネル** ボタンを押すと、生成パネルが開きます。\n2. パネルの **使い方** で、モデルごとの使い方を見られます。\n3. 項目は見出しを押すと折りたためます。「⇅ 並べ替え」を押している間は、見出しをドラッグして位置を変えられます\n   (つかんだ項目は中身ごと動き、入る所が空きます)。「✔ 完了」で固定、「移動を戻す」で並べ替えを始める前の並びに、「デフォルトの状態に戻す」で最初の並びに戻ります。  \n4. 「⚙ 設定の書き出し / 読み込み」で、パネルの設定・プロンプトのプリセット・テンプレート・編集画面の設定・項目の並びを\n   1 つのファイルにまとめて、別の PC に持っていけます。  \n5. 何枚も作って 1 枚に並べる(文字を置き換えて比べる)には「複数画像タイル生成」、プロンプトの言葉を生成のたびに変えるには  \n   「🎲 ワイルドカード」を使います(使い方 の「複数画像タイル生成・ワイルドカード」)。  \n"
       ],
       "color": "#432",
       "bgcolor": "#653"
@@ -21869,8 +21869,8 @@
         "version": 1,
         "state": {
           "lastGroupId": 17,
-          "lastNodeId": 404,
-          "lastLinkId": 1582,
+          "lastNodeId": 406,
+          "lastLinkId": 1598,
           "lastRerouteId": 0
         },
         "revision": 0,
@@ -21928,7 +21928,8 @@
               1493,
               1507,
               1526,
-              1571
+              1571,
+              1584
             ],
             "label": "プロンプト",
             "pos": [
@@ -21960,7 +21961,8 @@
               1458,
               1475,
               1508,
-              1527
+              1527,
+              1585
             ],
             "label": "ネガティブ",
             "pos": [
@@ -21993,7 +21995,8 @@
               1481,
               1495,
               1514,
-              1575
+              1575,
+              1589
             ],
             "label": "幅",
             "pos": [
@@ -22026,7 +22029,8 @@
               1482,
               1496,
               1515,
-              1576
+              1576,
+              1590
             ],
             "label": "高さ",
             "pos": [
@@ -22128,7 +22132,8 @@
               1494,
               1509,
               1528,
-              1572
+              1572,
+              1586
             ],
             "label": "シード",
             "pos": [
@@ -22168,7 +22173,8 @@
               1477,
               1510,
               1529,
-              1573
+              1573,
+              1587
             ],
             "label": "ステップ数",
             "pos": [
@@ -22208,7 +22214,8 @@
               1478,
               1511,
               1530,
-              1574
+              1574,
+              1588
             ],
             "label": "CFG",
             "pos": [
@@ -22360,7 +22367,8 @@
               1488,
               1503,
               1523,
-              1570
+              1570,
+              1583
             ],
             "label": "モデル",
             "pos": [
@@ -22615,7 +22623,8 @@
               1440,
               1442,
               1497,
-              1516
+              1516,
+              1591
             ],
             "label": "フレーム数",
             "pos": [
@@ -22633,7 +22642,8 @@
               1432,
               1436,
               1498,
-              1517
+              1517,
+              1592
             ],
             "label": "fps",
             "pos": [
@@ -22649,7 +22659,8 @@
               1444,
               1447,
               1450,
-              1452
+              1452,
+              1593
             ],
             "label": "シフト",
             "pos": [
@@ -22666,7 +22677,8 @@
               1484,
               1499,
               1518,
-              1578
+              1578,
+              1594
             ],
             "label": "参照画像(一覧)",
             "pos": [
@@ -22704,7 +22716,7 @@
             "name": "VIDEO",
             "type": "VIDEO",
             "linkIds": [
-              1521
+              1598
             ],
             "localized_name": "VIDEO",
             "label": "動画"
@@ -28554,6 +28566,14 @@
                   1581
                 ],
                 "slot_index": 27
+              },
+              {
+                "name": "route_28",
+                "type": "BOOLEAN",
+                "links": [
+                  1597
+                ],
+                "slot_index": 28
               }
             ],
             "title": "ルート (どの処理を使うか)",
@@ -29238,7 +29258,7 @@
                 "name": "output",
                 "type": "VIDEO",
                 "links": [
-                  1521
+                  1595
                 ]
               }
             ],
@@ -29491,6 +29511,166 @@
               }
             ],
             "title": "Route: SenseNova-U1.6",
+            "properties": {
+              "Node name for S&R": "ComfySwitchNode"
+            },
+            "widgets_values": [
+              false
+            ]
+          },
+          {
+            "id": 405,
+            "type": "CCAPrism",
+            "pos": [
+              460,
+              7934
+            ],
+            "size": [
+              360,
+              324
+            ],
+            "flags": {},
+            "order": 0,
+            "mode": 0,
+            "inputs": [
+              {
+                "localized_name": "model",
+                "name": "model",
+                "type": "MODEL",
+                "link": 1583
+              },
+              {
+                "localized_name": "positive",
+                "name": "positive",
+                "type": "STRING",
+                "link": 1584
+              },
+              {
+                "localized_name": "negative",
+                "name": "negative",
+                "type": "STRING",
+                "link": 1585
+              },
+              {
+                "localized_name": "seed",
+                "name": "seed",
+                "type": "INT",
+                "link": 1586
+              },
+              {
+                "localized_name": "steps",
+                "name": "steps",
+                "type": "INT",
+                "link": 1587
+              },
+              {
+                "localized_name": "cfg",
+                "name": "cfg",
+                "type": "FLOAT",
+                "link": 1588
+              },
+              {
+                "localized_name": "width",
+                "name": "width",
+                "type": "INT",
+                "link": 1589
+              },
+              {
+                "localized_name": "height",
+                "name": "height",
+                "type": "INT",
+                "link": 1590
+              },
+              {
+                "localized_name": "video_length",
+                "name": "video_length",
+                "type": "INT",
+                "link": 1591
+              },
+              {
+                "localized_name": "video_fps",
+                "name": "video_fps",
+                "type": "FLOAT",
+                "link": 1592
+              },
+              {
+                "localized_name": "video_shift",
+                "name": "video_shift",
+                "type": "FLOAT",
+                "link": 1593
+              },
+              {
+                "localized_name": "ref_images",
+                "name": "ref_images",
+                "type": "CCA_IMAGES",
+                "link": 1594,
+                "shape": 7
+              }
+            ],
+            "outputs": [
+              {
+                "localized_name": "video",
+                "name": "video",
+                "type": "VIDEO",
+                "links": [
+                  1596
+                ]
+              }
+            ],
+            "title": "Prism-T8(テキスト→動画 / 画像→動画)※追加ノード Comfyui-Prism-T8",
+            "properties": {
+              "Node name for S&R": "CCAPrism"
+            },
+            "widgets_values": [],
+            "color": "#2a363b",
+            "bgcolor": "#3f5159"
+          },
+          {
+            "id": 406,
+            "type": "ComfySwitchNode",
+            "pos": [
+              2350,
+              120
+            ],
+            "size": [
+              270,
+              100
+            ],
+            "flags": {},
+            "order": 0,
+            "mode": 0,
+            "inputs": [
+              {
+                "name": "on_false",
+                "shape": 7,
+                "type": "VIDEO",
+                "link": 1595
+              },
+              {
+                "name": "on_true",
+                "shape": 7,
+                "type": "VIDEO",
+                "link": 1596
+              },
+              {
+                "name": "switch",
+                "type": "BOOLEAN",
+                "widget": {
+                  "name": "switch"
+                },
+                "link": 1597
+              }
+            ],
+            "outputs": [
+              {
+                "name": "output",
+                "type": "VIDEO",
+                "links": [
+                  1598
+                ]
+              }
+            ],
+            "title": "Route: Prism-T8",
             "properties": {
               "Node name for S&R": "ComfySwitchNode"
             },
@@ -33612,14 +33792,6 @@
             "type": "IMAGE"
           },
           {
-            "id": 1521,
-            "origin_id": 401,
-            "origin_slot": 0,
-            "target_id": -20,
-            "target_slot": 1,
-            "type": "VIDEO"
-          },
-          {
             "id": 1570,
             "origin_id": -10,
             "origin_slot": 13,
@@ -33722,6 +33894,134 @@
             "target_id": 402,
             "target_slot": 0,
             "type": "IMAGE"
+          },
+          {
+            "id": 1583,
+            "origin_id": -10,
+            "origin_slot": 13,
+            "target_id": 405,
+            "target_slot": 0,
+            "type": "MODEL"
+          },
+          {
+            "id": 1584,
+            "origin_id": -10,
+            "origin_slot": 0,
+            "target_id": 405,
+            "target_slot": 1,
+            "type": "STRING"
+          },
+          {
+            "id": 1585,
+            "origin_id": -10,
+            "origin_slot": 1,
+            "target_id": 405,
+            "target_slot": 2,
+            "type": "STRING"
+          },
+          {
+            "id": 1586,
+            "origin_id": -10,
+            "origin_slot": 7,
+            "target_id": 405,
+            "target_slot": 3,
+            "type": "INT"
+          },
+          {
+            "id": 1587,
+            "origin_id": -10,
+            "origin_slot": 8,
+            "target_id": 405,
+            "target_slot": 4,
+            "type": "INT"
+          },
+          {
+            "id": 1588,
+            "origin_id": -10,
+            "origin_slot": 9,
+            "target_id": 405,
+            "target_slot": 5,
+            "type": "FLOAT"
+          },
+          {
+            "id": 1589,
+            "origin_id": -10,
+            "origin_slot": 2,
+            "target_id": 405,
+            "target_slot": 6,
+            "type": "INT"
+          },
+          {
+            "id": 1590,
+            "origin_id": -10,
+            "origin_slot": 3,
+            "target_id": 405,
+            "target_slot": 7,
+            "type": "INT"
+          },
+          {
+            "id": 1591,
+            "origin_id": -10,
+            "origin_slot": 27,
+            "target_id": 405,
+            "target_slot": 8,
+            "type": "INT"
+          },
+          {
+            "id": 1592,
+            "origin_id": -10,
+            "origin_slot": 28,
+            "target_id": 405,
+            "target_slot": 9,
+            "type": "FLOAT"
+          },
+          {
+            "id": 1593,
+            "origin_id": -10,
+            "origin_slot": 29,
+            "target_id": 405,
+            "target_slot": 10,
+            "type": "FLOAT"
+          },
+          {
+            "id": 1594,
+            "origin_id": -10,
+            "origin_slot": 30,
+            "target_id": 405,
+            "target_slot": 11,
+            "type": "CCA_IMAGES"
+          },
+          {
+            "id": 1595,
+            "origin_id": 401,
+            "origin_slot": 0,
+            "target_id": 406,
+            "target_slot": 0,
+            "type": "VIDEO"
+          },
+          {
+            "id": 1596,
+            "origin_id": 405,
+            "origin_slot": 0,
+            "target_id": 406,
+            "target_slot": 1,
+            "type": "VIDEO"
+          },
+          {
+            "id": 1597,
+            "origin_id": 381,
+            "origin_slot": 28,
+            "target_id": 406,
+            "target_slot": 2,
+            "type": "BOOLEAN"
+          },
+          {
+            "id": 1598,
+            "origin_id": 406,
+            "origin_slot": 0,
+            "target_id": -20,
+            "target_slot": 1,
+            "type": "VIDEO"
           }
         ],
         "extra": {}

@@ -1033,7 +1033,8 @@ function lookOverlayCss(o) {
   if (o.handleBg) out.push(`${E} .bb-h,#cca-vedit .ov .rz,#cca-vedit .win .rz,#cca-vedit .crop .h{background:${o.handleBg} !important}`);
   if (o.handleBorder) out.push(`${E} .bb-h,#cca-vedit .ov .rz,#cca-vedit .win .rz,#cca-vedit .crop .h{border-color:${o.handleBorder} !important}`);
   if (o.crop) out.push(`#cca-imged .cbox .bb,#cca-imged .cbox .bb-h,#cca-imged .lcbox .bb,#cca-imged .lcbox .bb-h,#cca-vedit .crop{border-color:${o.crop} !important}`);
-  if (o.dim) out.push(`${E} .cdim{background:${o.dim} !important}`);
+  if (o.dim) out.push(`#cca-imged .cbox,#cca-vedit .crop{box-shadow:0 0 0 9999px ${o.dim} !important}`);
+  out.push(`${E} .cdim{background:${o.chipBg || "#000000cc"} !important;color:${o.chipText || "#ffd24d"} !important}`);
   if (o.guide) out.push(`#cca-vedit .dmark .v,#cca-vedit .dmark .h{background:${o.guide} !important}\n#cca-vedit .dmark .lb{border-color:${o.guide} !important}`);
   return out.join("\n");
 }

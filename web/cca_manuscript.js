@@ -486,7 +486,13 @@ function pagesHtml(f, doc, lay, out, edit) {
       const where = { top: "flex-start", mid: "center", bottom: "flex-end" }[cov.pos] || "center";
       const block = p.kind === "back" ? `<div style="${v ? "writing-mode:vertical-rl;" : ""}color:${bImg ? "#fff" : "inherit"};${bImg ? "background:rgba(0,0,0,.45);padding:5mm 7mm;" : ""}font-size:${f.size}pt;white-space:pre-wrap;max-height:100%">${esc(cov.backText || "")}</div>`
         : `<div ${cov.shade && covImg && cov.mode === "full" ? `data-pdf-fill="#000000" data-pdf-alpha="0.45" style="background:rgba(0,0,0,.45);padding:5mm 7mm;` : `style="`}display:flex;flex-direction:column;align-items:center;gap:${sz * 0.3}pt;text-align:center;${v ? "writing-mode:vertical-rl;" : ""}color:${esc(ink)}"><div style="font-size:${sz}pt;font-weight:bold">${esc(doc.title)}</div>${cov.sub ? `<div style="font-size:${f.size * 1.3}pt">${esc(cov.sub)}</div>` : ""}<div style="font-size:${f.size * 1.2}pt">${esc(doc.author || "")}</div></div>`;
-      const pic = p.kind === "back" && bImg ? `<img src="${bImg}" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover">` : p.kind === "cover" && useImg ? `<img src="${covImg}" style="position:absolute;left:0;top:0;width:100%;height:${cov.mode === "top" ? 62 : 100}%;object-fit:cover">` : "";
+      const pic = p.kind === "back" && bImg ? `<img src="${bImg}" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover">` : p.kind === "cover" && useImg ? (cov.fit === "height"
+        // the whole height of the picture's area; the width follows it (centered, cut at the edges of the page)
+        ? `<div style="position:absolute;left:0;top:0;width:100%;height:${cov.mode === "top" ? 62 : 100}%;overflow:hidden"><img src="${covImg}" style="position:absolute;left:50%;top:0;height:100%;width:auto;max-width:none;transform:translateX(-50%)"></div>`
+        : cov.fit === "width"
+        // the whole width of the picture; the height follows it (centered, cut at the edges of its area)
+        ? `<div style="position:absolute;left:0;top:0;width:100%;height:${cov.mode === "top" ? 62 : 100}%;overflow:hidden"><img src="${covImg}" style="position:absolute;left:0;top:50%;width:100%;height:auto;transform:translateY(-50%)"></div>`
+        : `<img src="${covImg}" style="position:absolute;left:0;top:0;width:100%;height:${cov.mode === "top" ? 62 : 100}%;object-fit:cover">`) : "";
       const area = p.kind === "back" ? "inset:14mm" : full ? "inset:12mm" : "left:12mm;right:12mm;top:62%;bottom:12mm";
       const custom = p.kind === "cover" && cov.pos === "custom" && Number.isFinite(+cov.posY);
       inner = `<div class="cov">${pic}${imgOnly ? "" : custom ? `<div style="position:absolute;left:12mm;right:12mm;top:${+cov.posY}%;transform:translateY(-${+cov.posY}%);display:flex;justify-content:center">${block}</div>` : `<div style="position:absolute;${area};display:flex;align-items:${p.kind === "back" ? "center" : where};justify-content:center">${block}</div>`}</div>`;
@@ -672,6 +678,7 @@ function build() {
     <section class="card" data-tab="cover" hidden><h4>表紙</h4>
       <label class="f"><input type="checkbox" data-cv="on"> 表紙を付ける(最初のページ)</label>
       <label class="f">見せ方<select data-cv="mode"><option value="image">画像だけ(文字は入れない)</option><option value="full">画像を全面に敷いて、題名を重ねる</option><option value="top">上に画像、下に題名</option><option value="plain">題名だけ</option></select></label>
+      <label class="f">画像の合わせ方<select data-cv="fit"><option value="">ページいっぱいに広げる(はみ出す所は切る)</option><option value="width">横幅に合わせる(縦は真ん中)</option><option value="height">縦幅に合わせる(横は真ん中)</option></select></label>
       <label class="f">表紙の画像<select data-k="cvPick" style="width:100%"></select></label><input type="file" hidden accept="image/*" data-k="cvFile">
       <div class="row"><button data-c="cv-clear">画像を外す</button><label class="f" style="margin:0"><input type="checkbox" data-cv="gray"> 白黒にする</label></div>
       <label class="f">サブタイトル(任意)<input type="text" data-cv="sub"></label>

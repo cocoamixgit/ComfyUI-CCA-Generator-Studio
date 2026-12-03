@@ -120,7 +120,7 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit .ov.sel{outline:none}
 #cca-vedit .ov .rz{position:absolute;right:-7px;bottom:-7px;width:12px;height:12px;background:#3db4a6;border:1px solid #fff;cursor:nwse-resize}
 #cca-vedit .crop{position:absolute;border:2px solid #ffcc33;box-shadow:0 0 0 9999px #000a;cursor:move}
-#cca-vedit .crop .cdim{position:absolute;left:4px;top:4px;background:#000b;color:#ffd24d;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
+#cca-vedit .crop .cdim{position:absolute;left:4px;top:4px;background:var(--ov-chipBg,#000c) !important;color:var(--ov-chipText,#ffd24d) !important;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
 #cca-vedit .crop .h{position:absolute;width:14px;height:14px;background:#ffcc33;border:1px solid #000;box-sizing:border-box}
 #cca-vedit .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;padding:20px}
 #cca-vedit .empty b{display:block;font-size:17px;color:#cfd5dc;margin-bottom:6px}

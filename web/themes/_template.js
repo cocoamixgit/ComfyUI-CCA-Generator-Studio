@@ -98,7 +98,7 @@
 //             clip    動画編集のタイムラインのクリップ: { clip 動画(つなげる), video 重ねる動画, image 画像, text 文字, shape 図形, mosaic モザイク, audio 音声, selected 選んでいる }
 //                       それぞれ back / radius / border / borderColor / color
 //             overlay 画像の上に重ねて出すもの(色。書いた色だけ置き換わる):
-//                       frame 選んだ物の枠 / handleBg・handleBorder 取っ手 / crop 切り取りの枠 / dim 切り取りの外の暗い部分 / guide 吸い付きの目印
+//                       frame 選んだ物の枠 / handleBg・handleBorder 取っ手 / crop 切り取りの枠 / dim 切り取りの外の暗い部分 / chipBg・chipText 切り取りの大きさの表示(背景・文字) / guide 吸い付きの目印
 //                       artboard アートボードの枠 / remove オブジェクト除去の範囲 / brush・brush2 ブラシの円(外・内) / textedit 文字の編集枠 / caret 文字の入力位置
 //                       path パスの線 / pathhandle パスの曲線の取っ手 / volume 音量の線 / checker・checker2 透明な所の市松模様(2 色)
 //             selection 文字を選んだときの色: { bg, fg }
@@ -212,7 +212,7 @@ export default {
     clip: { clip: { back: { gradation: ["#6b4a30"] }, color: "#ffffff" }, video: { back: { gradation: ["#4a6a8a"] }, color: "#ffffff" }, image: { back: { gradation: ["#6c7c54"] }, color: "#ffffff" },
       text: { back: { gradation: ["#8a6a1c"] }, color: "#ffffff" }, shape: { back: { gradation: ["#7a5535"] }, color: "#ffffff" }, mosaic: { back: { gradation: ["#5b5148"] }, color: "#ffffff" },
       audio: { back: { gradation: ["#3b4a29"] }, color: "#ffffff" }, selected: { borderColor: "#ffd24d" } },
-    overlay: { frame: "#4f8bff", handleBg: "#ffffff", handleBorder: "#4f8bff", crop: "#ffd24d", dim: "rgba(0,0,0,0.45)", guide: "#ffb020",
+    overlay: { frame: "#4f8bff", handleBg: "#ffffff", handleBorder: "#4f8bff", crop: "#ffd24d", dim: "rgba(0,0,0,0.45)", chipBg: "rgba(0,0,0,0.8)", chipText: "#ffd24d", guide: "#ffb020",
       artboard: "#56606e", remove: "#ff5d5d", brush: "#ffffff", brush2: "#000000", textedit: "#ffb020", caret: "#ffb020", path: "#ffd24d", pathhandle: "#7bd3ff", volume: "#ffd24d", checker: "#eeeeee", checker2: "#bbbbbb" },
     selection: { bg: "#5c361b", fg: "#ffffff" }                                                    // 文字を選んだときの色
   },

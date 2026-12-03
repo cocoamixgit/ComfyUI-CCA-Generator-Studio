@@ -134,7 +134,7 @@ function css() {
 #cca-imged .lcrop{margin-top:8px;padding-top:6px;border-top:1px solid #303744}
 #cca-imged .lcrop .lch{font-size:13px;font-weight:700;color:#cfd5dc;margin-bottom:2px}
 #cca-imged .ly .ctag{color:#c77dff;font-weight:700}
-#cca-imged .cbox .cdim,#cca-imged .lcbox .cdim{position:absolute;left:4px;top:4px;background:#000b;color:#ffd24d;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
+#cca-imged .cbox .cdim,#cca-imged .lcbox .cdim{position:absolute;left:4px;top:4px;background:var(--ov-chipBg,#000c) !important;color:var(--ov-chipText,#ffd24d) !important;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
 #cca-imged .lylist{display:flex;flex-direction:column;gap:3px;margin:6px 0;max-height:240px;overflow:auto}
 #cca-imged .ly{display:flex;gap:6px;align-items:center;padding:3px 6px;border:1px solid #303744;border-radius:6px;background:#13161b;cursor:pointer;font-size:13px}
 #cca-imged .ly.sel{border-color:#4f8bff;background:#1a2540}
@@ -3420,6 +3420,21 @@ function startCropDrag(e) {
           if (w / hh > r) { const nw = hh * r; if (h.includes("w")) x += w - nw; w = nw; }
           else { const nh = w / r; if (h.includes("n")) y += hh - nh; hh = nh; }
         }
+      }
+    }
+    // snap to the canvas edges / middle and to the layers' edges / middles (Alt: no snapping, like moving layers)
+    const ratioOn = h !== "move" && !!(cropRatio() || ev.shiftKey);
+    if (st.snap && !ev.altKey && !ratioOn) {
+      const T0 = 8 / k, xs = [0, st.W, st.W / 2], ys = [0, st.H, st.H / 2];
+      for (const l of st.layers) if (!l.hidden && l.w && l.h) { xs.push(l.cx - l.w / 2, l.cx + l.w / 2, l.cx); ys.push(l.cy - l.h / 2, l.cy + l.h / 2, l.cy); }
+      const near = (v, arr) => { let b = null; for (const a of arr) if (Math.abs(a - v) <= T0 && (b == null || Math.abs(a - v) < Math.abs(b - v))) b = a; return b; };
+      const shift = (vals, arr) => { let best = null; for (const v of vals) { const s = near(v, arr); if (s != null && (best == null || Math.abs(s - v) < Math.abs(best))) best = s - v; } return best || 0; };
+      if (h === "move") { x += shift([x, x + w, x + w / 2], xs); y += shift([y, y + hh, y + hh / 2], ys); }
+      else {
+        if (h.includes("w")) { const s = near(x, xs); if (s != null && s < x + w - 1) { w += x - s; x = s; } }
+        if (h.includes("e")) { const s = near(x + w, xs); if (s != null && s > x + 1) w = s - x; }
+        if (h.includes("n")) { const s = near(y, ys); if (s != null && s < y + hh - 1) { hh += y - s; y = s; } }
+        if (h.includes("s")) { const s = near(y + hh, ys); if (s != null && s > y + 1) hh = s - y; }
       }
     }
     st.crop = { x, y, w, h: hh };

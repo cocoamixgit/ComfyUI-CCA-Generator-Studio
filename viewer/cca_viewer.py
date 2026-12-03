@@ -1278,7 +1278,7 @@ def make_handler(app):
                         break
                     try:
                         self.wfile.write(chunk)
-                    except (BrokenPipeError, ConnectionResetError):
+                    except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
                         return
                     left -= len(chunk)
 

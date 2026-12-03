@@ -5,7 +5,23 @@ import { $, esc, T, jget, fileUrl, thumbUrl, setting, saveSetting, dialog, toast
 // ---------------------------------------------------------------- PDF
 const LIB = "/extensions/cca/lib/pdfjs/";
 let libP = null;
-const pdfLib = () => (libP ||= import(LIB + "pdf.min.mjs").then((m) => { m.GlobalWorkerOptions.workerSrc = LIB + "pdf.worker.min.mjs"; return m; }));
+async function loadPdfLib() {
+  let m;
+  try { m = await import(LIB + "pdf.min.mjs"); }
+  catch {
+    // a broken copy in the browser's cache, or a failed transfer: ask once more past the cache, then say what the server answered
+    try { m = await import(`${LIB}pdf.min.mjs?r=${Date.now()}`); }
+    catch (e2) {
+      let why = e2?.message || "";
+      try { const r = await fetch(LIB + "pdf.min.mjs", { cache: "no-store" }); why = `HTTP ${r.status} ${r.headers.get("content-type") || ""}`.trim(); } catch (e3) { why = e3?.message || why; }
+      throw new Error(T("PDF を表示する部品(pdf.js)を読み込めませんでした({0})。CCA Generator のフォルダの web/lib/pdfjs に pdf.min.mjs があるか確かめ、無いときは CCA Generator の zip を入れ直してください。", why));
+    }
+  }
+  m.GlobalWorkerOptions.workerSrc = LIB + "pdf.worker.min.mjs";
+  return m;
+}
+// a failure is not kept: the next PDF tries again (before, one failure broke PDF until the page was reloaded)
+const pdfLib = () => (libP ||= loadPdfLib().catch((e) => { libP = null; throw e; }));
 const docs = new Map();
 export function pdfDoc(path) {
   let p = docs.get(path);

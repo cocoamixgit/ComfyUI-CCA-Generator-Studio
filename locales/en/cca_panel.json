@@ -7099,6 +7099,8 @@
   "ページいっぱいに広げる(はみ出す所は切る)": "Fill the page (the parts outside are cut)",
   "横幅に合わせる(縦は真ん中)": "Fit to the width (centered vertically)",
   "縦幅に合わせる(横は真ん中)": "Fit to the height (centered horizontally)",
-  "PDF を表示する部品(pdf.js)を読み込めませんでした({0})。CCA Generator のフォルダの web/lib/pdfjs に pdf.min.mjs があるか確かめ、無いときは CCA Generator の zip を入れ直してください。": "The PDF part (pdf.js) could not be loaded ({0}). Check that pdf.min.mjs is in web/lib/pdfjs of the CCA Generator folder; if it is not, install the CCA Generator zip again."
+  "PDF を表示する部品(pdf.js)を読み込めませんでした({0})。CCA Generator のフォルダの web/lib/pdfjs に pdf.min.mjs があるか確かめ、無いときは CCA Generator の zip を入れ直してください。": "The PDF part (pdf.js) could not be loaded ({0}). Check that pdf.min.mjs is in web/lib/pdfjs of the CCA Generator folder; if it is not, install the CCA Generator zip again.",
+  "📂 ファイルの場所を開く": "📂 Open the file's folder",
+  "このファイルのあるフォルダをビューアーで開き、このファイルを選びます": "Opens the folder of this file in the viewer and selects this file"
  }
 }

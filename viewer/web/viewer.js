@@ -1167,7 +1167,10 @@ async function renderInfo() {
   const meta = d.meta || {};
   const metaKeys = Object.keys(meta);
   const favs = x.path ? S.favs : [];
+  // from a favorites list (or anywhere else than its folder): open the folder of the file, with the file selected
+  const canReveal = !!x.path && !x.missing && !["work", "page", "chapter"].includes(x.kind) && !(S.loc?.type === "dir" && S.loc.path === parentOf(x.path));
   pc.innerHTML = `<div class="info"><table>${rows.filter((r) => r[1]).map(([k, v]) => `<tr><td>${esc(T(k))}</td><td>${esc(v)}</td></tr>`).join("")}</table>
+    ${canReveal ? `<div style="margin:4px 0 6px"><button data-reveal title="${esc(T("このファイルのあるフォルダをビューアーで開き、このファイルを選びます"))}">${esc(T("📂 ファイルの場所を開く"))}</button></div>` : ""}
     ${favs.length ? `<h4>${esc(T("お気に入り"))}</h4>${favs.map((f) => `<label><input type="checkbox" data-favck="${esc(f.id)}" ${f.items.includes(x.path) ? "checked" : ""}> ${esc(f.name)}</label>`).join("")}` : ""}
     ${(x.path && !x.missing && x.kind !== "work") || cca?.ok ? `<h4>${esc(T("操作"))}</h4><div style="display:flex;gap:6px;flex-wrap:wrap">
       ${cca?.ok ? `<button data-cca title="${esc(T("CCA Generator の「{0}」で開きます", T(CCA_EDITOR[x.kind])))}">${esc(T("✎ このファイルを CCA Generator で編集する"))}</button>` : ""}
@@ -1183,6 +1186,12 @@ async function renderInfo() {
   };
   pc.onclick = async (e) => {
     if (e.target.closest("[data-cca]")) return editInCca(x);
+    if (e.target.closest("[data-reveal]")) {
+      const dir = parentOf(x.path);
+      await nav({ type: "dir", path: dir }, { keepSel: x.path });
+      if (S.loc?.type === "dir" && S.loc.path === dir) $(`.tile[data-key="${CSS.escape(x.path)}"]`, root)?.scrollIntoView({ block: "nearest" });
+      return;
+    }
     const c = e.target.closest("[data-copy]"), ct = e.target.closest("[data-copytext]");
     const text = c ? c.dataset.copy : ct ? meta[ct.dataset.copytext] : null;
     if (text == null) return;

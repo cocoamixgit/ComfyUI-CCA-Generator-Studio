@@ -4857,7 +4857,8 @@ const vrmOrder = (k) => (VRM_FIRST.includes(k) ? VRM_FIRST.indexOf(k) : 10 + D.M
 function renderVrmList() {
   const box = ui?.querySelector('[data-c="vrmg"]');
   if (!box) return;
-  const files = [...(st.assets?.items || []).filter((x) => x.kind === "vrm" && (!apk.info?.have || apk.info.have.includes("3d_addpack/assets3d/" + x.file))).map((x) => "asset:" + x.file), ...st.fileList.filter((f) => isVrm(f.value)).map((f) => f.value)];
+  const files = [...(st.assets?.items || []).filter((x) => x.kind === "vrm" && (!apk.info?.have || apk.info.have.includes("3d_addpack/assets3d/" + x.file))).map((x) => "asset:" + x.file), ...st.fileList.filter((f) => isVrm(f.value) && (/\[input\]$/.test(f.value) || st.objs.some((o) => o.spec?.model === f.value))).map((f) => f.value)];
+  // output の VRM(生成や書き出しで作った物)は、置いている間だけ出す。一覧には、自分で読み込んだ物を出す
   // 追加の素材が入っていないときは、その人物を出さない(読み込めないので)
   // 同梱の人物は、モデルのフォルダ(3d_addpack/vrm・3d_ccapack/character)に実際にあるものだけを出す(フォルダの中身が分かる前は、これまでどおり)
   const have = apk.info?.have ? new Set(apk.info.have.map((s) => s.toLowerCase())) : null;

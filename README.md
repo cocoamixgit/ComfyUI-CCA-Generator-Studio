@@ -51,12 +51,22 @@ CCA Generator is a ComfyUI custom node for everything after generation. Running 
 
 ---
 ## Changelog
-- If you installed using the Quick Installer, updating is as simple as overwriting all existing files.
-Note: The file structure was reorganized between versions 1.2 and 1.3. Overwriting the existing files is fine, but for a cleaner installation, it is recommended to delete the existing files first and then install all files again.
-For updates other than version 1.2 -> 1.3, simply overwrite all existing files.
+Note: The file structure was reorganized between versions 2.0 and 2.1. Overwriting the existing files is fine, but for a cleaner installation, it is recommended to delete the existing files first and then install all files again.
+For updates other than version 2.0 -> 2.1, simply overwrite all existing files.
 If you want to perform a clean installation, make sure to back up any custom themes you have created. They are stored in:
 `ComfyUI-CCA-Generator-Studio\web\themes`
 
+### 2.1 Changes and Fixes - 2026/12/30
+- Added 3D editing functionality (supports 3D model importing, editing, creation, texture editing, auto-rigging, pose and expression adjustments, and VRM・GLB exporting)
+- Added the ability to export OpenPose images and JSON files from the 3D editor
+- Added CCA's original "Ppoi-ko 3D" feature (allows users to create and customize 3D characters resembling those in 2D images)
+- Added Word-like document editing functionality (supports text formatting, images, tables, comments, Word format importing and saving, and PDF exporting)
+- Added Markdown editing with live preview
+- Added support for Irodori-TTS (supports Japanese voice generation, tag-based control of emotions, speaking styles, and breathing, generation from voice descriptions, and voice cloning using reference audio)
+- Added image reference functionality (supports image-guided generation similar to ControlNet; compatible with Illustrious, Anima, Krea2, and MOSS)
+- Added multi-view image input support for TRELLIS.2 (3D generation using images from multiple viewing angles as references)
+- Expanded audio editing functionality (supports audio-only MP3 and WAV exporting, and adjustments to pitch, formants, equalizer settings, and more)
+- Fixed issues in video editing (including problems with the timeline, clips, audio synchronization, animations, and related functionality)
 
 ### Version 2.0 – Changes & Fixes - 2026/12/03
 * Added text generation functionality.

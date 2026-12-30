@@ -934,21 +934,21 @@ def build_story_messages(p):
     pr = st.get("protagonist") or {}
     sys_parts = [tr("あなたは小説の共同執筆者です。指定された設定と文体を守り、物語の続きを書きます。説明や前置きは書かず、本文だけを出力します。")]
     if st.get("genre") or st.get("world") or st.get("theme"):
-        sys_parts.append("【世界観・ジャンル・テーマ】\n" + " / ".join(x for x in (st.get("genre"), st.get("theme")) if x) + ("\n" + st["world"] if st.get("world") else ""))
+        sys_parts.append(tr("【世界観・ジャンル・テーマ】") + "\n" + " / ".join(tr(str(x)) for x in (st.get("genre"), st.get("theme")) if x) + ("\n" + st["world"] if st.get("world") else ""))
     if pr.get("mode") == "set":
-        sys_parts.append("【主人公】名前: {n} / 一人称: {f} / 性別: {g}\n{d}".format(n=pr.get("name") or "-", f=pr.get("first") or "-", g=pr.get("gender") or "-", d=pr.get("desc") or ""))
+        sys_parts.append(tr("【主人公】名前: {n} / 一人称: {f} / 性別: {g}\n{d}", n=pr.get("name") or "-", f=pr.get("first") or "-", g=pr.get("gender") or "-", d=pr.get("desc") or ""))
     elif pr.get("mode") == "you":
-        sys_parts.append("【主人公】名前を出さず、二人称「あなた」で進める。")
+        sys_parts.append(tr("【主人公】名前を出さず、二人称「あなた」で進める。"))
     free = str(st.get("styleFree") or "").strip()
     if st.get("style") == "free":
         if free:
-            sys_parts.append("【文体・視点の指定】\n" + free)
+            sys_parts.append(tr("【文体・視点の指定】") + "\n" + free)
     else:
-        sys_parts.append("【文体】" + STYLE_RULES.get(st.get("style") or "novel3", STYLE_RULES["novel3"]))
+        sys_parts.append(tr("【文体】") + tr(STYLE_RULES.get(st.get("style") or "novel3", STYLE_RULES["novel3"])))
         if free:
-            sys_parts.append("【文体・視点の指定(上の文体より優先する)】\n" + free)
+            sys_parts.append(tr("【文体・視点の指定(上の文体より優先する)】") + "\n" + free)
     if st.get("rules"):
-        sys_parts.append("【守るルール】\n" + st["rules"])
+        sys_parts.append(tr("【守るルール】") + "\n" + st["rules"])
     text = p.get("text") or ""
     hit = []
     tail = text[-4000:] + " " + (p.get("input") or "")
@@ -957,27 +957,27 @@ def build_story_messages(p):
         if e.get("always") or p.get("lore_all") or any(k in tail for k in keys):
             hit.append(f"・{e.get('name') or (keys[0] if keys else '')}: {e.get('body') or ''}")
     if hit:
-        sys_parts.append("【登場人物・用語の設定(関係する分だけ)】\n" + "\n".join(hit[:12]))
+        sys_parts.append(tr("【登場人物・用語の設定(関係する分だけ)】") + "\n" + "\n".join(hit[:12]))
     if str(p.get("series_ctx") or "").strip():
-        sys_parts.append("【これまでの話(続きとして書く)】\n" + str(p["series_ctx"]).strip()[:3000])
+        sys_parts.append(tr("【これまでの話(続きとして書く)】") + "\n" + str(p["series_ctx"]).strip()[:3000])
     budget = int(p.get("context_chars") or 6000)
     ctx = text[-budget:] if len(text) > budget else text
     if len(text) > budget and p.get("summary"):
-        ctx = "【ここまでのあらすじ】" + p["summary"] + "\n【直近の本文】\n" + ctx
+        ctx = tr("【ここまでのあらすじ】") + p["summary"] + "\n" + tr("【直近の本文】") + "\n" + ctx
     mode, inp = p.get("mode") or "continue", (p.get("input") or "").strip()
     if mode == "start":
         ctx = ""
     if mode == "do" and inp:
-        ask = f"主人公は次の行動をとる: {inp}\nその行動の結果と周りの様子を、続きとして書いてください。"
+        ask = tr("主人公は次の行動をとる: {inp}\nその行動の結果と周りの様子を、続きとして書いてください。", inp=inp)
     elif mode == "say" and inp:
-        ask = f"主人公は次のように言う: 「{inp}」\nそれに対する周りの反応と続きを書いてください。"
+        ask = tr("主人公は次のように言う: 「{inp}」\nそれに対する周りの反応と続きを書いてください。", inp=inp)
     else:
         if ctx:
-            ask = "続きを書いてください。" + (f" 方向の指示: {inp}" if inp else "")
+            ask = tr("続きを書いてください。") + (" " + tr("方向の指示: {inp}", inp=inp) if inp else "")
         else:
-            ask = "上の設定に沿って、物語の書き出し(冒頭の場面)を書いてください。" + (f" 始めたい内容: {inp}" if mode == "start" and inp else f" 方向の指示: {inp}" if inp else "")
+            ask = tr("上の設定に沿って、物語の書き出し(冒頭の場面)を書いてください。") + (" " + (tr("始めたい内容: {inp}", inp=inp) if mode == "start" else tr("方向の指示: {inp}", inp=inp)) if inp else "")
     note = (p.get("note") or "").strip()
-    user = (ctx + "\n\n" if ctx else "") + (f"【著者の注釈(今の場面の指示)】{note}\n" if note else "") + ask
+    user = (ctx + "\n\n" if ctx else "") + (tr("【著者の注釈(今の場面の指示)】") + note + "\n" if note else "") + ask
     return [{"role": "system", "content": "\n\n".join(sys_parts)}, {"role": "user", "content": user}], LENGTH.get(p.get("length") or "medium", 500)
 
 
@@ -992,15 +992,15 @@ IDEA_KINDS = {
 
 def build_idea_messages(p):
     msgs, _ = build_story_messages({**p, "mode": "continue", "input": "", "lore_all": True})
-    msgs[-1]["content"] = (p.get("text") or "")[-5000:] + "\n\n" + IDEA_KINDS.get(p.get("kind") or "idea", IDEA_KINDS["idea"]) + " 番号付きで書き、本文は書かない。"
+    msgs[-1]["content"] = (p.get("text") or "")[-5000:] + "\n\n" + tr(IDEA_KINDS.get(p.get("kind") or "idea", IDEA_KINDS["idea"])) + " " + tr("番号付きで書き、本文は書かない。")
     return msgs
 
 
 def build_character_messages(p):
     msgs, _ = build_story_messages({**p, "mode": "continue", "input": "", "lore_all": True})
     msgs[-1]["content"] = (p.get("text") or "")[-5000:] + "\n\n" + (
-        "物語に加えられる登場人物の案を、すでにいる人物とは別に 4 人、JSON の配列だけで出力してください。"
-        "各要素のキーは name(名前)、keys(本文にその人物が出てきたとき、設定を読ませるための呼び名。, 区切り)、body(役割・性格・見た目などの設定を 2 文)。本文は書かない。")
+        tr("物語に加えられる登場人物の案を、すでにいる人物とは別に 4 人、JSON の配列だけで出力してください。"
+        "各要素のキーは name(名前)、keys(本文にその人物が出てきたとき、設定を読ませるための呼び名。, 区切り)、body(役割・性格・見た目などの設定を 2 文)。本文は書かない。"))
     return msgs
 
 
@@ -1023,21 +1023,22 @@ def parse_characters(text):
 
 def build_title_messages(p):
     text = str(p.get("text") or "")[:3000]
-    return [{"role": "system", "content": "あなたは小説の編集者です。説明や前置きは書かず、題名だけを出力します。"},
-            {"role": "user", "content": text + "\n\n上の文章にふさわしい題名を、20 字以内で 1 つだけ書いてください。かぎかっこ・説明・番号は付けない。"}]
+    return [{"role": "system", "content": tr("あなたは小説の編集者です。説明や前置きは書かず、題名だけを出力します。")},
+            {"role": "user", "content": text + "\n\n" + tr("上の文章にふさわしい題名を、20 字以内で 1 つだけ書いてください。かぎかっこ・説明・番号は付けない。")}]
 
 
 def clean_title(t):
     t = _clean(t).strip().splitlines()[0] if _clean(t).strip() else ""
-    return re.sub(r'^[\s「『"\'#*\d.、)）]+|[\s」』"\']+$', "", t)[:40]
+    t = re.sub(r'^[\s「『"\'#*\d.、)）]+|[\s」』"\']+$', "", t)
+    return t[:40 if re.search("[ぁ-んァ-ヶ一-龥]", t) else 80]
 
 
 def build_synopsis_messages(p):
     text = str(p.get("text") or "")
     if len(text) > 9000:
         text = text[:3000] + "\n……\n" + text[-6000:]
-    return [{"role": "system", "content": "あなたは小説の編集者です。説明や前置きは書かず、あらすじだけを出力します。"},
-            {"role": "user", "content": text + "\n\n上の文章のあらすじを、200 字以内の 1 つの段落で書いてください。見出し・番号・箇条書きは使わない。"}]
+    return [{"role": "system", "content": tr("あなたは小説の編集者です。説明や前置きは書かず、あらすじだけを出力します。")},
+            {"role": "user", "content": text + "\n\n" + tr("上の文章のあらすじを、200 字以内の 1 つの段落で書いてください。見出し・番号・箇条書きは使わない。")}]
 
 
 STYLE_NAMES = {"novel3": "小説風(三人称)", "ln1": "ライトノベル風(一人称)", "gamebook": "TRPG・ゲームブック風"}
@@ -1047,21 +1048,21 @@ def setting_brief(p, scene=""):
     st = p.get("setting") or {}
     pr = st.get("protagonist") or {}
     out = []
-    w = " / ".join(x for x in (st.get("genre"), st.get("theme")) if x)
+    w = " / ".join(tr(str(x)) for x in (st.get("genre"), st.get("theme")) if x)
     if w or st.get("world"):
-        out.append("【世界観】" + w + ("\n" + str(st["world"])[:600] if st.get("world") else ""))
+        out.append(tr("【世界観】") + w + ("\n" + str(st["world"])[:600] if st.get("world") else ""))
     if pr.get("mode") == "set" and (pr.get("name") or pr.get("desc")):
-        out.append("【主人公】{n} / {g}\n{d}".format(n=pr.get("name") or "-", g=pr.get("gender") or "-", d=str(pr.get("desc") or "")[:300]))
+        out.append(tr("【主人公】{n} / {g}\n{d}", n=pr.get("name") or "-", g=pr.get("gender") or "-", d=str(pr.get("desc") or "")[:300]))
     sty = STYLE_NAMES.get(st.get("style") or "", "")
     if sty or str(st.get("styleFree") or "").strip():
-        out.append("【文体・雰囲気】" + sty + (" " + str(st.get("styleFree")).strip()[:200] if str(st.get("styleFree") or "").strip() else ""))
+        out.append(tr("【文体・雰囲気】") + tr(sty) + (" " + str(st.get("styleFree")).strip()[:200] if str(st.get("styleFree") or "").strip() else ""))
     lore = []
     for e in p.get("lorebook") or []:
         keys = [k.strip() for k in re.split(r"[,、\n]", str(e.get("keys") or "")) if k.strip()] + ([str(e.get("name"))] if e.get("name") else [])
         if e.get("always") or any(k and k in scene for k in keys):
             lore.append(f"・{e.get('name') or (keys[0] if keys else '')}: {str(e.get('body') or '')[:300]}")
     if lore:
-        out.append("【登場人物・用語】\n" + "\n".join(lore[:10]))
+        out.append(tr("【登場人物・用語】") + "\n" + "\n".join(lore[:10]))
     return "\n".join(out)
 
 
@@ -1069,28 +1070,27 @@ def build_illust_messages(p):
     style = style_for(p.get("model_type"))
     scene = (p.get("scene") or p.get("text") or "")[-2500:]
     chars = setting_brief(p, scene)
-    sysm = "あなたは挿絵用の画像生成プロンプトを作る係です。出力はプロンプト 1 本だけ(説明・見出し・引用符なし)。\n書き方: " + ILLUST_STYLES[style]
-    sysm += "\n出力は必ず英語。日本語の文字(ひらがな・カタカナ・漢字)は 1 文字も使わない。人物の名前は書かず、髪・目・服装などの見た目で書く。"
-    sysm += "\n世界観・主人公・文体・登場人物の設定が渡されたときは、それに合う見た目・服装・舞台・雰囲気で書く。"
-    return [{"role": "system", "content": sysm}, {"role": "user", "content": (f"物語の設定:\n{chars}\n\n" if chars else "") + "挿絵にする場面:\n" + scene}], style
+    sysm = tr("あなたは挿絵用の画像生成プロンプトを作る係です。出力はプロンプト 1 本だけ(説明・見出し・引用符なし)。\n書き方: ") + tr(ILLUST_STYLES[style])
+    sysm += "\n" + tr("出力は必ず英語。日本語の文字(ひらがな・カタカナ・漢字)は 1 文字も使わない。人物の名前は書かず、髪・目・服装などの見た目で書く。")
+    sysm += "\n" + tr("世界観・主人公・文体・登場人物の設定が渡されたときは、それに合う見た目・服装・舞台・雰囲気で書く。")
+    return [{"role": "system", "content": sysm}, {"role": "user", "content": (tr("物語の設定:") + f"\n{chars}\n\n" if chars else "") + tr("挿絵にする場面:") + "\n" + scene}], style
 
 
 def build_seed_messages(p):
     st = p.get("setting") or {}
     desc = p.get("image_desc") or ""
-    return [{"role": "system", "content": tr("あなたは小説の書き出しを作る係です。本文だけを出力します。") + "\n" + STYLE_RULES.get(st.get("style") or "novel3", "") + (("\n" + str(st.get("styleFree")).strip()) if str(st.get("styleFree") or "").strip() else "")},
-            {"role": "user", "content": f"次の画像の説明から、物語の書き出し(300 字ほど)を書いてください。\n{desc}\n" + ("世界観: " + st.get("world", "") if st.get("world") else "")}]
+    return [{"role": "system", "content": tr("あなたは小説の書き出しを作る係です。本文だけを出力します。") + "\n" + tr(STYLE_RULES.get(st.get("style") or "novel3", STYLE_RULES["novel3"])) + (("\n" + str(st.get("styleFree")).strip()) if str(st.get("styleFree") or "").strip() else "")},
+            {"role": "user", "content": tr("次の画像の説明から、物語の書き出し(300 字ほど)を書いてください。") + f"\n{desc}\n" + (tr("世界観: ") + st.get("world", "") if st.get("world") else "")}]
 
 
 def build_from_image_messages(p):
     desc = str(p.get("image_desc") or "")[:3000]
-    return [{"role": "system", "content": "JSON だけを出力する。説明や前置きは書かない。"},
-            {"role": "user", "content": "次の画像の説明から、この画像を物語の始まりにする設定を作り、JSON のオブジェクト 1 つで出力してください。\n"
+    return [{"role": "system", "content": tr("JSON だけを出力する。説明や前置きは書かない。")},
+            {"role": "user", "content": tr("次の画像の説明から、この画像を物語の始まりにする設定を作り、JSON のオブジェクト 1 つで出力してください。\n"
              "キー: genre(ジャンル。短く), theme(テーマ。短く), world(世界観・舞台の説明を 3 文ほど), "
              "protagonist(主人公。{name, first(一人称), gender, desc(性格・立場・見た目を 2 文)}), "
              "style(文体。novel3 = 小説風(三人称) / ln1 = ライトノベル風(一人称) / gamebook = ゲームブック風 のどれか), "
-             "styleFree(文体の追加の指定を 1 文), lorebook(画像に出てくる人物・場所・物の設定。[{name, keys(呼び名を , 区切り), body(2 文)}] を 3 つまで)。\n"
-             "画像の説明:\n" + desc}]
+             "styleFree(文体の追加の指定を 1 文), lorebook(画像に出てくる人物・場所・物の設定。[{name, keys(呼び名を , 区切り), body(2 文)}] を 3 つまで)。\n") + tr("画像の説明:") + "\n" + desc}]
 
 
 def parse_from_image(text):
@@ -1112,8 +1112,8 @@ def parse_from_image(text):
 
 def random_protagonist_messages(p):
     st = p.get("setting") or {}
-    return [{"role": "system", "content": "JSON だけを出力する。"},
-            {"role": "user", "content": "次の世界観に合う主人公を 1 人作り、JSON で出力してください。キーは name, first(一人称), gender, desc(性格・立場を 2 文)。\n世界観: " + " ".join(str(st.get(k) or "") for k in ("genre", "theme", "world"))}]
+    return [{"role": "system", "content": tr("JSON だけを出力する。")},
+            {"role": "user", "content": tr("次の世界観に合う主人公を 1 人作り、JSON で出力してください。キーは name, first(一人称), gender, desc(性格・立場を 2 文)。\n世界観: ") + " ".join(tr(str(st.get(k) or "")) for k in ("genre", "theme", "world"))}]
 
 
 def parse_json(text):
@@ -1153,10 +1153,15 @@ def builtin_issues(text):
         (r"([、。])\1+", "句読点の重なり"), (r"([ぁ-んァ-ヶ一-鿿])  +([ぁ-んァ-ヶ一-鿿])", "不要な空白"),
         (r"[！？](?=[^！？\n」』）])", "感嘆符・疑問符の後に空白がない"), (r"([ぁ-ん]{1,3}[はがをにで])\1", "同じ助詞の重なり"),
         (r"[０-９]+[0-9]|[0-9]+[０-９]", "全角・半角の数字の混在"),
+        (r"[^、。！？\n「」『』（）\s]{0,20}(?:(?![実又或])[一-鿿々ァ-ヶーA-Za-z0-9０-９]|こと|もの|これ|それ|あれ|ここ|そこ|ところ|とき|ほう|わけ|ため|さん|くん|ちゃん|たち|の)は、[^、。！？\n「」『』]{0,30}?(?:(?![実又或])[一-鿿々ァ-ヶーA-Za-z0-9０-９]|こと|もの|これ|それ|あれ|ここ|そこ|ところ|とき|ほう|わけ|ため|さん|くん|ちゃん|たち|の)は(?!ず|じ|っ|しゃ|るか|やく)", "「は」が一文の中で続いています。"),
+        (r"[^、。！？\n「」『』（）\s]{0,20}(けれども|けれど|けど|ので|のに|から|が)、[^、。！？\n「」『』]{1,40}\1、", "同じつなぎ方が続いています(〜が、〜が、など)。"),
+        (r"(?:[一-鿿々ァ-ヶーA-Za-z0-9０-９]{1,12}の){3,}", "「の」が 3 回以上続いています。"),
     ]
     for rx, why in rules:
         for m in re.finditer(rx, text):
             put(m.start(), m.end(), why)
+    for m in re.finditer(r"(?m)^[ \t\u3000]+$", text):
+        put(m.start(), m.end(), "スペースだけの行があります。")
     for m in _RANUKI.finditer(text):
         put(m.start(), m.end(), "ら抜き言葉です。", m.group(0).replace("れ", "られ", 1))
     for st, sen in _sentences(text):

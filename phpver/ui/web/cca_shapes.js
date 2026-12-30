@@ -403,7 +403,7 @@ export function nearPathLine(pts, closed, x, y, tol) {
   }
   return false;
 }
-export function askClose(message, T = (x) => x) {
+export function askClose(message, T = (x) => x, opt = {}) {
   return new Promise((res) => {
     const bg = document.createElement("div");
     bg.className = "cca-askclose";
@@ -414,7 +414,8 @@ export function askClose(message, T = (x) => x) {
 .cca-askclose button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff}</style>
 <div role="dialog"><p></p><div class="r"><button data-k="keep" class="pri"></button><button data-k="discard"></button><button data-k="back"></button></div></div>`;
     bg.querySelector("p").textContent = message;
-    const lab = { keep: ["一時保存", "今の内容を 🕘 履歴に残して閉じます(あとで開き直せます)"], discard: ["保存しない", "今の内容を残さずに閉じます"], back: ["編集に戻る", "閉じずに編集を続けます(Esc)"] };
+    if (opt.exit) { bg.querySelector('[data-k="keep"]').remove(); bg.querySelector('[data-k="discard"]').classList.add("pri"); }
+    const lab = { keep: ["一時保存", "今の内容を 🕘 履歴に残して閉じます(あとで開き直せます)"], discard: opt.exit ? ["終了する", "今の内容を残さずに終了します"] : ["保存しない", "今の内容を残さずに閉じます"], back: ["編集に戻る", "閉じずに編集を続けます(Esc)"] };
     for (const b of bg.querySelectorAll("button")) { b.textContent = T(lab[b.dataset.k][0]); b.title = T(lab[b.dataset.k][1]); }
     const done = (k) => { bg.remove(); document.removeEventListener("keydown", key, true); res(k); };
     const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); done("back"); } };

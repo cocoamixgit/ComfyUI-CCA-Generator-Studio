@@ -10,8 +10,11 @@ import secrets
 import folder_paths
 
 from .i18n import tr
-from . import addons, audiogen, civitai, history, i18n, imgedit, lorameta, media_dirs, model_dirs, model_guide, store, tile, uploads, videoedit, wildcards
+from . import addons, addpack, audiogen, civitai, dwpose, history, i18n, imgedit, lorameta, media_dirs, model3d, model_dirs, model_guide, store, tile, uploads, videoedit, wildcards
 from .downloads import links_for
+from . import refer
+from .refer import refer_supported
+from .refer import templates as refer_templates
 from .regional import PRESET_KEYS, adv_presets
 from .panel import NODE_INSTALL_HELP, choice_lists, edit_format_info, missing_node_text, node_installed, parse_loras
 from .specs import (
@@ -149,7 +152,7 @@ def build_spec():
             roles[f"{name}::{task}"] = list(image_roles(name, task))
             names[f"{name}::{task}"] = list(image_names(name, task))
             presets[f"{name}::{task}"] = [
-                {"name": p["name"], "positive": p["positive"], "negative": p["negative"]}
+                {"name": p["name"], "positive": p["positive"].replace("{look}", ""), **({"look": p["positive"]} if "{look}" in p["positive"] else {}), "negative": p["negative"], **{k: p[k] for k in ("lang", "style") if p.get(k)}}
                 for p in builtin_presets(name, task)]
             mask[f"{name}::{task}"] = uses_mask(name, task)
             std[f"{name}::{task}"] = standard_files(name, task)
@@ -159,7 +162,7 @@ def build_spec():
             "kind": info["kind"], "tasks": list(info["tasks"]),
             "max_images": dict(info["max_images"]), "negative": info["negative"],
             "cfg": info["cfg"], "size_step": size_step(name), "hidden": info["hidden"],
-            "note": info.get("note", ""), "layout": {t_: layout_kind(name, t_) for t_ in info["tasks"] if layout_kind(name, t_)}, "audio": bool(info.get("audio")),
+            "note": info.get("note", ""), "label": info.get("label", ""), "layout": {t_: layout_kind(name, t_) for t_ in info["tasks"] if layout_kind(name, t_)}, "audio": bool(info.get("audio")),
             "needs_node": need or "",
             "guide": model_guide.guide_key(info) or "", "license": model_guide.type_license(name, info),
             "missing_node": _missing(need),
@@ -180,6 +183,7 @@ def build_spec():
         "types_info": types_info, "visible": visible, "defaults": defaults, "keys": keys,
         "image_roles": roles, "image_names": names, "builtin_presets": presets,
         "adv_presets": adv_presets(), "adv_keys": {k: list(v) for k, v in PRESET_KEYS.items()},
+        "refer": {t_: refer_templates(t_) for t_ in MODEL_TYPES if refer_supported(t_, "T2I")},
         "mask": mask, "labels": LABELS, "widgets": list(ALL_WIDGETS), "standard_files": std,
         "file_keys": FILE_KEYS, "list_keys": LIST_KEYS, "list_kind": LIST_KIND, "size_presets": SIZE_PRESETS,
         "preset_file": os.path.join(store._base_dir(), store.PRESET_FILE),
@@ -241,6 +245,10 @@ def _first_run_done():
     except (OSError, ValueError):
         return ""
 _themes_moved = False
+_THEMES_WITHDRAWN = frozenset({
+    "amber.js", "coral_reef.js", "forest_path.js", "gunjo_gold.js", "lavender_field.js",
+    "matcha_latte.js", "mint_choco.js", "snowfield.js", "sunset_cloud.js", "yozakura.js",
+})
 
 
 def _theme_preset_dir():
@@ -264,6 +272,15 @@ def _move_user_themes():
     except OSError:
         return
     dst = _theme_user_dir()
+    for n in _THEMES_WITHDRAWN:
+        for d in (src, dst):
+            f = os.path.join(d, n)
+            try:
+                if os.path.isfile(f) and "export default" in open(f, encoding="utf-8").read(200):
+                    os.remove(f)
+            except OSError:
+                pass
+    names = [n for n in names if n not in _THEMES_WITHDRAWN]
     for n in names:
         if not n.endswith(".js") or n.startswith("_") or n in THEME_PRESETS:
             continue
@@ -306,6 +323,82 @@ def register_routes():
             return web.json_response({**build_spec(), "version": VERSION, "version_short": VERSION_SHORT})
         except Exception as e:  # noqa: BLE001
             return web.json_response({"ok": False, "error": str(e)}, status=500)
+
+    # ほかから持ってきた部品(ルートの third_party)と 3D のデータ(3d_addpack・3d_ccapack)。ComfyUI が配るのは web だけなので、ここで配る
+    # Third-party parts (root folder "third_party") and 3D data (3d_addpack / 3d_ccapack); ComfyUI serves only "web", so they are served here
+    _root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    _pack_mime = {".js": "text/javascript", ".mjs": "text/javascript", ".json": "application/json", ".wasm": "application/wasm"}
+
+    def _pack_route(name):
+        base = os.path.realpath(os.path.join(_root, name))
+
+        async def handler(request):
+            rel = request.match_info.get("rel", "")
+            p = os.path.realpath(os.path.join(base, rel))
+            if os.path.commonpath([p, base]) != base or not os.path.isfile(p):
+                return web.Response(status=404)
+            ct = _pack_mime.get(os.path.splitext(p)[1].lower())
+            return web.FileResponse(p, headers={"Cache-Control": "no-cache", **({"Content-Type": ct} if ct else {})})
+        routes.get(f"/cca_generator/{name}/{{rel:.+}}")(handler)
+
+    for _n in ("3d_addpack", "3d_ccapack", "third_party"):
+        _pack_route(_n)
+
+    # 3D 編集のアイコン(人物・物・ポーズの小さな画像)を、ユーザーのフォルダに保存しておく(次から作り直さない)。
+    # モデルのファイル(.vrm)が変わったときは、そのモデルのアイコンだけ作り直す(画面が名前にファイルの版を入れる)。
+    # アイコンの見た目を変えたときは THUMB_REV を上げる。
+    THUMB_REV = "2"
+    def _thumb_dir():
+        d = os.path.join(store._base_dir(), "thumbs3d")
+        os.makedirs(d, exist_ok=True)
+        return d
+
+    def _thumb_stamp():
+        # モデルのファイルの版(更新日時と大きさ)は、画面がアイコンの名前(k)に入れる。ここではアイコンの見た目の版だけ
+        return THUMB_REV
+
+    @routes.get("/cca_generator/thumb3d")
+    async def cca_generator_thumb3d_get(request):
+        k = request.query.get("k", "")
+        if not re.fullmatch(r"[0-9a-f]{16}", k):
+            return web.Response(status=400)
+        p = os.path.join(_thumb_dir(), f"{k}_{_thumb_stamp()}.png")
+        if not os.path.isfile(p):
+            return web.Response(status=404)
+        return web.FileResponse(p, headers={"Cache-Control": "no-store"})
+
+    @routes.post("/cca_generator/thumb3d")
+    async def cca_generator_thumb3d_post(request):
+        data = await request.post()
+        k, f = str(data.get("k", "")), data.get("file")
+        if not re.fullmatch(r"[0-9a-f]{16}", k) or f is None or not hasattr(f, "file"):
+            return web.json_response({"ok": False}, status=400)
+        b = f.file.read(2 * 1024 * 1024 + 1)
+        if len(b) > 2 * 1024 * 1024 or not b.startswith(b"\x89PNG"):
+            return web.json_response({"ok": False}, status=400)
+        d, stamp = _thumb_dir(), _thumb_stamp()
+        for old in os.listdir(d):
+            if old.startswith(k + "_") and old != f"{k}_{stamp}.png":
+                try:
+                    os.remove(os.path.join(d, old))
+                except OSError:
+                    pass
+        with open(os.path.join(d, f"{k}_{stamp}.png"), "wb") as fh:
+            fh.write(b)
+        return web.json_response({"ok": True})
+
+    # 3D 編集の人物の一覧の「サムネイルを更新」: 作ってあったアイコンを消して、作り直してもらう(押したときだけ)
+    @routes.post("/cca_generator/thumb3d/clear")
+    async def cca_generator_thumb3d_clear(request):
+        n = 0
+        d = _thumb_dir()
+        for old in os.listdir(d):
+            if old.endswith(".png"):
+                try:
+                    os.remove(os.path.join(d, old)); n += 1
+                except OSError:
+                    pass
+        return web.json_response({"ok": True, "removed": n})
 
     @routes.get("/cca_generator/themes")
     async def cca_generator_themes(request):
@@ -453,6 +546,16 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
+    @routes.post("/cca_game/launch")
+    async def cca_game_launch(request):
+        try:
+            from . import game_launch
+            data = await request.json()
+            loop = asyncio.get_running_loop()
+            return web.json_response(await loop.run_in_executor(None, lambda: game_launch.launch(data)))
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
     @routes.get("/cca_generator/i18n")
     async def cca_generator_i18n(request):
         try:
@@ -480,6 +583,132 @@ def register_routes():
             data = f.file.read() if hasattr(f, "file") else None
             return web.json_response({"ok": True, **imgedit.save_edit(data, form.get("source", ""), form.get("prefix"),
                                                                       form.get("name"), form.get("ext"))})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.get("/cca_generator/model3d/list")
+    async def cca_generator_model3d_list(request):
+        try:
+            loop = asyncio.get_running_loop()
+            return web.json_response({"ok": True, "items": await loop.run_in_executor(None, model3d.list_models)})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/model3d/open_dir")
+    async def cca_generator_model3d_open_dir(request):
+        try:
+            path = model3d.open_import_dir()
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+        return web.json_response({"ok": True, "path": path})
+
+    @routes.post("/cca_generator/model3d/save")
+    async def cca_generator_model3d_save(request):
+        try:
+            form = await request.post()
+            f = form.get("file")
+            data = f.file.read() if hasattr(f, "file") else None
+            loop = asyncio.get_running_loop()
+            if form.get("uid"):
+                info = await loop.run_in_executor(None, lambda: model3d.save_part(data, form.get("uid"), form.get("part", "0"), form.get("last") == "1", form.get("ext", ""), form.get("prefix"), form.get("name")))
+            else:
+                info = await loop.run_in_executor(None, lambda: model3d.save(data, form.get("ext", ""), form.get("prefix"), form.get("name")))
+            return web.json_response({"ok": True, **info})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    # 玩具箱の「体操」: 1 回分のコマを受け取り、くり返して mp4 にする
+    @routes.post("/cca_generator/model3d/loop_mp4")
+    async def cca_generator_model3d_loop_mp4(request):
+        try:
+            form = await request.post()
+            frames = [f.file.read() for f in form.getall("frame", []) if hasattr(f, "file")]
+            loop = asyncio.get_running_loop()
+            info = await loop.run_in_executor(None, lambda: model3d.save_loop(frames, form.get("fps"), form.get("times"), form.get("prefix"), form.get("name")))
+            return web.json_response({"ok": True, **info})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/model3d/upload")
+    async def cca_generator_model3d_upload(request):
+        try:
+            form = await request.post()
+            f = form.get("file")
+            if f is None or not hasattr(f, "file"):
+                return _bad(tr("ファイルがありません"))
+            data = f.file.read()
+            loop = asyncio.get_running_loop()
+            info = await loop.run_in_executor(None, lambda: model3d.upload(data, getattr(f, "filename", "") or "model.glb"))
+            return web.json_response({"ok": True, **info})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    # 3D の追加の素材(3d_addpack)。ダウンロードは、画面で「ダウンロードする」を押して確認したときだけ
+    @routes.get("/cca_generator/addpack")
+    async def cca_generator_addpack_status(request):
+        try:
+            loop = asyncio.get_running_loop()
+            fn = addpack.info if request.query.get("size") == "1" else addpack.status
+            return web.json_response({"ok": True, **await loop.run_in_executor(None, fn)})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/addpack/fetch")
+    async def cca_generator_addpack_fetch(request):
+        try:
+            body = await request.json() if request.can_read_body else {}
+            return web.json_response({"ok": True, **addpack.fetch(list(body.get("packs") or ["addpack"]))})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/addpack/cancel")
+    async def cca_generator_addpack_cancel(request):
+        return web.json_response({"ok": True, **addpack.cancel()})
+
+    @routes.get("/cca_generator/refer")
+    async def cca_generator_refer_status(request):
+        try:
+            return web.json_response({"ok": True, **refer.status(request.query.get("type", ""), request.query.get("file", ""), request.query.get("pfile", ""))})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/refer/fetch")
+    async def cca_generator_refer_fetch(request):
+        try:
+            return web.json_response({"ok": True, **refer.fetch(request.query.get("type", ""), request.query.get("pose") == "1", request.query.get("file", ""), request.query.get("pfile", ""))})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.get("/cca_generator/model3d/dwpose")
+    async def cca_generator_dwpose_status(request):
+        try:
+            loop = asyncio.get_running_loop()
+            return web.json_response({"ok": True, **await loop.run_in_executor(None, dwpose.status)})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/model3d/dwpose/fetch")
+    async def cca_generator_dwpose_fetch(request):
+        try:
+            return web.json_response({"ok": True, **dwpose.fetch()})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
+    @routes.post("/cca_generator/model3d/dwpose/cancel")
+    async def cca_generator_dwpose_cancel(request):
+        dwpose.cancel()
+        return web.json_response({"ok": True})
+
+    @routes.post("/cca_generator/model3d/dwpose/detect")
+    async def cca_generator_dwpose_detect(request):
+        try:
+            form = await request.post()
+            f = form.get("image")
+            if f is None or not hasattr(f, "file"):
+                return _bad(tr("ファイルがありません"))
+            data = f.file.read()
+            loop = asyncio.get_running_loop()
+            return web.json_response({"ok": True, **await loop.run_in_executor(None, dwpose.detect, data)})
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
@@ -523,6 +752,15 @@ def register_routes():
         except Exception as e:  # noqa: BLE001
             return _bad(e)
 
+    @routes.post("/cca_generator/history/part")
+    async def cca_generator_history_part(request):
+        try:
+            blob, q = await request.read(), request.query
+            await asyncio.get_running_loop().run_in_executor(None, lambda: history.add_part(q.get("up", ""), q.get("key", ""), q.get("pos", "0"), blob))
+            return web.json_response({"ok": True})
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+
     @routes.post("/cca_generator/history/save")
     async def cca_generator_history_save(request):
         try:
@@ -536,11 +774,22 @@ def register_routes():
             except ValueError:
                 info = {}
             loop = asyncio.get_running_loop()
-            files = {k[5:]: blob(k) for k in form.keys() if k.startswith("file:")}
-            item = await loop.run_in_executor(None, lambda: history.save(
-                form.get("kind", ""), form.get("data") or "{}", name=form.get("name", ""), auto=form.get("auto") == "1",
-                hid=form.get("id", ""), title=form.get("title", ""), info=info,
-                thumb=blob("thumb"), img=blob("img"), orig=blob("orig"), files=files))
+            up, sent = form.get("up", ""), [k for k in str(form.get("parts") or "").split("|") if k]
+
+            def run():
+                try:
+                    got = {k: history.read_part(up, k) for k in sent}  # 先に分けて送られた物
+                    files = {k[5:]: blob(k) for k in form.keys() if k.startswith("file:")}
+                    files.update({k[5:]: v for k, v in got.items() if k.startswith("file_")})
+                    data = got["data"].decode("utf-8") if got.get("data") else form.get("data") or "{}"
+                    return history.save(
+                        form.get("kind", ""), data, name=form.get("name", ""), auto=form.get("auto") == "1",
+                        hid=form.get("id", ""), title=form.get("title", ""), info=info,
+                        thumb=blob("thumb"), img=got.get("img") or blob("img"), orig=got.get("orig") or blob("orig"), files=files)
+                finally:
+                    if up:
+                        history.drop_parts(up)
+            item = await loop.run_in_executor(None, run)
             return web.json_response({"ok": True, "item": item})
         except Exception as e:  # noqa: BLE001
             return _bad(e)
@@ -558,7 +807,7 @@ def register_routes():
             path = history.file_path(request.query.get("kind", ""), request.query.get("id", ""), request.query.get("f", ""))
         except Exception as e:  # noqa: BLE001
             return _bad(e)
-        ctype = "image/jpeg" if path.endswith(".jpg") else "image/png"
+        ctype = "image/jpeg" if path.endswith(".jpg") else "model/gltf-binary" if path.endswith((".glb", ".vrm")) else "application/octet-stream" if path.endswith((".fbx", ".gltf")) else "image/png"
         return web.FileResponse(path, headers={"Content-Type": ctype, "Cache-Control": "no-store"})
 
     @routes.get("/cca_generator/settings/export")
@@ -1095,6 +1344,19 @@ def register_routes():
             return _bad(e)
         return web.json_response({"ok": True, **res})
 
+    @routes.get("/cca_generator/videoedit_eq")
+    async def cca_generator_videoedit_eq(request):
+        return web.json_response({"ok": True, "custom": store.videoedit_eq()})
+
+    @routes.post("/cca_generator/videoedit_eq")
+    async def cca_generator_videoedit_eq_save(request):
+        try:
+            data = await request.json()
+            store.save_videoedit_eq(data.get("custom"))
+        except Exception as e:  # noqa: BLE001
+            return _bad(e)
+        return web.json_response({"ok": True})
+
     @routes.get("/cca_generator/tile_settings")
     async def cca_generator_tile_settings(request):
         return web.json_response({"ok": True, "values": store.tile_settings()})
@@ -1131,10 +1393,17 @@ def register_routes():
         return web.json_response({"ok": True, "deleted": existed})
 
     try:
+        from . import partrec
+        partrec.register(routes, web)
+    except Exception as e:  # noqa: BLE001
+        print(f"[CCA Generator] 画像認識を登録できませんでした: {e}")
+    try:
         from . import story
         story.register(routes, web)
         from . import shelf
         shelf.register(routes, web)
+        from . import office
+        office.register(routes, web)
     except Exception as e:  # noqa: BLE001
         print(f"[CCA Generator] ストーリーメイカーを登録できませんでした: {e}")
     try:

@@ -1,0 +1,1 @@
+export default ({ vrmBoneCut, catEarsPlain }) => ["foxears", "head", "狐耳", "head", "#d98a3d", (k, d, m, a) => vrmBoneCut(k, d, a?.c || null, "vrm/goki2.vrm", /^J_Opt_[LR]_CatEar/) || catEarsPlain(k, d, m)];

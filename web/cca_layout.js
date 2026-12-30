@@ -65,12 +65,12 @@ function css() {
 #cca-layout .row .rotrow input[type=range]{flex:1;width:auto;min-width:0;padding:0;border:0;background:none !important}
 #cca-layout .row input:not([type=radio]),#cca-layout .row textarea{width:100%;box-sizing:border-box}
 #cca-layout .row textarea{resize:vertical;min-height:4.6em;line-height:1.45}
-#cca-layout .row .shp{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px;color:#cfd5dc}
+#cca-layout .row .shp{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px;color:inherit}
 #cca-layout .row .shp label{display:flex;align-items:center;gap:4px;cursor:pointer}
 #cca-layout .row .shp input{width:auto;margin:0}
 #cca-layout .row .sp{flex:1}
 #cca-layout .row button{padding:3px 8px}
-#cca-layout .empty{color:#959eab;padding:10px}
+#cca-layout .empty{color:inherit;padding:10px}
 #cca-layout .ft{display:flex;gap:8px;padding:10px 16px;border-top:1px solid #303744;align-items:center}
 #cca-layout .ft .sp{flex:1}
 `;
@@ -87,7 +87,7 @@ function build() {
       <div class="stagewrap"><div class="stage"><div class="grid"></div></div></div>
       <div class="side"><div class="list"></div></div>
     </div>
-    <div class="ft"><button data-a="clear">すべて消す</button><span class="hint" style="color:#959eab;font-size:13px">選んだ枠は Delete キーでも消せます</span>
+    <div class="ft"><button data-a="clear">すべて消す</button><span class="hint" style="color:inherit;font-size:13px">選んだ枠は Delete キーでも消せます</span>
       <span class="sp"></span><button data-a="cancel">キャンセル</button><button class="pri" data-a="ok">この枠を使う</button></div>
   </div>`;
   document.body.appendChild(ui);

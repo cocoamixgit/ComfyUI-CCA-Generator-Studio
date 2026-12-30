@@ -45,6 +45,13 @@ ADDONS = {
                 "このパネルで対応を確かめた版は v1.5.0(コミット 3790b26)です。"
                 "この拡張は別のライセンス(AGPL-3.0・部品ごとに別)で配られており、CCA Generator には含まれません。",
     },
+    "IrodoriTTSGenerate": {
+        "name": "ComfyUI-IrodoriTTS", "author": "hybskgks28275", "title": "Irodori-TTS", "bundled": "third_party/irodori_tts",
+        "repo": "https://github.com/hybskgks28275/ComfyUI-IrodoriTTS",
+        "zip": "https://github.com/hybskgks28275/ComfyUI-IrodoriTTS/archive/refs/heads/main.zip",
+        "zip_folder": "ComfyUI-IrodoriTTS-main", "folder": "ComfyUI-IrodoriTTS",
+        "readme": "https://github.com/hybskgks28275/ComfyUI-IrodoriTTS",
+    },
     "AILab_Qwen3TTSCustomVoice": {
         "name": "ComfyUI-QwenTTS", "author": "1038lab", "title": "Qwen3-TTS", "extra_pkgs": "qwen-tts",
         "repo": "https://github.com/1038lab/ComfyUI-QwenTTS",
@@ -177,8 +184,9 @@ def addon_help(node_name):
     installed = bool(party_dir()) if a.get("detect") == "party" else node_name in __import__("nodes").NODE_CLASS_MAPPINGS
     return {**a, "note": tr(a["note"]) if a.get("note") else "", "env": env, "installed": installed,
             "target": folder,
-            "pip": "" if a.get("no_req") else f'{_q(env["python"])} -m pip install -r {_q(os.path.join(folder, "requirements.txt"))}',
-            "core_update": core_update_cmd() if a.get("core") else "", "core_ready": core_ready(node_name),
+            "pip": "" if a.get("no_req") else f'{_q(env["python"])} -m pip install -r {_q(os.path.join((os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), *a["bundled"].split("/")) if a.get("bundled") else None) or folder, "requirements.txt"))}',
+            "core_update": core_update_cmd(), "core_ready": core_ready(node_name),
+            "separate": next((d for d in (os.path.join(env["custom_nodes"], n) for n in (a["folder"], a.get("zip_folder", ""))) if a.get("bundled") and os.path.isdir(d)), ""),
             "pip_extra": f'{_q(env["python"])} -m pip install {a["extra_pkgs"]}' if a.get("extra_pkgs") else ""}
 
 

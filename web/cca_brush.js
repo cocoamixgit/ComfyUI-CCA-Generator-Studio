@@ -221,12 +221,12 @@ export const BRUSH_CSS = `
 #cca-imged .bpal button span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #cca-imged .bset{display:flex;flex-direction:column;gap:2px}
 #cca-imged .bset .ck{display:flex;align-items:center;gap:6px;font-size:13px}`;
-let panelApi = null;
+const panels = new Set(); // 開いているブラシの欄(画像編集・3D のテクスチャ)
 export function bumpBrushSize(f) {
   const id = saved.cur, B = curBrush(), v = Math.max(1, Math.min(400, Math.round(f > 1 ? Math.max(B.size + 1, B.size * f) : Math.min(B.size - 1, B.size * f))));
   saved.set[id] = { ...(saved.set[id] || {}), size: v };
   save();
-  panelApi?.refresh();
+  for (const p of panels) p.refresh();
   return v;
 }
 export function setupBrushPanel(box, { onChange } = {}) {
@@ -279,5 +279,7 @@ export function setupBrushPanel(box, { onChange } = {}) {
   box.querySelector("[data-breset]").onclick = () => { delete saved.set[saved.cur]; save(); tiles(); settings(); onChange?.(curBrush()); };
   tiles();
   settings();
-  return (panelApi = { refresh: () => { tiles(); settings(); } });
+  const api = { refresh: () => { tiles(); settings(); } };
+  panels.add(api);
+  return api;
 }

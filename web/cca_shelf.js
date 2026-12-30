@@ -61,7 +61,7 @@ function shelfCss() {
 .cca-sv{position:fixed;inset:0;z-index:100001;background:rgba(0,0,0,.5);display:flex;align-items:center;justify-content:center;font:14px/1.5 system-ui,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}
 .cca-sv .box{background:var(--card,#161a20);color:var(--text,#e4e7eb);border:1px solid var(--border,#3a4250);border-radius:10px;width:min(560px,94vw);max-height:88vh;display:flex;flex-direction:column;gap:8px;padding:14px 16px;box-shadow:0 8px 32px rgba(0,0,0,.45)}
 .cca-sv h4{margin:0;font-size:15px}
-.cca-sv .hint{font-size:12px;opacity:.85;color:var(--text,#e4e7eb)}
+.cca-sv .hint{font-size:12px;color:var(--text,#e4e7eb)}
 .cca-sv .tree{overflow:auto;min-height:160px;max-height:46vh;background:var(--card2,#0e1115);border:1px solid var(--border,#3a4250);border-radius:8px;padding:6px 8px}
 .cca-sv .tree .cca-tr>button.cca-wt.pri{color:var(--text,#e4e7eb)!important}
 .cca-sv .tree input[type=text]{width:100%;box-sizing:border-box;margin:2px 0 4px}

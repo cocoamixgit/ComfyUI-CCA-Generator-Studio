@@ -380,7 +380,7 @@ def build(pages, title="", author="", families=None, font_key="", fontmap=None, 
                 r, g, b = _col(it.get("col"))
                 a = float(it.get("a", 1))
                 pre = f"/{gs(a)} gs " if a < 0.99 else ""
-                lw = f"{_f(fs * 0.03)} w {_f(r)} {_f(g)} {_f(b)} RG 2 Tr " if fake else ""
+                lw = f"{_f(fs * 0.03)} w {_f(r)} {_f(g)} {_f(b)} RG 2 Tr " if fake or flags & 16 else ""
                 mtx = "0 -1 1 0" if side else f"1 0 {'0.21' if ital else '0'} 1"
                 ops.append(f"q {pre}{_f(r)} {_f(g)} {_f(b)} rg {lw}BT /{fname} {_f(fs)} Tf {mtx} {_f(x)} {_f(y)} Tm <{cid:04X}> Tj ET Q\n")
         content = w.add(w.stream("", "".join(ops).encode()))

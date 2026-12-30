@@ -1,0 +1,1 @@
+export default ({ segGeo }) => ["armcover", "hand", "アームカバー", "fore*", "#2f2f2f", (k, d, m) => k.mesh(segGeo(k.THREE, { dir: "+x", y0: 0, len: d.fa, ctrl: [[0, d.fa0 * 0.95, d.fa0], [0.25, d.fa0, d.fa0 * 1.08], [1, d.fa1 * 0.8, d.fa1 * 1.15]] }, { inf: 0.015 * d.u, t0: 0.05, t1: 0.95, caps: false }), m), { lr: 1 }];

@@ -9,14 +9,18 @@ import uuid
 from .i18n import tr
 from .store import _base_dir
 
-KINDS = ("video", "image", "manuscript")
+KINDS = ("video", "image", "manuscript", "model3d", "chara")
 FILES = ("thumb.jpg", "img.png", "orig.png")
 LAYER_RE = re.compile(r"^L\d{1,9}(_o)?\.png$")
+GLB_FILE = "scene.glb"
+# 3D 編集の「モデルも保存する」で一緒に入れるモデル
+MODEL_RE = re.compile(r"^m\d{1,3}\.(vrm|glb|gltf|fbx)$")
 MAX_LAYER_FILES = 400
 MAX_AUTO = 10
 MAX_NAME = 80
-MAX_DATA = 8 * 1024 * 1024
-MAX_DATA_MS = 64 * 1024 * 1024
+# 絵や形のデータを多く持った編集でも保存できる大きさ(壊れたデータで止まらないための上限)
+MAX_DATA = 1024 * 1024 * 1024
+PART_RE = re.compile(r"^[0-9a-zA-Z_.-]{1,40}$")
 ID_RE = re.compile(r"^[0-9A-Za-z_-]{6,64}$")
 _lock = threading.Lock()
 
@@ -102,6 +106,45 @@ def _prune(kind):
         shutil.rmtree(os.path.join(root(kind), e["id"]), ignore_errors=True)
 
 
+def _parts():
+    d = os.path.join(_base_dir(), "edit_history", "_part")
+    os.makedirs(d, exist_ok=True)
+    return d
+
+
+def _part_path(up, key):
+    if not ID_RE.match(str(up or "")) or not PART_RE.match(str(key or "")) or str(key).startswith("."):
+        raise ValueError(tr("一時保存が見つかりません"))
+    return os.path.join(_parts(), up, key)
+
+
+def add_part(up, key, pos, blob):
+    """大きな保存を分けて受け取る(1 回で送れる大きさには ComfyUI の上限があるため)。pos = ここまでに送った大きさ"""
+    p = _part_path(up, key)
+    for n in os.listdir(_parts()):  # 途中でやめた物を片付ける
+        q = os.path.join(_parts(), n)
+        if time.time() - os.path.getmtime(q) > 86400:
+            shutil.rmtree(q, ignore_errors=True)
+    os.makedirs(os.path.dirname(p), exist_ok=True)
+    if (os.path.getsize(p) if os.path.isfile(p) else 0) != int(pos):
+        raise ValueError(tr("保存の途中で、データが抜けました。もう一度保存してください"))
+    with open(p, "ab") as f:
+        f.write(blob or b"")
+
+
+def read_part(up, key):
+    p = _part_path(up, key)
+    if not os.path.isfile(p):
+        return None
+    with open(p, "rb") as f:
+        return f.read()
+
+
+def drop_parts(up):
+    if ID_RE.match(str(up or "")):
+        shutil.rmtree(os.path.join(_parts(), up), ignore_errors=True)
+
+
 def _is_png(b):
     return isinstance(b, (bytes, bytearray)) and b[:8] == b"\x89PNG\r\n\x1a\n"
 
@@ -112,10 +155,14 @@ def _is_jpg(b):
 
 def save(kind, data, name="", auto=False, hid="", title="", info=None, thumb=None, img=None, orig=None, files=None):
     text = data if isinstance(data, str) else json.dumps(data, ensure_ascii=False)
-    if len(text.encode("utf-8")) > (MAX_DATA_MS if kind == "manuscript" else MAX_DATA):
+    if len(text.encode("utf-8")) > MAX_DATA:
         raise ValueError(tr("一時保存の中身が大きすぎます"))
     json.loads(text)
     files = {k: v for k, v in (files or {}).items() if v is not None}
+    glb = files.pop(GLB_FILE, None) if kind == "model3d" else None
+    if glb is not None and glb[:4] != b"glTF":
+        raise ValueError(tr("ファイルの形式が合いません"))
+    models = {k: files.pop(k) for k in [k for k in files if MODEL_RE.match(k)]} if kind == "model3d" else {}
     if len(files) > MAX_LAYER_FILES or any(not LAYER_RE.match(k) or not _is_png(v) for k, v in files.items()):
         raise ValueError(tr("PNG の画像ではありません"))
     if kind == "image":
@@ -146,6 +193,17 @@ def save(kind, data, name="", auto=False, hid="", title="", info=None, thumb=Non
             _write_bytes(os.path.join(d, "img.png"), img)
         if orig is not None:
             _write_bytes(os.path.join(d, "orig.png"), orig)
+        if kind == "model3d":
+            gp = os.path.join(d, GLB_FILE)
+            if glb is not None:
+                _write_bytes(gp, glb)
+            elif os.path.isfile(gp):
+                os.remove(gp)
+            for f in os.listdir(d):
+                if MODEL_RE.match(f) and f not in models:
+                    os.remove(os.path.join(d, f))
+            for k, v in models.items():
+                _write_bytes(os.path.join(d, k), v)
         if files:
             for f in os.listdir(d):
                 if LAYER_RE.match(f) and f not in files:
@@ -187,6 +245,8 @@ def get(kind, hid):
     out = {**e, "data": data}
     if kind == "video" and isinstance(data, dict):
         out["missing"] = _missing_files(data)
+    if kind == "model3d":
+        out["files"] = ([GLB_FILE] if os.path.isfile(os.path.join(d, GLB_FILE)) else []) + sorted(n for n in os.listdir(d) if MODEL_RE.match(n))
     if kind == "image":
         out["files"] = [n for n in ("img.png", "orig.png") if os.path.isfile(os.path.join(d, n))] \
             + sorted(n for n in os.listdir(d) if LAYER_RE.match(n))
@@ -194,7 +254,7 @@ def get(kind, hid):
 
 
 def file_path(kind, hid, name):
-    if name not in FILES and not LAYER_RE.match(str(name or "")):
+    if name not in FILES and not LAYER_RE.match(str(name or "")) and not (kind == "model3d" and (name == GLB_FILE or MODEL_RE.match(str(name or "")))):
         raise ValueError(tr("一時保存が見つかりません"))
     path = os.path.join(_dir(kind, hid), name)
     if not os.path.isfile(path):

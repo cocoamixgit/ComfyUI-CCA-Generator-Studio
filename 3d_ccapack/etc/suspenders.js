@@ -1,0 +1,1 @@
+export default () => ["suspenders", "body", "サスペンダー", "chest", "#2c3e6b", (k, d, m) => k.G(...[-1, 1].map((s) => k.Tube([[s * d.chW * 0.45, -d.spine, d.waD * 1.05], [s * d.chW * 0.45, d.chest * 0.5, d.chD * 1.05], [s * d.chW * 0.45, d.chest * 1.0, 0], [s * d.chW * 0.2, d.chest * 0.5, -d.chD * 1.05], [0, -d.spine, -d.waD * 1.05]], 0.006, m)))];

@@ -395,6 +395,15 @@ class CCAGenAdv:
                 rc[key] = torch.cat(parts, 0)
             return rc
 
+        def place(r, x, to):
+            # 左に参照画像を並べているときは、範囲を右側(描く絵)の中へ移す
+            pad = (to or {}).get("cca_ref_pad")
+            if not pad or x.shape[-1] != sum(pad):
+                return r["rect"]
+            pw, w = pad
+            x0, y0, x1, y1 = r["rect"]
+            return ((pw + x0 * w) / (pw + w), y0, (pw + x1 * w) / (pw + w), y1)
+
         def body(x, cc, cu, run, t, to, n, aug, tur):
             use_tok = state["mode"] == "unet"
             if aug:
@@ -406,7 +415,7 @@ class CCAGenAdv:
                 H, W = x.shape[-2], x.shape[-1]
                 early = early_phase(t, to) if t is not None else True
                 for j, r in enumerate((r for r in regions if r)):
-                    y0, y1, x0, x1 = _crop_box(_rot_bbox(r["rect"], (r.get("shape") or {}).get("rot", 0), H, W), H, W, margin=margin) if early else (0, H, 0, W)
+                    y0, y1, x0, x1 = _crop_box(_rot_bbox(place(r, x, to), (r.get("shape") or {}).get("rot", 0), H, W), H, W, margin=margin) if early else (0, H, 0, W)
                     xc = x[..., y0:y1, x0:x1]
                     if aug and r.get("nu"):
                         negsrc = conds(xc, ("na", j, early), r["nu"])
@@ -427,7 +436,7 @@ class CCAGenAdv:
                                 out_c[sl] = out_c[sl] - w * gain_t * (out_c2[sl] - out_c[sl])
                     full = out.clone()
                     full[..., y0:y1, x0:x1] = out_c
-                    mask = _make_mask(r["rect"], x, out, r.get("shape"), feather)
+                    mask = _make_mask(place(r, x, to), x, out, r.get("shape"), feather)
                     out = out * (1 - mask) + full * mask
             return out, base_out
 
@@ -451,7 +460,7 @@ class CCAGenAdv:
                 if any(regions) and x.dim() >= 4:
                     mu = torch.zeros_like(out_pc[:1, :1])
                     for r in (r for r in regions if r):
-                        mu = torch.maximum(mu, _make_mask(r["rect"], x, out, r.get("shape"), feather).to(mu.dtype))
+                        mu = torch.maximum(mu, _make_mask(place(r, x, to), x, out, r.get("shape"), feather).to(mu.dtype))
                     mu = 1 - mu
                 for i, tp in enumerate(cu):
                     if tp == 0:

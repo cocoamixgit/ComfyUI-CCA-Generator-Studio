@@ -1,7 +1,7 @@
 export default {
-  "id": "aqua_horizon_01",
+  "id": "aqua_horizon",
   "order": 501,
-  "name": "アクア・ホライズン 01",
+  "name": "アクア・ホライズン",
   "light": false,
   "rainbow": false,
   "classic": false,

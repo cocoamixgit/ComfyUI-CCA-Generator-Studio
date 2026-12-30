@@ -1,0 +1,1 @@
+export default () => ["brooch", "body", "ブローチ", "chest", "#5ac8a8", (k, d, m) => k.G(k.S(d.u * 0.08, m, 0, d.chest * 0.85, d.chD * 1.02, 1, 1, 0.5), k.Tor(d.u * 0.08, d.u * 0.015, k.M("#e6c34d", "金具", { m: 0.8 }), 0, d.chest * 0.85, d.chD * 1.02))];

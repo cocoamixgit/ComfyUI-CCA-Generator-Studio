@@ -1,0 +1,1 @@
+export default () => ["necktie", "neck", "ネクタイ", "chest", "#2c3e6b", (k, d, m) => k.G(k.B(d.neR * 0.5, d.neR * 0.35, d.neR * 0.25, m, 0, d.chest * 0.96, d.chD * 0.85), k.Ext([[-d.neR * 0.25, 0], [d.neR * 0.25, 0], [d.neR * 0.42, -d.chest * 0.75], [0, -d.chest * 0.85], [-d.neR * 0.42, -d.chest * 0.75]], 0.003, m, 0, 0, d.chest * 0.93, d.chD * 1.02, -0.12))];

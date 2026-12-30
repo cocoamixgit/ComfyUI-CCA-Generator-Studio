@@ -44,17 +44,29 @@ export async function makeThumb(srcW, srcH, draw, checker = false) {
   try { return await toBlob(c, "image/jpeg", 0.8); } catch { return null; }
 }
 
+// 1 回で送れる大きさには ComfyUI の上限(初めは 100MB)があるので、全体が大きいときは、重い物から先に小分けにして送る
+const PART = 32 * 1048576;
+async function sendParts(fd, big) {
+  const up = newSid(), done = []; let left = big.reduce((a, x) => a + x[1].size, 0);
+  for (const [k, b] of big.sort((x, y) => y[1].size - x[1].size)) {
+    if (left <= PART) break;
+    for (let pos = 0; pos < b.size; pos += PART) await ok(await api.fetchApi(`/cca_generator/history/part?${new URLSearchParams({ up, key: k.replace(":", "_"), pos })}`, { method: "POST", body: b.slice(pos, pos + PART) }));
+    fd.delete(k); done.push(k.replace(":", "_")); left -= b.size;
+  }
+  if (done.length) { fd.append("up", up); fd.append("parts", done.join("|")); }
+}
 export async function saveEntry(kind, opts) {
-  const fd = new FormData();
+  const fd = new FormData(), text = typeof opts.data === "string" ? opts.data : JSON.stringify(opts.data), big = [["data", new Blob([text])]];
   fd.append("kind", kind);
-  fd.append("data", typeof opts.data === "string" ? opts.data : JSON.stringify(opts.data));
+  fd.append("data", text);
   fd.append("name", opts.name || "");
   fd.append("auto", opts.auto ? "1" : "0");
   fd.append("id", opts.id || "");
   fd.append("title", opts.title || "");
   fd.append("info", JSON.stringify(opts.info || {}));
-  for (const k of ["thumb", "img", "orig"]) if (opts[k]) fd.append(k, opts[k], `${k}.${k === "thumb" ? "jpg" : "png"}`);
-  for (const [n, b] of Object.entries(opts.files || {})) if (b) fd.append(`file:${n}`, b, n);
+  for (const k of ["thumb", "img", "orig"]) if (opts[k]) { fd.append(k, opts[k], `${k}.${k === "thumb" ? "jpg" : "png"}`); if (k !== "thumb") big.push([k, opts[k]]); }
+  for (const [n, b] of Object.entries(opts.files || {})) if (b) { fd.append(`file:${n}`, b, n); big.push([`file:${n}`, b]); }
+  await sendParts(fd, big);
   return (await ok(await api.fetchApi("/cca_generator/history/save", { method: "POST", body: fd }))).item;
 }
 export async function listEntries(kind) {
@@ -87,7 +99,7 @@ function css() {
 #cca-hbox button.on{background:#2b8f84;border-color:#3db4a6;color:#fff}
 #cca-hbox button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff;font-weight:700}
 #cca-hbox button:disabled{opacity:.45;cursor:default}
-#cca-hbox .note{font-size:12.5px;color:#9fb0c2;padding:8px 12px 0}
+#cca-hbox .note{font-size:12.5px;color:inherit;padding:8px 12px 0}
 #cca-hbox .note.dir{display:flex;gap:8px;align-items:center;flex-wrap:wrap;word-break:break-all}
 #cca-hbox .ls{display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:10px;padding:10px 12px 12px;overflow:auto;min-height:120px}
 #cca-hbox .it{border:2px solid #303744;border-radius:8px;padding:6px;background:#13161b;display:flex;flex-direction:column;gap:4px;min-width:0}
@@ -96,14 +108,14 @@ function css() {
 #cca-hbox .th{height:118px;border-radius:5px;background:#0b0d10;display:flex;align-items:center;justify-content:center;overflow:hidden;cursor:pointer;color:#56606e;font-size:30px}
 #cca-hbox .th img{max-width:100%;max-height:118px;object-fit:contain}
 #cca-hbox .nm{font-size:13px;font-weight:700;color:#e4e7eb;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#cca-hbox .sub{font-size:11.5px;color:#9fb0c2;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cca-hbox .sub{font-size:11.5px;color:inherit;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cca-hbox .bd{display:inline-block;font-size:11px;border-radius:4px;padding:0 5px;margin-right:4px;font-weight:400;vertical-align:1px}
-#cca-hbox .bd.a{background:#3a4250;color:#cfd5dc}
+#cca-hbox .bd.a{background:#3a4250;color:inherit}
 #cca-hbox .bd.m{background:#2b8f84;color:#fff}
 #cca-hbox .bd.c{background:#6b5422;color:#ffe9b0}
 #cca-hbox .row{display:flex;gap:4px;align-items:center}
 #cca-hbox .row .pri{flex:1}
-#cca-hbox .empty{grid-column:1/-1;padding:28px;text-align:center;color:#9fb0c2;border:1px dashed #3a4250;border-radius:8px}
+#cca-hbox .empty{grid-column:1/-1;padding:28px;text-align:center;color:inherit;border:1px dashed #3a4250;border-radius:8px}
 `;
   document.head.appendChild(s);
 }
@@ -131,7 +143,7 @@ function build() {
   for (const b of box.querySelectorAll("[data-f]")) b.onclick = () => { cur.filter = b.dataset.f; render(); };
   box.querySelector("[data-open]").onclick = async (e) => {
     const b = e.currentTarget;
-    try { await post("/cca_generator/history/open", { kind: cur.opts.kind }); notify(T("フォルダを開くよう指示しました: {0}", cur.dir || ""), "info", b); }
+    try { await post("/cca_generator/history/open", { kind: cur.opts.kind }); notify(T("エクスプローラーで開くよう指示しました: {0}\n画面に出ないときは、タスクバーのエクスプローラーを確認してください(ウィンドウがほかのウィンドウの後ろに隠れていることがあります)。", cur.dir || ""), "info", b); }
     catch (err) { notify(`${T("フォルダを開けませんでした")}: ${err.message}`, "error", b); }
   };
   box.querySelector("[data-ls]").addEventListener("click", (e) => {
@@ -162,6 +174,12 @@ function infoText(it) {
     if (i.overlays) parts.push(T("レイヤー {0}", i.overlays));
     return parts.join(T("・"));
   }
+  if (it.kind === "model3d") {
+    const parts = [];
+    if (i.objs) parts.push(T("物 {0}", i.objs));
+    if (i.dolls) parts.push(T("人物 {0}", i.dolls));
+    return parts.join(T("・"));
+  }
   if (it.kind === "manuscript") {
     const parts = [];
     if (i.chars) parts.push(T("{0} 字", i.chars));
@@ -181,14 +199,14 @@ function render() {
   const ls = box.querySelector("[data-ls]");
   const items = cur.items.filter((it) => cur.filter === "all" || (cur.filter === "a" ? it.auto : !it.auto));
   if (!items.length) {
-    ls.innerHTML = `<div class="empty">${esc(T(cur.loading ? "読み込み中…" : "まだありません。「📌 一時保存」(Ctrl+S)で今の編集を残せます。"))}</div>`;
+    ls.innerHTML = `<div class="empty">${esc(T(cur.loading ? "読み込み中…" : cur.opts.kind === "chara" ? "まだありません。人物を作って、結果の下の「一時保存」を押すと、ここに並びます。" : "まだありません。「📌 一時保存」(Ctrl+S)で今の編集を残せます。"))}</div>`;
     return;
   }
   const now = cur.opts.current?.() || "";
   ls.innerHTML = items.map((it) => {
     const name = it.name || it.title || T("(名前なし)");
     const badge = it.id === now ? `<span class="bd c">${esc(T("今の作業"))}</span>` : it.auto ? `<span class="bd a">${esc(T("自動保存"))}</span>` : `<span class="bd m">${esc(T("一時保存"))}</span>`;
-    const th = it.thumb ? `<img src="${esc(fileUrl(it.kind, it.id, "thumb.jpg", it.updated))}" alt="">` : it.kind === "video" ? "🎬" : it.kind === "manuscript" ? "📝" : "🖼";
+    const th = it.thumb ? `<img src="${esc(fileUrl(it.kind, it.id, "thumb.jpg", it.updated))}" alt="">` : it.kind === "video" ? "🎬" : it.kind === "manuscript" ? "📝" : it.kind === "model3d" ? "🧊" : it.kind === "chara" ? "🧍" : "🖼";
     const sub2 = [it.name && it.title ? it.title : "", mb(it.bytes || 0)].filter(Boolean).join(T("・"));
     return `<div class="it${it.id === now ? " cur" : ""}" data-id="${esc(it.id)}">
       <div class="th" title="${esc(T("クリックで開きます"))}">${th}</div>
@@ -219,7 +237,7 @@ async function openItem(it, btn) {
   } finally { if (btn) btn.disabled = false; }
 }
 async function renameItem(it, btn) {
-  const v = prompt("名前(名前を付けると、自動保存でも消えずに残ります)", it.name || it.title || "");
+  const v = await prompt("名前(名前を付けると、自動保存でも消えずに残ります)", it.name || it.title || "");
   if (v === null) return;
   try {
     const item = await post("/cca_generator/history/rename", { kind: it.kind, id: it.id, name: v });
@@ -228,7 +246,7 @@ async function renameItem(it, btn) {
   } catch (e) { notify(`${T("名前を変えられませんでした")}: ${e.message}`, "error", btn); }
 }
 async function deleteItem(it, btn) {
-  if (!confirm(T("「{0}」を消しますか?", it.name || it.title || fmtTime(it.updated)))) return;
+  if (!await confirm(T("「{0}」を消しますか?", it.name || it.title || fmtTime(it.updated)))) return;
   try {
     await post("/cca_generator/history/delete", { kind: it.kind, id: it.id });
     cur.items = cur.items.filter((x) => x !== it);
@@ -248,8 +266,9 @@ export function openHistory(opts) {
   if (cur) done(null);
   return new Promise((resolve) => {
     cur = { opts, items: [], filter: "all", loading: true, resolve };
-    box.querySelector("[data-t]").textContent = T(opts.kind === "video" ? "🕘 一時保存の履歴(動画編集)" : opts.kind === "manuscript" ? "🕘 一時保存の履歴(文章編集)" : "🕘 一時保存の履歴(画像編集)");
-    box.querySelector("[data-note]").textContent = T("「📌 一時保存」(Ctrl+S)のほかに、編集中の内容を数分ごとと閉じたときに自動で保存します(自動保存は新しい 10 件まで)。名前を付けると消えずに残ります。");
+    box.querySelector("[data-t]").textContent = T(opts.kind === "video" ? "🕘 一時保存の履歴(動画編集)" : opts.kind === "manuscript" ? "🕘 一時保存の履歴(文章編集)" : opts.kind === "model3d" ? "🕘 一時保存の履歴(3D 編集)" : opts.kind === "chara" ? "一時保存した調整(っぽい子3D)" : "🕘 一時保存の履歴(画像編集)");
+    box.querySelector("[data-note]").textContent = T(opts.kind === "chara" ? "結果の下の「一時保存」で残した調整です。「開く」を押すと、今の人物と入れ替わります(「戻す」で元に戻せます)。" : "「📌 一時保存」(Ctrl+S)のほかに、編集中の内容を数分ごとと閉じたときに自動で保存します(自動保存は新しい 10 件まで)。名前を付けると消えずに残ります。");
+    for (const b of box.querySelectorAll("[data-f]")) b.style.display = opts.kind === "chara" ? "none" : ""; // 自動保存が無いので、絞り込みは出さない
     box.classList.add("open");
     box.focus();
     render();

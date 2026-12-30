@@ -1326,6 +1326,9 @@ def make_handler(app):
             try:
                 if path.startswith("/viewer/"):
                     return self._static(VIEWER_WEB, urllib.parse.unquote(path[len("/viewer/"):]))
+                for pk in ("3d_addpack", "3d_ccapack", "third_party"):  # ほかから持ってきた部品と 3D のデータ(CCA Generator のルートのフォルダ)
+                    if path.startswith(f"/cca_generator/{pk}/"):
+                        return self._static(os.path.join(CCA_ROOT, pk), urllib.parse.unquote(path[len(f"/cca_generator/{pk}/"):]))
                 if path.startswith("/extensions/cca/"):
                     return self._static(CCA_WEB, urllib.parse.unquote(path[len("/extensions/cca/"):]))
                 if path == "/scripts/api.js":

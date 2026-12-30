@@ -54,7 +54,7 @@ function jobBox() {
 #cca-jobs .j .bar{height:8px;margin:6px 0;background:var(--card2,#0e1115);border:1px solid var(--border,#3a4250);border-radius:999px;overflow:hidden}
 #cca-jobs .j .bar>i{display:block;height:100%;width:0;background:var(--accent,#3db4a6);transition:width .4s}
 #cca-jobs .j .bar>i.ind{width:35%;animation:ccajob 1.1s ease-in-out infinite alternate}
-#cca-jobs .j .s{color:var(--text,#e4e7eb);opacity:.85;font-size:12px}
+#cca-jobs .j .s{color:var(--text,#e4e7eb);font-size:12px}
 #cca-jobs .j button{background:var(--card2,#20252e);color:var(--text,#e4e7eb);border:1px solid var(--border,#3a4250);border-radius:6px;padding:2px 8px;cursor:pointer;font:inherit;font-size:12px}
 @keyframes ccajob{from{margin-left:0}to{margin-left:65%}}`;
     document.head.appendChild(st);
@@ -327,7 +327,7 @@ ${cardCss("#cca-ui .area", "> .card[data-sec]", { "st-model": "blue", "st-shelf"
 #cca-story .warn:empty,#cca-story .hint:empty{display:none}
 #cca-story .hint{font-size:13px;line-height:1.6;color:color-mix(in srgb,var(--text) 82%,transparent)}
 #cca-story details.sub{margin-top:8px}#cca-story details.sub>summary{cursor:pointer;margin-bottom:6px}
-#cca-story .tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}#cca-story .tabs button{flex:0 1 auto;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cca-story .tabs button[data-st]:has(> .tt){display:inline-flex;align-items:center;min-width:0}#cca-story .tabs button > .tt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cca-story .tabs button > span[data-sx]{flex:none;opacity:.7;margin-left:4px}
+#cca-story .tabs{display:flex;gap:4px;flex-wrap:wrap;margin-bottom:8px}#cca-story .tabs button{flex:0 1 auto;max-width:14em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cca-story .tabs button[data-st]:has(> .tt){display:inline-flex;align-items:center;min-width:0}#cca-story .tabs button > .tt{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#cca-story .tabs button > span[data-sx]{flex:none;margin-left:4px}
 #cca-story select{max-width:100%}#cca-story select[data-k="project"]{min-width:11em}#cca-story .resrow,#cca-story .row{flex-wrap:wrap}
 `;
   document.head.appendChild(st);

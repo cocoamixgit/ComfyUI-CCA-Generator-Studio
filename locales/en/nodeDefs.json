@@ -106,5 +106,9 @@
  "CCASenseNova": {
   "display_name": "CCA SenseNova-U1.6",
   "description": "SenseNova-U1.6 (text → image / editing with up to 10 reference images). Same processing as the ComfyUI-SenseNova-U1 add-on's Local Text to Image / Local Image Edit (the model is the one loaded by the panel)."
+ },
+ "CCAMultiViewCond": {
+  "display_name": "CCA Multi-image conditioning (TRELLIS.2)",
+  "description": "Shows TRELLIS.2 several pictures of the same object taken from different sides (such as a four-view sheet). Connect one Trellis2 Conditioning positive per picture."
  }
 }

@@ -1,0 +1,1 @@
+export default ({ loftGeo }) => ["cape", "neck", "ケープ", "chest", "#6b4aa8", (k, d, m) => { const g = loftGeo(k.THREE, [[d.chest * 0.45, d.chW * 1.45, d.chD * 1.45], [d.chest * 0.85, d.chW * 1.1, d.chD * 1.2], [d.chest * 1.0, d.neR * 1.6, d.neR * 1.5]], { caps: false, radial: 32 }); return k.mesh(g, m); }];

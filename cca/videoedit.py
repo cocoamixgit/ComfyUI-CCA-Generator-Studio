@@ -18,6 +18,7 @@ from .adjust import adj_at, adj_kf_on, adj_on, adjust_image, sel_mask, sel_on
 from .i18n import tr
 from .imgedit import EDIT_SUFFIX, parse_value
 from .prefix import prefix_folder
+from .voicefx import shift_voice
 
 AUDIO_RATE = 48000
 MAX_SIDE = 4096
@@ -581,6 +582,109 @@ def audio_peaks(value):
     return res
 
 
+def _run_filters(arr, filters):
+    g = av.filter.Graph()
+    src = g.add_abuffer(format="fltp", sample_rate=AUDIO_RATE, layout="stereo", time_base=Fraction(1, AUDIO_RATE))
+    last = src
+    for name, args in filters:
+        node = g.add(name, args)
+        last.link_to(node)
+        last = node
+    fmt = g.add("aformat", f"sample_fmts=fltp:sample_rates={AUDIO_RATE}:channel_layouts=stereo")
+    last.link_to(fmt)
+    sink = g.add("abuffersink")
+    fmt.link_to(sink)
+    g.configure()
+    chunks = []
+
+    def drain():
+        while True:
+            try:
+                chunks.append(g.pull().to_ndarray())
+            except (av.error.BlockingIOError, av.error.EOFError):
+                break
+    for i in range(0, arr.shape[1], 4096):
+        fr = av.AudioFrame.from_ndarray(np.ascontiguousarray(arr[:, i:i + 4096]), format="fltp", layout="stereo")
+        fr.sample_rate, fr.pts, fr.time_base = AUDIO_RATE, i, Fraction(1, AUDIO_RATE)
+        g.push(fr)
+        drain()
+    g.push(None)
+    drain()
+    return np.concatenate(chunks, axis=1)[:2].astype(np.float32) if chunks else np.zeros((2, 0), np.float32)
+
+
+def audio_fx(arr, fx):
+    if not fx or arr.shape[1] == 0:
+        return arr
+    n = arr.shape[1]
+    flt = []
+    pitch, formant = max(-24.0, min(24.0, _f(fx.get("pitch"), 0))), max(-12.0, min(12.0, _f(fx.get("formant"), 0)))
+    if abs(pitch) >= 0.01 or abs(formant) >= 0.01:
+        arr = shift_voice(arr, AUDIO_RATE, pitch, formant, fx.get("vkeep") is not False)
+    bass, treble = _f(fx.get("bass"), 0), _f(fx.get("treble"), 0)
+    if bass:
+        flt.append(("bass", f"g={max(-30.0, min(30.0, bass)):.2f}:f=200"))
+    if treble:
+        flt.append(("treble", f"g={max(-15.0, min(15.0, treble)):.2f}:f=3000"))
+    for i, hz in enumerate((31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)):
+        g = max(-12.0, min(12.0, _f(fx.get(f"eq{i}"), 0)))
+        if g:
+            name = "bass" if i == 0 else "treble" if i == 9 else "equalizer"
+            flt.append((name, f"g={g:.2f}:f={hz}" + (":t=q:w=1.1" if name == "equalizer" else "")))
+    tone = fx.get("tone") or ""
+    if tone == "phone":
+        flt += [("highpass", "f=400"), ("lowpass", "f=3200")]
+    elif tone == "radio":
+        flt += [("highpass", "f=250"), ("lowpass", "f=5000"), ("acompressor", "threshold=0.1:ratio=6")]
+    elif tone == "muffle":
+        flt.append(("lowpass", "f=700"))
+    elif tone == "robot":
+        flt.append(("afftfilt", "real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75"))
+    echo = max(0.0, min(100.0, _f(fx.get("echo"), 0))) / 100
+    if echo > 0:
+        flt.append(("aecho", f"0.8:0.9:350|700:{0.5 * echo:.3f}|{0.25 * echo:.3f}"))
+    rev = max(0.0, min(100.0, _f(fx.get("reverb"), 0))) / 100
+    if rev > 0:
+        flt.append(("aecho", f"0.8:0.9:40|67|97|131|173:{0.5 * rev:.3f}|{0.42 * rev:.3f}|{0.35 * rev:.3f}|{0.28 * rev:.3f}|{0.2 * rev:.3f}"))
+    out = _run_filters(arr, flt) if flt else arr
+    if out.shape[1] < n:
+        out = np.concatenate([out, np.zeros((2, n - out.shape[1]), np.float32)], axis=1)
+    out = out[:, :n]
+    if fx.get("norm"):
+        pk = float(np.max(np.abs(out))) if out.size else 0.0
+        if pk > 1e-4:
+            out = out * (0.95 / pk)
+    return out.astype(np.float32)
+
+
+def write_audio(path, fmt, mix, kbps=192):
+    c = av.open(path, "w")
+    try:
+        if fmt == "mp3":
+            stv = c.add_stream("libmp3lame" if "libmp3lame" in av.codecs_available else "mp3", rate=AUDIO_RATE)
+            stv.bit_rate = int(kbps) * 1000
+            sfmt = "fltp"
+        else:
+            stv = c.add_stream("pcm_s16le", rate=AUDIO_RATE)
+            sfmt = "s16"
+        stv.layout = "stereo"
+        step = stv.codec_context.frame_size or 1152
+        data = np.clip(mix, -1.0, 1.0).astype(np.float32)
+        for i in range(0, data.shape[1], step):
+            chunk = data[:, i:i + step]
+            if sfmt == "s16":
+                fr = av.AudioFrame.from_ndarray(np.ascontiguousarray((chunk.T * 32767).astype(np.int16).reshape(1, -1)), format="s16", layout="stereo")
+            else:
+                fr = av.AudioFrame.from_ndarray(np.ascontiguousarray(chunk), format="fltp", layout="stereo")
+            fr.sample_rate, fr.pts, fr.time_base = AUDIO_RATE, i, Fraction(1, AUDIO_RATE)
+            for pk in stv.encode(fr):
+                c.mux(pk)
+        for pk in stv.encode(None):
+            c.mux(pk)
+    finally:
+        c.close()
+
+
 def stretch_audio(arr, speed, keep_pitch=True):
     speed = float(speed)
     if abs(speed - 1.0) < 1e-3 or arr.shape[1] == 0:
@@ -649,12 +753,25 @@ def pc_on(tr, key):
     return key == "text" and isinstance(tr, dict) and bool(tr.get("perChar")) and tr.get("type") in PER_CHAR
 
 
+def fx_list(a, types):
+    """1 つ目の効果と、more に並べた 2 つ目からの効果"""
+    if not isinstance(a, dict):
+        return []
+    more = a.get("more") if isinstance(a.get("more"), list) else []
+    return [x for x in [a, *more] if isinstance(x, dict) and x.get("type") in types]
+
+
+def char_loops(o):
+    return [x for x in fx_list(o.get("loop"), LOOPS) if x.get("perChar")] if o.get("kind") == "text" else []
+
+
 def pc_loop(o):
-    lp = o.get("loop")
-    return o.get("kind") == "text" and isinstance(lp, dict) and bool(lp.get("perChar")) and lp.get("type") in LOOPS
+    return bool(char_loops(o))
+
+
 MOTION_DIR = {"drop": "top", "bungee": "top", "rise": "bottom", "tumble": "left", "drift": "left", "stagger": "left"}
 DIR_VEC = {"top": (0, -1), "bottom": (0, 1), "left": (-1, 0), "right": (1, 0)}
-LOOPS = ("sway", "pendulum", "hop", "float", "shake", "jiggle", "spin", "wave", "beat", "breathe", "blink", "flicker", "breeze", "focus")
+LOOPS = ("sway", "pendulum", "hop", "float", "shake", "jiggle", "spin", "wave", "beat", "pulse", "breathe", "blink", "flicker", "breeze", "focus")
 LOOP_PIN = {"sway": "b", "pendulum": "t", "breeze": "b"}
 PIN_VEC = {"c": (0.0, 0.0), "t": (0.0, -0.5), "b": (0.0, 0.5), "l": (-0.5, 0.0), "r": (0.5, 0.0)}
 
@@ -668,7 +785,11 @@ def _f(v, d):
 
 def ease(p, mode="smooth"):
     p = min(1.0, max(0.0, p))
-    return p * p * (3 - 2 * p) if mode == "smooth" else p
+    return p if mode == "linear" else p * p if mode == "in" else 1 - (1 - p) ** 2 if mode == "out" else p * p * (3 - 2 * p)
+
+
+# 変化の方法: smooth = なめらか、linear = 等倍、in = 次第に早く、out = 次第に遅く
+EASES = ("smooth", "linear", "in", "out")
 
 
 def out_back(q):
@@ -725,101 +846,119 @@ def anim_state(item, keys, t_local):
     return st
 
 
-def trans_progress(tr_in, tr_out, t_local, length):
-    def one(tr, v):
-        if not isinstance(tr, dict) or tr.get("type") not in TRANSITIONS:
-            return None
-        d = max(0.01, _f(tr.get("dur"), 0.5))
-        return min(1.0, max(0.0, v / d))
-    return one(tr_in, t_local), one(tr_out, length - t_local)
+# 強さの設定: 名前 → (初めの値, 最小, 最大)。web/cca_vmotion.js の TP・LP と同じ
+_G = {"sz": (1, 0, 5), "ang": (0, -3600, 3600), "op0": (1, 0, 1), "dst": (1, 0, 5), "bnc": (1, 0, 3), "cnt": (14, 1, 60), "dens": (1, 0, 1), "rv": (0, 0, 1), "bl": (1, 0, 5)}
+_T0 = {"fade": {"op0": 0}, "zoom": {"sz": 0}, "spin": {"ang": 360, "sz": 0}, "pop": {"sz": 0, "op0": 0}, "boing": {"sz": 0, "op0": 0}, "rise": {"op0": 0}, "drift": {"op0": 0},
+       "tumble": {"ang": 360}, "stagger": {"ang": 18, "cnt": 2, "op0": 0}, "flicker": {"op0": 0.05}, "swing": {"ang": 28, "op0": 0}}
 
 
-def apply_trans_state(st, tr, p, key="clip", which="tin"):
-    if p is None or p >= 1.0:
-        return None
-    t = tr.get("type")
-    q = ease(p, "smooth")
-    flip_h, flip_v, rev = bool(tr.get("flipH")), bool(tr.get("flipV")), bool(tr.get("rev"))
-    scale_keys = ("s",) if key == "clip" else ("size",) if key == "text" else ("w", "h")
-    if (t == "blur" and not pc_on(tr, key)) or tr.get("blur"):
-        st["blur"] = st.get("blur", 0.0) + (1 - q) * BLUR_TRANS
-    if pc_on(tr, key):
-        st.setdefault("_pc", []).append((tr, p, which))
-    elif t == "fade":
-        st["opacity"] *= q
-    elif t in ("slide_h", "slide_v"):
-        st.setdefault("_slide", []).append((t, q, flip_h if t == "slide_h" else flip_v))
-    elif t in ("zoom", "spin"):
-        f = (1 + 2 * (1 - q)) if rev else max(0.001, q)
-        for k in scale_keys:
-            st[k] *= f
-        if t == "spin":
-            st["rot"] += (1 - q) * 360 * (-1 if flip_h else 1)
-        if rev:
-            st["opacity"] *= q
-    elif t in ("dip_black", "dip_white"):
-        return (1 - q, (0, 0, 0) if t == "dip_black" else (255, 255, 255))
-    elif t == "typing":
-        if key == "text":
-            st["_reveal"] = min(st.get("_reveal", 1.0), p)
-        else:
-            st["opacity"] *= p
-    elif t in MOTION_IN:
-        st.setdefault("_mo", []).append((t, p, tr.get("dir") if tr.get("dir") in DIR_VEC else MOTION_DIR.get(t, "left")))
-    return None
+def _tv(tr, k, pc=False):
+    t, (d, lo, hi) = tr.get("type"), _G[k]
+    d = _T0.get(t, {}).get(k, d)
+    if t in ("zoom", "spin"):
+        if k == "sz":
+            hi = 10
+            d = 3 if tr.get("rev") else d
+        if k == "op0" and tr.get("rev"):
+            d = 0
+    if pc and k == "op0" and t in ("slide_h", "slide_v"):
+        d = 0
+    if t == "stagger" and k == "ang":
+        lo, hi = 0, 180
+    if t == "swing" and k == "ang":
+        lo, hi = 0, 360
+    v = tr.get(k)
+    return float(d) if v is None or v == "" else min(hi, max(lo, _f(v, d)))
+
+
+def _bounced(fn, q, k):
+    if k == 1:
+        return fn(q)
+    b = 1 - (1 - min(1.0, max(0.0, q))) ** 3
+    return b + (fn(q) - b) * k
+
+
+def _trans1(tr, p, pc, seed=0):
+    """1 つの効果の、時刻 p(0〜1)での大きさ・傾き・濃さ・残りの距離"""
+    t, q = tr.get("type"), ease(p, tr.get("ease"))
+    if tr.get("ease") in EASES:
+        p = q
+    d = tr.get("dir") if tr.get("dir") in DIR_VEC else MOTION_DIR.get(t, "left")
+    vx, vy = DIR_VEC[d]
+    k = _tv(tr, "bnc")
+    g = _bounced(out_back, p, k) if t == "pop" else _bounced(out_elastic, p, k) if t == "boing" else q
+    sz, a = _tv(tr, "sz", pc), _tv(tr, "ang", pc)
+    sc = 1.0 if sz == 1 else max(0.001, sz + (1 - sz) * g)
+    if t == "tumble":
+        rot = (-a if (vx < 0 or vy < 0) else a) * (1 - q)
+    elif t == "stagger":
+        rot = math.sin(p * 2 * math.pi * _tv(tr, "cnt")) * (1 - p) * a
+    elif t == "swing":
+        rot = a * (1 - _bounced(out_back, p, k)) * (1 if d == "right" else -1)
+    else:
+        rot = (1 - q) * a * (-1 if t == "spin" and tr.get("flipH") else 1)
+    r = min(1.0, p * 3) if t in ("pop", "stagger") else min(1.0, p * 4) if t == "boing" else min(1.0, p * 2) if t == "swing" else min(1.0, p * 2.5) if pc and t in ("slide_h", "slide_v") else q
+    o = _tv(tr, "op0", pc)
+    if t == "flicker":
+        op = 1.0 if p >= 1 or hash01(math.floor(p * _tv(tr, "cnt")) + 1 + seed) < 0.2 + 0.8 * p else o
+    else:
+        op = 1.0 if o == 1 else o + (1 - o) * r
+    e = _bounced(out_bounce, p, k) if t == "drop" else _bounced(out_elastic, p, k) if t == "bungee" else q
+    return {"q": q, "sc": sc, "rot": rot, "op": op, "far": (1 - e) * _tv(tr, "dst"), "vx": vx, "vy": vy}
+
+
+def trans_at(st, it, t_local, length, key="clip"):
+    """入る・出るの効果を全部当てる。戻り値: (かぶせる色, 今動いている効果 [(tr, p, which)])"""
+    sk = ("s",) if key == "clip" else ("size",) if key == "text" else ("w", "h")
+    trs, dip = [], None
+    for which, v in (("tin", t_local), ("tout", length - t_local)):
+        for tr in fx_list(it.get(which), TRANSITIONS):
+            p = min(1.0, max(0.0, v / max(0.01, _f(tr.get("dur"), 0.5) or 0.5)))
+            if p >= 1.0:
+                continue
+            if which == "tout" and tr.get("ease") in ("in", "out"):  # 出るときは時刻と逆に計算するので、早く・遅くを入れ替える
+                tr = {**tr, "ease": "out" if tr["ease"] == "in" else "in"}
+            trs.append((tr, p, which))
+            t, pc = tr["type"], pc_on(tr, key)
+            x = _trans1(tr, p, pc)
+            if (t == "blur" and not pc) or tr.get("blur"):
+                st["blur"] = st.get("blur", 0.0) + (1 - x["q"]) * BLUR_TRANS * _tv(tr, "bl")
+            if pc:
+                st.setdefault("_pc", []).append((tr, p, which))
+                continue
+            for k in sk:
+                st[k] *= x["sc"]
+            st["rot"] += x["rot"]
+            st["opacity"] *= x["op"]
+            if t in ("slide_h", "slide_v"):
+                st.setdefault("_slide", []).append((t, 1 - x["far"], bool(tr.get("flipH" if t == "slide_h" else "flipV"))))
+            elif t in ("dip_black", "dip_white"):
+                c, a = 0.0 if t == "dip_black" else 255.0, (1 - x["q"]) * _tv(tr, "dens")
+                if dip is None:
+                    dip = (a, c)
+                else:
+                    m = 1 - (1 - dip[0]) * (1 - a)
+                    dip = (m, (c * a + dip[1] * dip[0] * (1 - a)) / m if m > 0 else c)
+            elif t == "typing":
+                u = x["q"] if tr.get("ease") in EASES else p
+                if key == "text":
+                    st["_reveal"] = min(st.get("_reveal", 1.0), u)
+                else:
+                    st["opacity"] *= u
+            elif t in ("drop", "bungee", "tumble", "rise", "drift", "stagger"):
+                st.setdefault("_mo", []).append((t, x["far"], x["vx"], x["vy"]))
+    return (dip and (dip[0], (round(dip[1]),) * 3)), trs
 
 
 def apply_motion(st, cx, cy, w, h, W, H):
-    for t, q, d in st.get("_mo", ()):
-        vx, vy = DIR_VEC.get(d, (-1, 0))
-        if vx < 0:
-            ox, oy = -(cx + w / 2), 0.0
-        elif vx > 0:
-            ox, oy = W + w / 2 - cx, 0.0
-        elif vy < 0:
-            ox, oy = 0.0, -(cy + h / 2)
+    for t, far, vx, vy in st.get("_mo", ()):
+        if t in ("drop", "bungee", "tumble"):
+            ox, oy = (-(cx + w / 2), 0.0) if vx < 0 else (W + w / 2 - cx, 0.0) if vx > 0 else (0.0, -(cy + h / 2)) if vy < 0 else (0.0, H + h / 2 - cy)
+            cx, cy = cx + ox * far, cy + oy * far
         else:
-            ox, oy = 0.0, H + h / 2 - cy
-        if t == "pop":
-            f = max(0.001, out_back(q))
-            w, h = w * f, h * f
-            st["opacity"] *= min(1.0, q * 3)
-        elif t == "boing":
-            f = max(0.001, out_elastic(q))
-            w, h = w * f, h * f
-            st["opacity"] *= min(1.0, q * 4)
-        elif t in ("drop", "bungee", "tumble"):
-            e = out_bounce(q) if t == "drop" else out_elastic(q) if t == "bungee" else ease(q)
-            cx, cy = cx + ox * (1 - e), cy + oy * (1 - e)
-            if t == "tumble":
-                st["rot"] += (-360 if (vx < 0 or vy < 0) else 360) * (1 - e)
-        elif t == "rise":
-            e = ease(q)
-            dist = (h if vy else w) * 0.8
-            cx, cy = cx + vx * dist * (1 - e), cy + vy * dist * (1 - e)
-            st["opacity"] *= e
-        elif t == "drift":
-            e = ease(q)
-            dist = 0.12 * (W if vx else H)
-            cx, cy = cx + vx * dist * (1 - e), cy + vy * dist * (1 - e)
-            st["opacity"] *= e
-        elif t == "stagger":
-            e = ease(q)
-            dist = 0.25 * (W if vx else H)
-            cx, cy = cx + vx * dist * (1 - e), cy + vy * dist * (1 - e)
-            st["rot"] += math.sin(q * 4 * math.pi) * (1 - q) * 18
-            st["opacity"] *= min(1.0, q * 3)
-        elif t == "flicker":
-            n = math.floor(q * 14)
-            if not (q >= 1 or hash01(n + 1) < 0.2 + 0.8 * q):
-                st["opacity"] *= 0.05
-        elif t == "swing":
-            st["rot"] += SWING_DEG * (1 - out_back(q)) * (1 if d == "right" else -1)
-            st["opacity"] *= min(1.0, q * 2)
+            dist = (h if vy else w) * 0.8 if t == "rise" else (0.12 if t == "drift" else 0.25) * (W if vx else H)
+            cx, cy = cx + vx * dist * far, cy + vy * dist * far
     return cx, cy, w, h
-
-
-SWING_DEG = 28.0
 
 
 def _rand_rank(n):
@@ -830,7 +969,7 @@ def _rand_rank(n):
     return rank
 
 
-def char_fx(pcs, i, n, px, it=None, lp=None, t=0.0):
+def char_fx(pcs, i, n, px, it=None, o=None, t=0.0):
     dx = dy = rot = blur = 0.0
     sc = op = 1.0
     clips = []
@@ -843,62 +982,30 @@ def char_fx(pcs, i, n, px, it=None, lp=None, t=0.0):
         q0 = min(1.0, max(0.0, (p - s * k / (n - 1)) / (1 - s))) if n > 1 else p
         if q0 >= 1:
             continue
-        t = tr.get("type")
-        q = ease(q0)
-        d = tr.get("dir") if tr.get("dir") in DIR_VEC else MOTION_DIR.get(t, "left")
-        vx, vy = DIR_VEC[d]
-        if t == "fade":
-            op *= q
-        elif t in ("zoom", "spin"):
-            rev = bool(tr.get("rev"))
-            sc *= (1 + 2 * (1 - q)) if rev else max(0.001, q)
-            if t == "spin":
-                rot += (1 - q) * 360 * (-1 if tr.get("flipH") else 1)
-            if rev:
-                op *= q
-        elif t == "pop":
-            sc *= max(0.001, out_back(q0))
-            op *= min(1.0, q0 * 3)
-        elif t == "boing":
-            sc *= max(0.001, out_elastic(q0))
-            op *= min(1.0, q0 * 4)
-        elif t in ("drop", "bungee", "tumble"):
-            e = out_bounce(q0) if t == "drop" else out_elastic(q0) if t == "bungee" else ease(q0)
-            dx += vx * 1.5 * px * (1 - e)
-            dy += vy * 1.5 * px * (1 - e)
-            if t == "tumble":
-                rot += (-360 if (vx < 0 or vy < 0) else 360) * (1 - e)
-        elif t in ("rise", "drift", "stagger"):
-            e = ease(q0)
-            dist = (1.2 if t == "stagger" else 0.8) * px
-            dx += vx * dist * (1 - e)
-            dy += vy * dist * (1 - e)
-            if t == "stagger":
-                rot += math.sin(q0 * 4 * math.pi) * (1 - q0) * 18
-                op *= min(1.0, q0 * 3)
-            else:
-                op *= e
-        elif t == "flicker":
-            if not (hash01(math.floor(q0 * 14) + 1 + i * 7) < 0.2 + 0.8 * q0):
-                op *= 0.05
-        elif t == "swing":
-            rot += SWING_DEG * (1 - out_back(q0)) * (1 if d == "right" else -1)
-            op *= min(1.0, q0 * 2)
-        elif t in ("slide_h", "slide_v"):
-            sg = (1 if tr.get("flipH") else -1) if t == "slide_h" else (1 if tr.get("flipV") else -1)
-            if t == "slide_h":
-                dx += sg * 2 * px * (1 - q)
-            else:
-                dy += sg * 2 * px * (1 - q)
-            op *= min(1.0, q0 * 2.5)
-        elif t == "blur":
-            blur += (1 - q) * 0.5 * px
-        elif t in CLIP_TYPES:
+        ty = tr.get("type")
+        x = _trans1(tr, q0, True, i * 7)
+        sc *= x["sc"]
+        rot += x["rot"]
+        op *= x["op"]
+        if ty in ("drop", "bungee", "tumble", "rise", "drift", "stagger"):
+            dist = (1.5 if ty in ("drop", "bungee", "tumble") else 1.2 if ty == "stagger" else 0.8) * px
+            dx += x["vx"] * dist * x["far"]
+            dy += x["vy"] * dist * x["far"]
+        elif ty == "slide_h":
+            dx += (1 if tr.get("flipH") else -1) * 2 * px * x["far"]
+        elif ty == "slide_v":
+            dy += (1 if tr.get("flipV") else -1) * 2 * px * x["far"]
+        elif ty == "blur":
+            blur += (1 - x["q"]) * 0.5 * px * _tv(tr, "bl")
+        elif ty in CLIP_TYPES:
             clips.append((tr, q0))
-    if lp and it:
+    for n1, lp in enumerate(fx_list(o.get("loop"), LOOPS) if o and it and o.get("kind") == "text" else ()):
+        tw = loop_t(o, t, lp, n1) if lp.get("perChar") else None
+        if tw is None:
+            continue
         lag = 0.0 if lp.get("order") == "sync" else min(2.0, max(0.0, _f(lp.get("lag"), 0.1)))
         k = n - 1 - i if lp.get("order") == "rev" else _rand_rank(n)[i] if lp.get("order") == "rand" else i
-        lr, ls, ldx, ldy, lop, lfocus, (pnx, pny) = loop_vals(lp, t - k * lag, it["w"], it["h"])
+        lr, ls, ldx, ldy, lop, lfocus, (pnx, pny) = loop_vals(lp, tw - k * lag, it["w"], it["h"], _f(o.get("start"), 0.0) + t - tw)
         rx, ry, th = pnx * it["w"], pny * it["h"], math.radians(lr)
         qx, qy = (rx * math.cos(th) - ry * math.sin(th)) * ls, (rx * math.sin(th) + ry * math.cos(th)) * ls
         dx += rx - qx + ldx
@@ -910,68 +1017,128 @@ def char_fx(pcs, i, n, px, it=None, lp=None, t=0.0):
     return {"dx": dx, "dy": dy, "sc": sc, "rot": rot, "op": op, "blur": blur, "clips": clips}
 
 
-def loop_vals(lp, t, w, h):
-    typ = lp["type"]
-    f = min(10.0, max(0.05, _f(lp.get("speed"), 1.0)))
+_LG = {"ang": (0, -360, 360), "mx": (0, -3, 3), "my": (0, -3, 3), "sz": (0, -0.9, 5), "op": (0, 0, 1), "b2": (0.6, 0, 3), "len": (0.5, 0.05, 1), "rate": (0.22, 0, 1), "bl": (1, 0, 5)}
+_L0 = {"sway": {"ang": 10}, "pendulum": {"ang": 28}, "hop": {"my": 0.18}, "float": {"my": 0.08, "mx": 0.03}, "shake": {"mx": 0.03, "my": 0.03}, "jiggle": {"ang": 4, "sz": 0.02},
+       "wave": {"my": 0.15, "ang": 7}, "beat": {"sz": 0.12}, "pulse": {"sz": 0.2}, "breathe": {"sz": 0.06}, "blink": {"op": 0.65}, "flicker": {"op": 0.9}, "breeze": {"ang": 5, "mx": 0.02}}
+
+
+def loop_vals(lp, t, w, h, start=0.0):
+    """start: レイヤーの始まり。ビートは動画全体の時刻で打つので、別々に置いた物どうしもそろう"""
+    typ, tau = lp["type"], 2 * math.pi
+    f = min(10.0, max(0.05, _f(lp.get("speed"), 1.0) or 1.0))
     a = min(3.0, max(0.0, _f(lp.get("amt"), 1.0)))
-    tau = 2 * math.pi
-    rot, sc, dx, dy, op, focus = 0.0, 1.0, 0.0, 0.0, 1.0, 0.0
-    if typ == "sway":
-        rot = math.sin(tau * 0.8 * f * t) * 10 * a
-    elif typ == "pendulum":
-        rot = math.sin(tau * 0.6 * f * t) * 28 * a
+
+    def v(k):
+        d, lo, hi = _LG[k]
+        d, x = _L0.get(typ, {}).get(k, d), lp.get(k)
+        return float(d) if x is None or x == "" else min(hi, max(lo, _f(x, d)))
+    r0 = X = Y = R = Z = focus = 0.0
+    D = None
+
+    def cyc(c, x=None, e=1.0):  # 1 秒に c 回くり返すときの、何回目のどこか。e: 動きが元に戻ってくる所(その後ろは止まっている)。変化の方法は、そこまでの動きに効く
+        b = c * (f * t if x is None else x)
+        n = math.floor(b)
+        return n + ease((b - n) / e, lp["ease"]) * e if lp.get("ease") in EASES and b - n < e else b
+    if typ in ("sway", "pendulum"):
+        ph = tau * cyc(0.8 if typ == "sway" else 0.6)
+        R = X = math.sin(ph)
+        Y, Z = math.sin(2 * ph), 0.5 - 0.5 * math.cos(ph)
     elif typ == "hop":
-        dy = -abs(math.sin(math.pi * 1.6 * f * t)) * 0.18 * h * a
+        X = R = math.sin(math.pi * cyc(1.6))
+        Z = abs(X)
+        Y = -Z
     elif typ == "float":
-        dy = math.sin(tau * 0.5 * f * t) * 0.08 * h * a
-        dx = math.sin(tau * 0.25 * f * t) * 0.03 * w * a
+        ph = tau * cyc(0.5)
+        Y, X, R, Z = math.sin(ph), math.sin(ph / 2), math.sin(ph / 2 + 1), 0.5 - 0.5 * math.cos(ph)
     elif typ == "shake":
         n = math.floor(t * 24 * f)
-        dx = (hash01(n * 2 + 1) - 0.5) * 0.06 * w * a
-        dy = (hash01(n * 2 + 2) - 0.5) * 0.06 * h * a
+        X, Y, R, Z = hash01(n * 2 + 1) * 2 - 1, hash01(n * 2 + 2) * 2 - 1, hash01(n * 2 + 100001) * 2 - 1, hash01(n * 2 + 200003)
     elif typ == "jiggle":
-        rot = math.sin(tau * 3 * f * t) * 4 * a
-        sc = 1 + math.sin(tau * 6 * f * t) * 0.02 * a
+        ph = tau * cyc(3)
+        R, Z, X, Y = math.sin(ph), math.sin(2 * ph), math.sin(ph + 1), math.sin(2 * ph + 2)
     elif typ == "spin":
-        rot = 360 * 0.5 * f * t * (-1 if lp.get("dir") == "ccw" else 1)
+        r0 = 360 * cyc(0.5) * (-1 if lp.get("dir") == "ccw" else 1)
+        ph = math.radians(r0)
+        X, Y, Z = math.cos(ph), math.sin(ph), 0.5 - 0.5 * math.cos(ph)
     elif typ == "wave":
-        dy = math.sin(tau * 0.7 * f * t) * 0.15 * h * a
-        rot = math.cos(tau * 0.7 * f * t) * 7 * a
+        ph = tau * cyc(0.7)
+        Y, R, X, Z = math.sin(ph), math.cos(ph), math.sin(ph / 2), 0.5 - 0.5 * math.cos(ph)
     elif typ == "beat":
-        ph = (0.9 * f * t) % 1.0
-        pulse = math.exp(-((ph - 0.1) / 0.06) ** 2) + 0.6 * math.exp(-((ph - 0.3) / 0.06) ** 2)
-        sc = 1 + 0.12 * a * pulse
+        b = cyc(0.9, None, 0.5)
+        u = b - math.floor(b)
+        Z = math.exp(-((u - 0.1) / 0.06) ** 2) + v("b2") * math.exp(-((u - 0.3) / 0.06) ** 2)
+        R, Y, D = Z * (-1 if math.floor(b) % 2 else 1), -Z, min(1.0, Z)
+    elif typ == "pulse":
+        b = cyc(min(400.0, max(10.0, _f(lp.get("bpm"), 120.0) or 120.0)) / 60, t + start - _f(lp.get("ofs"), 0.0), min(1.0, v("len")))
+        n = math.floor(b)
+        x = (b - n) / v("len")
+        Z = math.sin(math.pi / 2 * (x / 0.25)) if x < 0.25 else math.cos(math.pi / 2 * ((x - 0.25) / 0.75)) ** 2 if x < 1 else 0.0
+        R, Y, D = Z * (-1 if n % 2 else 1), -Z, Z
     elif typ == "breathe":
-        sc = 1 + 0.06 * a * (0.5 - 0.5 * math.cos(tau * 0.3 * f * t))
+        ph = tau * cyc(0.3)
+        Z = D = 0.5 - 0.5 * math.cos(ph)
+        R = X = math.sin(ph)
+        Y = -Z
     elif typ == "blink":
-        op = 1 - min(1.0, 0.65 * a) * (0.5 - 0.5 * math.cos(tau * 1.2 * f * t))
+        D = Z = 0.5 - 0.5 * math.cos(tau * cyc(1.2))
     elif typ == "flicker":
-        n = math.floor(t * 12 * f)
-        op = 0.1 if hash01(n + 3) < 0.22 * a else 1.0
+        D = Z = 1.0 if hash01(math.floor(t * 12 * f) + 3) < v("rate") * a else 0.0
     elif typ == "breeze":
-        rot = math.sin(tau * 0.9 * f * t) * 5 * a
-        dx = math.sin(tau * 0.9 * f * t + 1) * 0.02 * w * a
+        ph = tau * cyc(0.9)
+        R, X, Y, Z = math.sin(ph), math.sin(ph + 1), math.sin(2 * ph), 0.5 - 0.5 * math.cos(ph)
     elif typ == "focus":
-        focus = a * (0.5 - 0.5 * math.cos(tau * 0.5 * f * t))
-    return rot, sc, dx, dy, op, focus, PIN_VEC.get(lp.get("pin") or LOOP_PIN.get(typ, "c"), (0.0, 0.0))
+        D = Z = 0.5 - 0.5 * math.cos(tau * cyc(0.5))
+        focus = a * v("bl") * Z
+    op = 1.0 if D is None else 1 - min(1.0, v("op") * (1 if typ == "flicker" else a)) * D
+    return (r0 + R * v("ang") * a, max(0.01, 1 + Z * v("sz") * a), X * v("mx") * w * a, Y * v("my") * h * a, op, focus,
+            PIN_VEC.get(lp.get("pin") or LOOP_PIN.get(typ, "c"), (0.0, 0.0)))
 
 
-def apply_loop(st, lp, t, cx, cy, w, h):
-    if not isinstance(lp, dict) or lp.get("type") not in LOOPS:
-        return cx, cy, w, h
-    typ = lp["type"]
-    rot, sc, dx, dy, op, focus, _pin = loop_vals(lp, t, w, h)
-    if focus:
-        st["blur"] = st.get("blur", 0.0) + BLUR_LOOP * focus
-    px, py = PIN_VEC.get(lp.get("pin") or LOOP_PIN.get(typ, "c"), (0.0, 0.0))
-    rx, ry = px * w, py * h
-    b = math.radians(st["rot"])
-    rwx, rwy = rx * math.cos(b) - ry * math.sin(b), rx * math.sin(b) + ry * math.cos(b)
-    th = math.radians(rot)
-    qx, qy = (rwx * math.cos(th) - rwy * math.sin(th)) * sc, (rwx * math.sin(th) + rwy * math.cos(th)) * sc
-    st["rot"] += rot
-    st["opacity"] *= op
-    return cx + rwx - qx + dx, cy + rwy - qy + dy, w * sc, h * sc
+def loop_mark(k, lp):
+    """キーフレーム k に付いた、このループの始まり・終わりの印。1 つ目のループは lp、追加したループは自分の番号(id)ごとの lpm"""
+    if isinstance(lp, dict) and lp.get("id"):
+        m = k.get("lpm")
+        return m.get(lp["id"]) if isinstance(m, dict) else None
+    return k.get("lp")
+
+
+def loop_t(o, t, lp=None, n=0):
+    """ループが動いている所か: 動き始めてからの秒数(止まっている所は None)。始まりと終わりは、ループごとに、キーフレームの印("on" / "off")で決める"""
+    io = lp.get("io") if isinstance(lp, dict) else None
+    if isinstance(io, list) and io:  # [[始まり, 終わり(None = 次の始まりまで)], …]
+        q = [x for x in sorted((x for x in io if isinstance(x, list) and len(x) == 2), key=lambda x: _f(x[0], 0)) if _f(x[0], 0) <= t + 1e-6]
+        return t - _f(q[-1][0], 0) if q and (q[-1][1] is None or t < _f(q[-1][1], 0) - 1e-6) else None
+    if n and not lp.get("id"):
+        return t
+    ks = sorted((k for k in (o.get("kf") or []) if isinstance(k, dict) and loop_mark(k, lp) in ("on", "off")), key=lambda k: _f(k.get("t"), 0))
+    if not ks:
+        return t
+    on = 0.0 if loop_mark(ks[0], lp) == "off" else None
+    for k in ks:
+        if _f(k.get("t"), 0) <= t + 1e-6:
+            on = _f(k.get("t"), 0) if loop_mark(k, lp) == "on" else None
+    return None if on is None else t - on
+
+
+def apply_loop(st, o, t, cx, cy, w, h):
+    """レイヤー o のループを全部当てる(一文字ずつの物は char_fx で)"""
+    for n, lp in enumerate(fx_list(o.get("loop"), LOOPS)):
+        if o.get("kind") == "text" and lp.get("perChar"):
+            continue
+        tw = loop_t(o, t, lp, n)
+        if tw is None:
+            continue
+        rot, sc, dx, dy, op, focus, (px, py) = loop_vals(lp, tw, w, h, _f(o.get("start"), 0.0) + t - tw)
+        if focus:
+            st["blur"] = st.get("blur", 0.0) + BLUR_LOOP * focus
+        rx, ry = px * w, py * h
+        b, th = math.radians(st["rot"]), math.radians(rot)
+        rwx, rwy = rx * math.cos(b) - ry * math.sin(b), rx * math.sin(b) + ry * math.cos(b)
+        qx, qy = (rwx * math.cos(th) - rwy * math.sin(th)) * sc, (rwx * math.sin(th) + rwy * math.cos(th)) * sc
+        st["rot"] += rot
+        st["opacity"] *= op
+        cx, cy, w, h = cx + rwx - qx + dx, cy + rwy - qy + dy, w * sc, h * sc
+    return cx, cy, w, h
 
 
 def trans_mask(tr, p, w, h):
@@ -984,7 +1151,8 @@ def trans_mask(tr, p, w, h):
     u = (np.arange(w, dtype=np.float32) + 0.5) / max(1, w)
     v = (np.arange(h, dtype=np.float32) + 0.5) / max(1, h)
     U, V = np.meshgrid(u, v)
-    q = ease(p, "smooth")
+    rv = _tv(tr, "rv")
+    q = rv + (1 - rv) * ease(p, tr.get("ease"))
     soft = 2.0 / max(8, min(w, h))
 
     def ramp(d, edge):
@@ -1917,7 +2085,9 @@ def text_image(o, H, font_path, size=None, reveal=None, W=None, fx=None):
     line_h = asc + desc + spacing
     widths = [font.getlength(l) for l in lines]
     align = str(o.get("align") or "center")
-    tw = max(widths + [1.0]) + 2 * ow
+    # 折り返しの幅を決めた文字は、その幅の箱のまま置く(プレビューと同じ場所にする)
+    box_w = _f(o.get("wrap"), 0) * W * px / max(1.0, _f(o.get("size"), 0.08) * H) if _f(o.get("wrap"), 0) > 0 and W else 0.0
+    tw = max(widths + [1.0, box_w]) + 2 * ow
     th = len(lines) * line_h - spacing + 2 * ow
     ba = _f(o.get("bgAlpha"), 0)
     padx, pady = _f(o.get("bgPadX"), 0.3) * px, _f(o.get("bgPadY"), 0.3) * px
@@ -2130,7 +2300,8 @@ def watermark_delete(name):
 
 
 BG_COLORS = {"black": (0, 0, 0, 255), "white": (255, 255, 255, 255), "transparent": (0, 0, 0, 0)}
-FORMATS = {"mp4": ".mp4", "webm": ".webm", "webp": ".webp", "gif": ".gif"}
+FORMATS = {"mp4": ".mp4", "webm": ".webm", "webp": ".webp", "gif": ".gif", "mp3": ".mp3", "wav": ".wav"}
+AUDIO_ONLY = ("mp3", "wav")
 
 
 def clip_len(c):
@@ -2140,7 +2311,7 @@ def clip_len(c):
 def check_project(p):
     clips = [c for c in (p.get("clips") or []) if c.get("src")]
     overlays = [o for o in (p.get("overlays") or []) if _f(o.get("end"), 0) > _f(o.get("start"), 0)]
-    if not clips and not overlays:
+    if not clips and not overlays and not any(a.get("src") for a in (p.get("audios") or []) if isinstance(a, dict)):
         raise ValueError(tr("つなげる動画がありません"))
     for c in clips:
         c["in"] = max(0.0, float(c.get("in", 0)))
@@ -2165,16 +2336,16 @@ def audio_items(p, clips, starts, overlays):
                 continue
             out.append((full_path(a["src"]), a_in, a_out - a_in, max(0.0, _f(a.get("start"), 0)),
                         min(16.0, max(0.05, _f(a.get("speed"), 1))), _f(a.get("volume"), 1), a.get("keepPitch", True) is not False,
-                        max(0.0, _f(a.get("fadeIn"), 0)), max(0.0, _f(a.get("fadeOut"), 0)), volume_keys(a.get("vkf"), a.get("vkEase"))))
+                        max(0.0, _f(a.get("fadeIn"), 0)), max(0.0, _f(a.get("fadeOut"), 0)), volume_keys(a.get("vkf"), a.get("vkEase")), a.get("fx") if isinstance(a.get("fx"), dict) else None))
     else:
         for c, s in zip(clips, starts):
             if _f(c.get("volume"), 1) > 0:
-                out.append((full_path(c["src"]), c["in"], c["out"] - c["in"], s, c.get("speed", 1.0), _f(c.get("volume"), 1), True, 0, 0, None))
+                out.append((full_path(c["src"]), c["in"], c["out"] - c["in"], s, c.get("speed", 1.0), _f(c.get("volume"), 1), True, 0, 0, None, None))
     for o in overlays:
         if o.get("kind") == "video" and o.get("audio") and _f(o.get("volume"), 1) > 0:
             sp = min(16.0, max(0.05, _f(o.get("speed"), 1)))
             d = (_f(o.get("end"), 0) - _f(o.get("start"), 0)) * sp
-            out.append((full_path(o["src"]), _f(o.get("in"), 0), d, _f(o.get("start"), 0), sp, _f(o.get("volume"), 1), True, 0, 0, None))
+            out.append((full_path(o["src"]), _f(o.get("in"), 0), d, _f(o.get("start"), 0), sp, _f(o.get("volume"), 1), True, 0, 0, None, None))
     return out
 
 
@@ -2182,11 +2353,11 @@ def volume_keys(vkf, ease=None):
     if not isinstance(vkf, list):
         return None
     ks = sorted((max(0.0, _f(k.get("t"), 0)), min(4.0, max(0.0, _f(k.get("v"), 1)))) for k in vkf if isinstance(k, dict))
-    return (ks, ease != "linear") if ks else None
+    return (ks, ease or "smooth") if ks else None
 
 
 def volume_env(ts, keys):
-    ks, smooth = keys
+    ks, mode = keys
     kt = np.array([k[0] for k in ks], dtype=np.float64)
     kv = np.array([k[1] for k in ks], dtype=np.float64)
     if len(ks) == 1:
@@ -2194,17 +2365,17 @@ def volume_env(ts, keys):
     i = np.clip(np.searchsorted(kt, ts, side="right") - 1, 0, len(ks) - 2)
     t0, t1 = kt[i], kt[i + 1]
     q = np.clip((ts - t0) / np.maximum(t1 - t0, 1e-6), 0.0, 1.0)
-    if smooth:
-        q = q * q * (3 - 2 * q)
+    q = q if mode == "linear" else q * q if mode == "in" else 1 - (1 - q) ** 2 if mode == "out" else q * q * (3 - 2 * q)
     return (kv[i] + (kv[i + 1] - kv[i]) * q).astype(np.float32)
 
 
 def mix_audio(items, total):
     n = int(round(total * AUDIO_RATE))
     mix = np.zeros((2, n), dtype=np.float32)
-    for path, a_in, a_len, start, speed, vol, keep, fin, fout, keys in items:
+    for path, a_in, a_len, start, speed, vol, keep, fin, fout, keys, fx in items:
         a = read_audio(path, a_in, a_len, 1.0 if keys else vol)
         a = stretch_audio(a, speed, keep)
+        a = audio_fx(a, fx)
         m = a.shape[1]
         if keys and m:
             env = volume_env(np.arange(m, dtype=np.float64) / AUDIO_RATE, keys)
@@ -2361,7 +2532,32 @@ def render(project, progress=None, interrupted=None):
     for c in clips:
         starts.append(t)
         t += clip_len(c)
-    total = t if clips else max(_f(o.get("end"), 0) for o in all_overlays)
+    total = t if clips else max([_f(o.get("end"), 0) for o in all_overlays] or [0.0])
+    a_all = audio_items(p, clips, starts, overlays)
+    if fmt in AUDIO_ONLY or (not clips and not all_overlays):
+        total = max([total] + [st + a_len / max(0.05, sp) for _, _, a_len, st, sp, *_ in a_all])
+    if fmt in AUDIO_ONLY:
+        if not a_all:
+            raise ValueError(tr("書き出す音がありません"))
+        first = next((a.get("src") for a in (p.get("audios") or []) if a.get("src")), None) or (clips[0]["src"] if clips else "audio.mp3 [output]")
+        folder, fname, typ, sub = target_for(first, FORMATS[fmt], p.get("out_prefix"))
+        path = os.path.join(folder, fname)
+        mix = mix_audio(a_all, total)
+        if progress:
+            progress(1, 2)
+        try:
+            write_audio(path, fmt, mix, _f(opts.get("kbps"), 192) or 192)
+        except BaseException:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            raise
+        if progress:
+            progress(2, 2)
+        rel = f"{sub}/{fname}" if sub else fname
+        return {"filename": fname, "subfolder": sub, "type": typ, "path": path, "value": f"{rel} [{typ}]",
+                "duration": round(total, 3), "width": 0, "height": 0, "format": fmt, "audio": True}
     nframes = max(1, int(round(total * out_fps)))
     first = clips[0]["src"] if clips else next((o["src"] for o in all_overlays if o.get("src")), "video.png [output]")
     folder, fname, typ, sub = target_for(first, FORMATS[fmt], p.get("out_prefix"))
@@ -2381,7 +2577,7 @@ def render(project, progress=None, interrupted=None):
     for it in clips + [o for o in overlays if o.get("kind") == "video"]:
         alpha_src[id(it)] = (it.get("key") or {}).get("mode") == "alpha" or ((it.get("key") or {}).get("mode") is None and video_has_alpha(full_path(it["src"])))
     mix = None
-    a_items = audio_items(p, clips, starts, overlays) if fmt in ("mp4", "webm") else []
+    a_items = a_all if fmt in ("mp4", "webm") else []
     if a_items:
         mix = mix_audio(a_items, nframes / out_fps)
         if not np.any(mix):
@@ -2462,9 +2658,8 @@ def render(project, progress=None, interrupted=None):
             "duration": round(nframes / out_fps, 3), "width": W, "height": H, "format": fmt, "audio": mix is not None}
 
 
-def _trans_all(o, local, length, key):
-    st_in, st_out = trans_progress(o.get("tin"), o.get("tout"), local, length)
-    return st_in, st_out
+def _masks(trs, key, w, h):
+    return tuple(trans_mask(tr, p, int(round(w)), int(round(h))) for tr, p, _ in trs if not pc_on(tr, key))
 
 
 def draw_clip(canvas, c, frame, local, length, use_alpha):
@@ -2472,14 +2667,13 @@ def draw_clip(canvas, c, frame, local, length, use_alpha):
     arr = crop_arr(frame, c.get("crop"))
     im = adjust_image(to_rgba(arr, c.get("key"), use_alpha, sel=None if c.get("adjOff") else c.get("asel")), adj_at(c, local), None if c.get("adjOff") else c.get("asel"))
     st = anim_state(c, ANIM_KEYS["clip"], local)
-    pin, pout = _trans_all(c, local, length, "clip")
-    dip = apply_trans_state(st, c.get("tin"), pin, "clip") or apply_trans_state(st, c.get("tout"), pout, "clip")
+    dip, trs = trans_at(st, c, local, length, "clip")
     fit = min(W / im.width, H / im.height)
     w, h = im.width * fit * st["s"], im.height * fit * st["s"]
     cx, cy = slide_pos(st, st["x"] * W, st["y"] * H, w, h, W, H)
     cx, cy, w, h = apply_motion(st, cx, cy, w, h, W, H)
-    cx, cy, w, h = apply_loop(st, c.get("loop"), local, cx, cy, w, h)
-    masks = (trans_mask(c.get("tin"), pin, int(round(w)), int(round(h))), trans_mask(c.get("tout"), pout, int(round(w)), int(round(h))))
+    cx, cy, w, h = apply_loop(st, c, local, cx, cy, w, h)
+    masks = _masks(trs, "clip", w, h)
     draw_item(canvas, im, cx, cy, w, h, st["rot"], st["opacity"], masks, dip, edge=c.get("edge"), blur=st.get("blur", 0.0) * H)
 
 
@@ -2537,15 +2731,14 @@ def draw_overlay(canvas, o, img, local, length, font):
         st.setdefault("size", _f(o.get("size"), 0.08))
     else:
         st = anim_state(o, ANIM_KEYS["media"], local)
-    pin, pout = _trans_all(o, local, length, "text" if o.get("kind") == "text" else "media")
     key = "text" if o.get("kind") == "text" else "media"
-    dip = apply_trans_state(st, o.get("tin"), pin, key, "tin") or apply_trans_state(st, o.get("tout"), pout, key, "tout")
+    dip, trs = trans_at(st, o, local, length, key)
     if o.get("kind") == "text":
         fx = None
         if st.get("_pc") or pc_loop(o):
             px = max(6, int(round(_f(st["size"], 0.08) * H)))
-            pcs, lp = st.get("_pc") or [], (o.get("loop") if pc_loop(o) else None)
-            fx = lambda i, n, it: char_fx(pcs, i, n, px, it, lp, local)  # noqa: E731
+            pcs = st.get("_pc") or []
+            fx = lambda i, n, it: char_fx(pcs, i, n, px, it, o, local)  # noqa: E731
         img = text_image(o, H, font, size=st["size"], reveal=st.get("_reveal"), W=W, fx=fx)
         if img is None:
             return
@@ -2554,14 +2747,12 @@ def draw_overlay(canvas, o, img, local, length, font):
     else:
         w, h = st["w"] * W, st["h"] * H
         bw, bh = w, h
-    vtr = o.get("tin") if pin is not None and pin < 1 and (o.get("tin") or {}).get("vis") else o.get("tout") if pout is not None and pout < 1 and (o.get("tout") or {}).get("vis") else None
+    vtr = next((tr for tr, _, _ in trs if tr.get("vis")), None)
     vis = vis_rect(st["x"] * W, st["y"] * H, bw, bh, vtr) if vtr else None
     cx, cy = slide_pos(st, st["x"] * W, st["y"] * H, w, h, W, H)
     cx, cy, w, h = apply_motion(st, cx, cy, w, h, W, H)
-    if not pc_loop(o):
-        cx, cy, w, h = apply_loop(st, o.get("loop"), local, cx, cy, w, h)
-    masks = (None if pc_on(o.get("tin"), key) else trans_mask(o.get("tin"), pin, int(round(w)), int(round(h))),
-             None if pc_on(o.get("tout"), key) else trans_mask(o.get("tout"), pout, int(round(w)), int(round(h))))
+    cx, cy, w, h = apply_loop(st, o, local, cx, cy, w, h)
+    masks = _masks(trs, key, w, h)
     if o.get("kind") in ("image", "video", "mosaic"):
         masks += (shape_mask(o.get("mask"), w, h, local),)
     if o.get("kind") == "shape":

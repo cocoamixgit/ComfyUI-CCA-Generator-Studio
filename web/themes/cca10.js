@@ -79,6 +79,7 @@ export default {
   extraCss: [
     '#cca-vedit button[data-c="stretch"].on.on.on{color:#5c361b !important;background-color:#e3d2bc !important;border-color:#5c361b !important}',
     '#cca-vedit .tl .blk, #cca-vedit .tl .blk *:not(canvas){color:#ffffff !important}',
+    '#cca-vedit .tl .blk.audio:not(.linked){background-color:#4f6b3a !important}',
     '#cca-vedit .tl .blk.sel{box-shadow:0 0 0 2px #fff8e6 inset,0 0 0 3px #e08a1e !important;filter:brightness(1.25) saturate(1.15)}',
     '.cca-lic.ok{background-color:#4f6b3a !important;color:#ffffff !important}',
     '.cca-lic.cond{background-color:#8a6a1c !important;color:#ffffff !important}',

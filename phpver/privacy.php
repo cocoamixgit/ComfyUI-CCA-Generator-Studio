@@ -19,10 +19,12 @@ $ja = '<p>' . $app . '(以下「本サービス」)における利用者の情�
 <li>登録情報(メールアドレス、名前、権限、指定したフォルダの識別子と名前、表示言語)</li>
 <li>Google ドライブにアクセスするための更新トークン</li>
 <li>画面の設定と、編集中のデータの一時保存</li>
+<li>ログインして読み込んだ画像・動画・音声(ライブラリに表示され、利用者がいつでも削除できます)</li>
 </ul>
 <p>利用者が作成したファイルは、利用者の Google ドライブに保存されます。</p>
-<h4>3. Cookie</h4>
-<p>ログイン状態を保持するためのセッション Cookie のみを使用します。アクセス解析や広告を目的とした Cookie は使用しません。表示の設定(テーマなど)は、利用者のブラウザに保存します。</p>
+<h4>3. Cookie と外部への送信</h4>
+<p>ログイン状態またはゲストの利用状態を保持するための Cookie のみを使用します。この Cookie はトップページを開いたときに設定され、最長30日間保存されます。アクセス解析や広告を目的とした Cookie は使用しません。表示の設定(テーマなど)は、利用者のブラウザに保存します。</p>
+<p>Google Fonts のフォントを一覧で表示するときや使用するときは、利用者のブラウザが Google のサーバーに直接接続し、IP アドレスやブラウザの種類などが Google に送信されます。フォントの表示のためだけに使用します。</p>
 <h4>4. 情報の削除</h4>
 <ul>
 <li>サーバーに保存した情報は、下記の連絡先へのご依頼により削除します。</li>
@@ -49,8 +51,9 @@ $en = '<p>This policy explains how ' . $app . ' (the "Service") handles user inf
 <li>Screen settings and temporary saves of data being edited</li>
 </ul>
 <p>Files created by the user are stored in the user\'s Google Drive.</p>
-<h4>3. Cookies</h4>
-<p>Only a session cookie is used, to keep you signed in. No cookies are used for analytics or advertising. Display settings (such as the theme) are stored in your browser.</p>
+<h4>3. Cookies and external connections</h4>
+<p>Only one cookie is used, to keep you signed in or to keep your guest session. It is set when you open the top page and is kept for up to 30 days. No cookies are used for analytics or advertising. Display settings (such as the theme) are stored in your browser.</p>
+<p>When fonts from Google Fonts are listed or used, your browser connects directly to Google\'s servers, and your IP address, browser type and similar information are sent to Google. This is done only to display the fonts.</p>
 <h4>4. Deleting information</h4>
 <ul>
 <li>Information stored on the server will be deleted on request to the contact below.</li>

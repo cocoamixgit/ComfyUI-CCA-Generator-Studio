@@ -138,6 +138,8 @@ export default {
     "--accent": "#5c361b",  // 強調色
     "--accent2": "#6c7c54",  // 目印色
     "--accent-fg": "#faf6ee",  // 強調色の上の文字
+    "--paper": "#ffffff",  // 文章編集の用紙の色 / paper color in the document editor
+    "--paper-fg": "#000000",  // 用紙の上の文字 / text color on the paper
     "--danger": "#8c6f55",  // エラー・警告の色
     "--warn": "#bfa987",  // 注意の色
     "--ok": "#6c7c54",  // 成功の色

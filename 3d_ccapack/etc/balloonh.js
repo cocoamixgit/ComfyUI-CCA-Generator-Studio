@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["balloonh", "hand", "風船", "hand*", "#ff5d73", (k, d, m) => inHand(k, d, k.G(k.S(d.H * 0.09, m, 0, d.H * 0.45, 0, 1, 1.18, 1), k.C(0.0015, 0.0015, d.H * 0.35, k.M("#eeeeee", "ひも"), 0, d.H * 0.18, 0, 4)), "y"), { lr: 1 }];

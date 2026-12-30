@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["spear", "hand", "槍", "hand*", "#7a5a3c", (k, d, m) => inHand(k, d, k.G(k.C(d.hand * 0.07, d.hand * 0.07, d.H * 1.1, m, 0, d.H * 0.1, 0, 10), k.K(d.hand * 0.17, d.H * 0.11, k.M("#c8ced6", "穂先", { m: 0.7 }), 0, d.H * 0.705, 0, 4)), "y"), { lr: 1 }];

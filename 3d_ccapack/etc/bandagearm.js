@@ -1,0 +1,1 @@
+export default ({ segGeo }) => ["bandagearm", "hand", "腕の包帯", "fore*", "#f4f4f4", (k, d, m) => k.mesh(segGeo(k.THREE, { dir: "+x", y0: 0, len: d.fa, ctrl: [[0, d.fa0 * 0.95, d.fa0], [0.25, d.fa0, d.fa0 * 1.08], [1, d.fa1 * 0.8, d.fa1 * 1.15]] }, { inf: 0.008 * d.u, t0: 0.4, t1: 0.85, caps: false, wave: (a) => 1 + 0.03 * Math.sin(a * 3) }), m), { lr: 1 }];

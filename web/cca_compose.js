@@ -50,7 +50,7 @@ function css() {
 #cca-comp .note{font-size:13px;color:var(--muted,#9fb0c2);margin-top:4px}
 #cca-comp .guide{font-size:13px;background:#231d12;border:1px solid #6b5422;border-radius:6px;padding:6px 8px;margin-top:6px;color:#e8d9b5}
 #cca-comp .guide a{color:#7fd6cb}
-#cca-comp .busy{position:absolute;left:12px;top:12px;background:#000c;padding:6px 10px;border-radius:6px;display:none}
+#cca-comp .busy{position:absolute;left:12px;top:12px;background:var(--card,#161a20);color:var(--text,#e8ecf2);border:1px solid var(--border,#303744);box-shadow:0 4px 14px #0005;padding:6px 10px;border-radius:6px;display:none}
 #cca-comp .busy.on{display:block}
 `;
   document.head.appendChild(s);
@@ -61,7 +61,7 @@ function build() {
   ui = document.createElement("div");
   ui.id = "cca-comp";
   ui.innerHTML = `<div class="box">
-    <div class="hd"><b>画像の合成</b><span style="color:#9fb0c2;font-size:13px">重ねる画像を切り抜いて、元の画像の上に置き、背景を塗りつぶします</span>
+    <div class="hd"><b>画像の合成</b><span style="color:inherit;font-size:13px">重ねる画像を切り抜いて、元の画像の上に置き、背景を塗りつぶします</span>
       <span style="flex:1"></span><button data-c="close">閉じる</button></div>
     <div class="main">
       <div class="stage"><canvas></canvas><div class="busy"></div></div>

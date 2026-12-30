@@ -75,7 +75,7 @@ function keepOthers(saved, now) {
   });
   return out;
 }
-export function setupSections(box, { name, head = (el) => el.querySelector(":scope > h3, :scope > h4, :scope > summary"), onChange } = {}) {
+export function setupSections(box, { name, head = (el) => el.querySelector(":scope > h3, :scope > h4, :scope > summary"), onChange, foldDefault = false } = {}) {
   const items = () => [...box.querySelectorAll(":scope > [data-sec]")];
   let defaults = items().map((el) => el.dataset.sec);
   let state = load(name);
@@ -118,17 +118,19 @@ export function setupSections(box, { name, head = (el) => el.querySelector(":sco
     const byId = new Map(els.map((el) => [el.dataset.sec, el]));
     const defs = defaults.filter((id) => byId.has(id)).concat([...byId.keys()].filter((id) => !defaults.includes(id)));
     const order = mergeOrder(defs, state.order);
-    const marker = document.createComment("sec");
-    box.insertBefore(marker, els[0]);
-    let ref = marker;
-    for (const id of order) {
-      const el = byId.get(id);
-      box.insertBefore(el, ref.nextSibling);
-      ref = el;
+    if (order.some((id, i) => byId.get(id) !== els[i])) { // 並びが変わるときだけ動かす(動かすと、スクロールの位置が戻ることがある)
+      const marker = document.createComment("sec");
+      box.insertBefore(marker, els[0]);
+      let ref = marker;
+      for (const id of order) {
+        const el = byId.get(id);
+        box.insertBefore(el, ref.nextSibling);
+        ref = el;
+      }
+      marker.remove();
     }
-    marker.remove();
     for (const el of items()) {
-      const f = state.fold[el.dataset.sec];
+      const f = state.fold[el.dataset.sec] ?? (foldDefault || undefined);
       if (f === undefined) continue;
       if (el.tagName === "DETAILS") el.open = !f; else el.classList.toggle("sec-folded", !!f);
     }
@@ -676,15 +678,15 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
   return api;
 }
 export function sectionEditBar(bar, parts, { onSet, noReset = false } = {}) {
-  bar.innerHTML = `<button class="sec-edit" data-sec-edit title="${T("押すと、項目の見出し(⠿)をドラッグして位置を変えられます。もう一度押すと固定します")}">⇅ ${T("並べ替え")}</button>`
-    + `<button data-sec-cancel hidden title="${T("並べ替えをやめて、始める前の並びに戻します")}">${T("キャンセル")}</button>`
-    + `<button data-sec-undo hidden title="${T("並べ替えを始める前の並びに戻します")}">${T("移動を戻す")}</button>`
-    + `<button data-sec-reset hidden title="${T("項目の並び(生成パネルでは枠の大きさも)を最初の状態に戻します")}">${T("デフォルトの状態に戻す")}</button>`;
+  bar.innerHTML = `<button class="sec-edit" data-sec-edit title="押すと、項目の見出し(⠿)をドラッグして位置を変えられます。もう一度押すと固定します">⇅ 並べ替え</button>`
+    + `<button data-sec-cancel hidden title="並べ替えをやめて、始める前の並びに戻します">キャンセル</button>`
+    + `<button data-sec-undo hidden title="並べ替えを始める前の並びに戻します">移動を戻す</button>`
+    + `<button data-sec-reset hidden title="項目の並び(生成パネルでは枠の大きさも)を最初の状態に戻します">デフォルトの状態に戻す</button>`;
   const btn = bar.querySelector("[data-sec-edit]"), rst = bar.querySelector("[data-sec-reset]"), und = bar.querySelector("[data-sec-undo]"), cnl = bar.querySelector("[data-sec-cancel]");
   const set = (on) => {
     for (const p of parts) p.setEdit(on);
     btn.classList.toggle("on", on);
-    btn.textContent = on ? `✔ ${T("完了")}` : `⇅ ${T("並べ替え")}`;
+    btn.textContent = on ? `✔ 完了` : `⇅ 並べ替え`;
     rst.hidden = !on || noReset;
     und.hidden = !on;
     cnl.hidden = !on;

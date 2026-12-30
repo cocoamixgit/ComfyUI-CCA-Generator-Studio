@@ -68,17 +68,17 @@ function css() {
 #cca-wm .it.sel{border-color:#3db4a6;background:#15302c}
 #cca-wm .it .th{height:80px;border-radius:5px;background:repeating-conic-gradient(#3a3f48 0% 25%,#2a2e35 0% 50%) 0 0/14px 14px;display:flex;align-items:center;justify-content:center;overflow:hidden}
 #cca-wm .it img{max-width:100%;max-height:80px;object-fit:contain}
-#cca-wm .it .nm{font-size:11.5px;color:#c9d1da;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#cca-wm .it .nm{font-size:11.5px;color:inherit;margin-top:3px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cca-wm .it .del{position:absolute;right:4px;top:4px;padding:0 6px;font-size:12px;background:#000a}
-#cca-wm .note{font-size:12.5px;color:#9fb0c2}
+#cca-wm .note{font-size:12.5px;color:inherit}
 #cca-wm .wr{display:flex;flex-direction:column;gap:8px}
 #cca-wm canvas{width:100%;border-radius:6px;border:1px solid #303744;background:#000}
 #cca-wm .pos{display:grid;grid-template-columns:repeat(3,1fr);grid-template-rows:repeat(3,auto);gap:4px}
 #cca-wm .pos button{padding:4px 2px}
-#cca-wm label.fl{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:6px;align-items:center;font-size:13px;color:#c9d1da}
+#cca-wm label.fl{display:grid;grid-template-columns:7.5em minmax(0,1fr) 4.5em;gap:6px;align-items:center;font-size:13px;color:inherit}
 #cca-wm label.fl input[type=number]{width:100%;box-sizing:border-box;background:#0f1216;color:#e4e7eb;border:1px solid #3a4250;border-radius:5px;padding:3px 4px}
 #cca-wm select{background:#0f1216;color:#e4e7eb;border:1px solid #3a4250;border-radius:5px;padding:3px 4px;font:inherit;font-size:13px}
-#cca-wm .empty{padding:18px;text-align:center;color:#9fb0c2;border:1px dashed #3a4250;border-radius:8px}
+#cca-wm .empty{padding:18px;text-align:center;color:inherit;border:1px dashed #3a4250;border-radius:8px}
 `;
   document.head.appendChild(s);
 }

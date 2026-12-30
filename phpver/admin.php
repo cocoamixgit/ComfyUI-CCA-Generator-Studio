@@ -68,11 +68,22 @@ echo page_head('ユーザー管理 - ' . cfg('app_name', 'CCA Generator'));
       <td><span class="lb">権限</span><?= ($x['role'] ?? '') === 'admin' ? '管理者' : '一般' ?></td>
       <td class="note"><span class="lb">最終ログイン</span><?= !empty($x['last_login']) ? h(date('Y-m-d H:i', (int)$x['last_login'])) : '-' ?></td>
       <td style="text-align:right"><?php if (strtolower($x['email']) !== strtolower($u['email'])): ?>
-        <form method="post" onsubmit="return confirm(this.dataset.q)" data-q="このユーザーの登録を削除しますか?"><input type="hidden" name="t" value="<?= $t ?>"><input type="hidden" name="act" value="del"><input type="hidden" name="email" value="<?= h($x['email']) ?>"><button type="submit">削除</button></form>
+        <form method="post" data-q="このユーザーの登録を削除しますか?"><input type="hidden" name="t" value="<?= $t ?>"><input type="hidden" name="act" value="del"><input type="hidden" name="email" value="<?= h($x['email']) ?>"><button type="submit">削除</button></form>
       <?php endif; ?></td>
     </tr>
     <?php endforeach; ?>
   </table>
 </div>
-<script type="module">import { T, ready } from "./ui/web/cca_i18n.js"; await ready; document.querySelectorAll("form[data-q]").forEach((f) => { f.dataset.q = T(f.dataset.q); });</script>
+<script type="module">
+// 削除の確認は、ブラウザのダイアログではなく画面の中のダイアログで出す(ブラウザで「ダイアログを表示しない」にされても使えるように)
+import { ready, confirm } from "./ui/web/cca_i18n.js";
+await ready;
+document.querySelectorAll("form[data-q]").forEach((f) => {
+  f.addEventListener("submit", async (e) => {
+    if (f.dataset.ok) return;
+    e.preventDefault();
+    if (await confirm(f.dataset.q)) { f.dataset.ok = "1"; f.requestSubmit ? f.requestSubmit() : f.submit(); }
+  });
+});
+</script>
 <?= page_foot() ?>

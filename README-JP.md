@@ -347,7 +347,7 @@ Qwen3-TTSには追加ノード「ComfyUI-QwenTTS」が必要です。ComfyUI Man
 
 ## 使い方
 
-1. **ワークフローを開く** — ComfyUIのテンプレート一覧（Workflow → Browse Workflow Templates）からCCA Generatorのワークフローを開くか、`example_workflows/cca_generator_workflow.json`（日本語）／`example_workflows/cca_generator_workflow_en.json`（英語）をキャンバスにドラッグ＆ドロップしてください。
+1. **ワークフローを開く** — ComfyUIのテンプレート一覧（Workflow → Browse Workflow Templates）からCCA Generatorのワークフローを開くか、`example_workflows/cca_generator_workflow_jp.json`（日本語）／`example_workflows/cca_generator_workflow_en.json`（英語）をキャンバスにドラッグ＆ドロップしてください。
 2. **モデルを選ぶ** — モデルのドロップダウンから使うモデル（例：MOSS、LTX-2.5）を選びます。モデルの保存場所はモデルフォルダ設定で指定できます。
 3. **タスクを選ぶ** — テキスト→画像、画像→画像、テキスト→動画、画像→動画のいずれかを選びます。
 4. **プロンプトを入れる** — プリセットから選ぶか、直接入力します。動画では音・セリフも書けます。

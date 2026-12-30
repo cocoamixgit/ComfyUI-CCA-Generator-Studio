@@ -7,7 +7,7 @@ const FORMAT = "cca_generator.settings";
 export const BROWSER_ITEMS = {
   panel: ["cca_generator.autoopen"],
   imgedit: ["cca_generator.imgedit.out", "cca_generator.imgedit.rmopts", "cca_generator.imgedit.rmmethod", "cca_generator.imgedit.snap",
-    "cca_generator.imgedit.frame", "cca_generator.maskcolor"],
+    "cca_generator.imgedit.frame", "cca_generator.imgedit.swatches", "cca_generator.maskcolor"],
   vedit: ["cca_generator.vedit.snap", "cca_generator.vedit.stretch", "cca_generator.vedit.frame"],
   watermark: ["cca_generator.watermark"],
   layout: ["cca_generator.layout.", "cca_generator.details", "cca_generator.layoutpreset.", "cca_generator.layoutcustom."],
@@ -36,7 +36,7 @@ const CATS = [
   ["presets", "プロンプトのプリセット(消したおすすめも)"],
   ["wildcards", "ワイルドカード(消したおすすめも)"],
   ["styles", "文字の書式のテンプレート"],
-  ["imgedit", "画像編集の設定(書き出し・オブジェクト除去・スナップ・枠の強調表示・マスクの色)"],
+  ["imgedit", "画像編集の設定(書き出し・オブジェクト除去・スナップ・枠の強調表示・マスクの色・スウォッチ)"],
   ["vedit", "動画編集の設定(スナップ・伸縮・枠の強調表示)"],
   ["watermark", "透かしの設定"],
   ["layout", "項目の並び・開け閉め"],
@@ -115,14 +115,14 @@ const CSS = `
 #cca-setio .sec[data-alt="1"]{background:var(--sec-b,#232932)}
 #cca-setio .sec > h4:first-child{margin-top:0}
 #cca-setio .sec .prefs{border:0;padding:0;margin:0}
-#cca-setio h4{margin:14px 0 6px;font-size:14px;color:#cfd5dc}
+#cca-setio h4{margin:14px 0 6px;font-size:14px;color:inherit}
 #cca-setio button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:6px 12px;cursor:pointer;font:inherit}
 #cca-setio button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff;font-weight:700}
 #cca-setio button:disabled{opacity:.5;cursor:default}
 #cca-setio [hidden]{display:none !important}
 #cca-setio .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #cca-setio .row code[data-akkey]{flex:1;min-width:0}
-#cca-setio .note{color:#959eab;font-size:12px;margin-top:6px}
+#cca-setio .note{color:inherit;font-size:12px;margin-top:6px}
 #cca-setio .msg{margin-top:10px;padding:6px 10px;border-radius:6px;background:#13161b;white-space:pre-wrap}
 #cca-setio .msg.err{background:#3a1d1d;color:#ffb4b4}
 #cca-setio label.ck{display:flex;gap:8px;align-items:center;margin:2px 0}

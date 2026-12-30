@@ -16,6 +16,8 @@ import { setupAreas, sectionEditBar, SECTIONS_CSS, AREAS_CSS, cardCss } from "./
 import { openSettingsIO } from "./cca_settings.js";
 import { weightKey } from "./cca_text.js";
 import { openImageEditor } from "./cca_imgedit.js";
+import { openModelEditor } from "./cca_3d.js";
+import { CHARA_AI, CHARA_BASE, CHARA_CSS, charaMake, charaOff, charaPanelOn, charaRefresh, initChara } from "./cca_chara3d.js";
 import { openVideoEditor, fontApi } from "./cca_videoedit.js";
 import { mountStory, storySelect } from "./cca_story.js";
 import { openManuscript } from "./cca_manuscript.js";
@@ -23,6 +25,7 @@ import { layoutSummary, openLayoutEditor, parseLayout } from "./cca_layout.js";
 import { openGallery, openZoom, videoThumb } from "./cca_gallery.js";
 import { ensureCss as ensureGuideCss, licBadge, openModelGuide } from "./cca_modelguide.js";
 import { TILE_CSS, applyTileSettings, refreshTile, resumeTileJobs, setupTile, tileActive, tileCombine, tileGenerate, tileHtml } from "./cca_tile.js";
+import { initTtsTags, showTtsTags, ttsTagsHtml } from "./cca_ttstags.js";
 import { WILDCARD_CSS, setupWildcards, unknownWildcards, wildcardHtml } from "./cca_wildcards.js";
 import { METER_CSS, attachMeter, primeAudio } from "./cca_meter.js";
 import { THEMES, setTheme, themeChoice, loadThemes, themeFromText, themeFontOf, saveThemeFont, setFontResolver, applyFont } from "./cca_theme.js";
@@ -31,8 +34,9 @@ setFontResolver({ css: (k) => fontApi.css(k).fontFamily, load: () => fontApi.loa
 fontApi.onChange((i) => { applyFont(); if (i?.list && themeBox?.isConnected) fillThemeFont(); });
 import { sideSplitter, askYesNo } from "./cca_shapes.js";
 import { view3d } from "./cca_view3d.js";
+import { SHEET_ORDERS, splitSheet } from "./cca_sheet.js";
 
-const ALPHA_OK = new Set([]);
+const ALPHA_OK = new Set(["Poiko3D_cocoamix"]);
 const PRESET_NEW = "(プリセットを選択)";
 const PRESET_RESTORE = "__cca_restore_builtin__";
 const SIZE_SCALE = "倍率指定";
@@ -90,25 +94,25 @@ function injectStyles() {
 #cca-ui .top{display:flex;flex-wrap:wrap;row-gap:6px;align-items:center;gap:12px;padding:8px 16px;margin-top:6px;border-top:1px solid var(--line);border-bottom:1px solid var(--line);background:#161a20}
 #cca-ui .brand{font-weight:700;font-size:15px;letter-spacing:.02em}
 #cca-ui .brand b{color:var(--accent)}
-#cca-ui .chip{padding:2px 10px;border:1px solid var(--line);border-radius:999px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40vw}
+#cca-ui .chip{padding:2px 10px;border:1px solid var(--line);border-radius:999px;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:40vw}
 #cca-ui .sp{flex:1}
 #cca-ui a.brand{color:inherit;text-decoration:none}
-#cca-ui a.brand .ver{font-size:11px;font-weight:normal;color:var(--muted)}
+#cca-ui a.brand .ver{font-size:11px;font-weight:normal;color:var(--text)}
 #cca-ui .body{flex:1;min-height:0;overflow:hidden;display:flex;flex-direction:column;padding:0 10px 0 16px}
 #cca-ui .body > .mid{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) var(--sidew, minmax(360px,1fr));gap:14px;position:relative}
 #cca-ui .body > .hzrow{display:grid;grid-template-columns:minmax(0,1.15fr) var(--sidew, minmax(360px,1fr));grid-template-rows:minmax(0,1fr);column-gap:14px;position:relative;flex:none;min-height:0;max-height:40%}
 #cca-ui .col{display:flex;flex-direction:column;gap:12px;min-width:0;min-height:0;height:100%;overflow-y:auto;overscroll-behavior:contain;padding:14px 6px 14px 0}
 #cca-ui .col>*{flex-shrink:0}
 #cca-ui .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:12px}
-#cca-ui .card>h3,#cca-ui details>summary{margin:0 0 10px;font-size:13px;font-weight:700;color:#cfd5dc;display:flex;align-items:center;gap:8px}
+#cca-ui .card>h3,#cca-ui details>summary{margin:0 0 10px;font-size:13px;font-weight:700;color:inherit;display:flex;align-items:center;gap:8px}
 #cca-ui details>summary{cursor:pointer;list-style:none;margin:0}
 #cca-ui details[open]>summary{margin-bottom:10px}
 #cca-ui details>summary::before{content:"▸";color:var(--muted)}
 #cca-ui details[open]>summary::before{content:"▾"}
-#cca-ui .hint{color:var(--muted);font-size:13px;font-weight:400}
+#cca-ui .hint{color:var(--text);font-size:13px;font-weight:400}
 #cca-ui details.card :is(div.hint,div.ibox){font-weight:400 !important}
 .ib{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;max-width:22px;min-height:22px;box-sizing:border-box;aspect-ratio:1/1;padding:0!important;border-radius:999px!important;
-  font-size:13px!important;line-height:1;background:transparent!important;color:#9fb0c2!important;border:1px solid #4a5566!important;cursor:pointer;flex:none}
+  font-size:13px!important;line-height:1;background:transparent!important;color:inherit!important;border:1px solid #4a5566!important;cursor:pointer;flex:none}
 .ib:hover,.ib.on{color:#fff!important;border-color:#3db4a6!important}
 .ibox{background:#20252e;border:1px solid #303744;border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.6;color:#d5dbe2;margin:4px 0 6px;font-weight:400}
 .ibox.hide{display:none!important}
@@ -121,10 +125,13 @@ function injectStyles() {
 .inl-msg.info{background:#1d2f2c;border:1px solid #3db4a6;color:#d2f2ee}
 #cca-toast{position:fixed;top:16px;left:50%;transform:translateX(-50%);z-index:1005;display:flex;flex-direction:column;gap:8px;
   width:min(720px,calc(100vw - 32px));pointer-events:none;font:14px/1.5 system-ui,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}
-#cca-toast .t{pointer-events:auto;user-select:text;cursor:auto;display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:8px;box-shadow:0 8px 24px #000a;
+#cca-toast.mv,#cca-toast.mv *{cursor:grabbing!important;user-select:none!important}
+#cca-toast .t{pointer-events:auto;user-select:none;cursor:grab;touch-action:none;display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border-radius:8px;box-shadow:0 8px 24px #000a;
   white-space:pre-wrap;word-break:break-word;color:#f1f3f5}
 #cca-toast .t.error{background:#3a1d1d;border:1px solid #e06c6c}
 #cca-toast .t.info{background:#1d2f2c;border:1px solid #3db4a6}
+#cca-toast .t.warn{background:#3a2f14;border:1px solid #d9a441}
+#cca-toast .t{backdrop-filter:none;opacity:1}
 #cca-toast .t span{flex:1}
 #cca-toast .t button{background:transparent;border:none;color:#f1f3f5;font-size:16px;cursor:pointer;padding:0 4px}
 #cca-toast .t button{pointer-events:auto}
@@ -140,7 +147,7 @@ body:has(#cca-imged.open) #cca-toast,body:has(#cca-vedit.open) #cca-toast,body:h
 #cca-ui .words .chips{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 8px}
 #cca-ui .words .chip{padding:3px 10px;border-radius:999px;font-size:13px;background:#1d232c}
 #cca-ui .words .chip.neg{border-color:#6b2a2a}
-#cca-ui .words h5{margin:6px 0 2px;font-size:13px;color:var(--muted);font-weight:400}
+#cca-ui .words h5{margin:6px 0 2px;font-size:13px;color:var(--text);font-weight:400}
 #cca-guide{position:fixed;inset:0;z-index:1100;background:#000b;display:none;align-items:center;justify-content:center;
   font:15px/1.75 system-ui,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:#e4e7eb}
 #cca-guide.open{display:flex}
@@ -169,7 +176,7 @@ ${TILE_CSS}
 ${WILDCARD_CSS}
 #cca-ui .card.sec-folded>h3{margin-bottom:0}
 #cca-ui .secbar{display:flex;gap:6px}
-#cca-ui label.l{color:var(--muted);font-size:13px;display:flex;align-items:center;gap:6px}
+#cca-ui label.l{color:var(--text);font-size:13px;display:flex;align-items:center;gap:6px}
 #cca-ui input,#cca-ui select,#cca-ui textarea{width:100%;background:#0e1115;color:var(--text);border:1px solid #3a4250;border-radius:6px;padding:6px 8px;font:inherit;min-width:0}
 #cca-ui input:focus,#cca-ui select:focus,#cca-ui textarea:focus{outline:none;border-color:var(--accent)}
 #cca-ui select.missing,#cca-ui .missing select{border-color:var(--warn);color:var(--warn)}
@@ -192,7 +199,7 @@ ${WILDCARD_CSS}
 #cca-ui .seg button{border-radius:999px;padding:5px 14px}
 #cca-ui .seg button.on,#cca-ui .tabs button.on{background:var(--accent-d);border-color:var(--accent);color:#fff}
 #cca-ui .tasksel{flex-wrap:wrap;gap:8px}
-#cca-ui .top .lang{display:flex;align-items:center;gap:4px;color:var(--muted)}
+#cca-ui .top .lang{display:flex;align-items:center;gap:4px;color:var(--text)}
 #cca-ui .top .lang select{width:auto;padding:3px 6px}
 #cca-ui .typesel{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;align-items:end}
 #cca-ui .badge{font-size:12px;padding:1px 8px;border-radius:999px;background:#3a2f17;color:var(--warn);border:1px solid #6b5422}
@@ -200,8 +207,9 @@ ${WILDCARD_CSS}
 #cca-ui .slots.many{grid-template-columns:repeat(auto-fill,minmax(180px,1fr))}
 #cca-ui .slot{border:1px solid var(--line);border-radius:8px;padding:10px;background:var(--card2);display:flex;flex-direction:column;gap:8px}
 #cca-ui .slot .st{font-weight:700}
-#cca-ui .slot .st small{font-weight:400;color:var(--muted);margin-left:6px;font-size:13px}
+#cca-ui .slot .st small{font-weight:400;color:var(--text);margin-left:6px;font-size:13px}
 #cca-ui .slots.many .slot .st small{display:block;margin-left:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#cca-ui .slot.skipview .drop{opacity:.55}
 #cca-ui small{font-size:13px}
 #cca-ui .drop{position:relative;height:190px;border:2px dashed #3d4655;border-radius:8px;display:flex;align-items:center;justify-content:center;
   text-align:center;color:var(--muted);cursor:pointer;overflow:hidden;background:#0e1115;padding:8px}
@@ -211,7 +219,7 @@ ${WILDCARD_CSS}
 #cca-ui .gen .go{height:52px;font-size:17px}
 #cca-ui .bar{height:8px;background:#0e1115;border-radius:999px;overflow:hidden;border:1px solid var(--line)}
 #cca-ui .bar>i{display:block;height:100%;width:0;background:linear-gradient(90deg,var(--accent-d),var(--accent));transition:width .2s}
-#cca-ui .status{display:flex;justify-content:space-between;color:var(--muted);font-size:13px;margin-top:6px}
+#cca-ui .status{display:flex;justify-content:space-between;color:var(--text);font-size:13px;margin-top:6px}
 #cca-ui .histin:empty,#cca-ui .infoin:empty{display:none}
 #cca-ui .ic + .lbl{margin-left:.35em}
 #cca-ui .resmain{display:flex;flex-direction:column;min-width:0}
@@ -273,15 +281,16 @@ ${WILDCARD_CSS}
 #cca-ui .viewer img,#cca-ui .viewer video{max-width:100%;max-height:var(--resh,62vh);object-fit:contain}
 #cca-ui .viewer.withmeter{align-items:stretch}
 #cca-ui .viewer.w3d{position:relative;align-items:stretch;height:var(--resh,62vh)}
+${CHARA_CSS}
 #cca-ui .viewer .v3d{flex:1;min-width:0;min-height:300px;display:flex;align-items:center;justify-content:center;cursor:grab}
 #cca-ui .viewer .v3d:active{cursor:grabbing}
-#cca-ui .viewer .v3dh{position:absolute;left:8px;bottom:6px;font-size:11px;color:#9fb0c2;pointer-events:none;text-shadow:0 1px 2px #000}
+#cca-ui .viewer .v3dh{position:absolute;left:8px;bottom:6px;font-size:11px;color:inherit;pointer-events:none;text-shadow:0 1px 2px #000}
 #cca-ui .hist .t .au b{font-size:15px;letter-spacing:.5px}
 #cca-ui .avwrap{display:flex;width:100%;min-height:320px}
 #cca-ui .avwrap .media{flex:1;min-width:0;display:flex;align-items:center;justify-content:center}
 #cca-ui .avwrap .aud{display:flex;flex-direction:column;align-items:center;gap:10px;width:min(560px,90%)}
 #cca-ui .avwrap .aud .ic{font-size:44px}
-#cca-ui .avwrap .aud .nm{font-size:12px;color:var(--muted);word-break:break-all;text-align:center}
+#cca-ui .avwrap .aud .nm{font-size:12px;color:var(--text);word-break:break-all;text-align:center}
 #cca-ui .avwrap audio{width:100%}
 #cca-ui .hist .t .au{display:flex;flex-direction:column;align-items:center;gap:2px;font-size:22px}
 #cca-ui .hist .t .au span{font-size:9px;max-width:66px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -290,14 +299,18 @@ ${WILDCARD_CSS}
 #cca-ui #cca-audio-opts audio{width:100%;margin-top:6px}
 #cca-ui #cca-audio-opts textarea{width:100%;box-sizing:border-box}
 #cca-ui #cca-audio-opts details.adv{margin-top:10px}
-#cca-ui #cca-audio-opts details.adv>summary{cursor:pointer;color:var(--muted);font-size:13px;margin-bottom:6px}
+#cca-ui #cca-audio-opts details.adv>summary{cursor:pointer;color:var(--text);font-size:13px;margin-bottom:6px}
 #cca-ui #cca-audio-opts label.l button{margin-left:6px;padding:1px 8px;font-size:12px}
 ${METER_CSS}
-#cca-ui .viewer .empty{color:var(--muted)}
+#cca-ui .viewer .empty{color:var(--text)}
 #cca-ui .viewer img{cursor:zoom-in}
 #cca-ui .hist .t{position:relative}
-#cca-ui .typenote{color:var(--muted);font-size:13px}
+#cca-ui .typenote{color:var(--text);font-size:13px}
 #cca-ui .audiohelp,#cca-ui .layoutrow{margin-top:8px;border:1px solid var(--line);border-radius:8px;padding:8px 10px;background:var(--card2)}
+#cca-refer-box{display:flex;gap:10px;align-items:center;margin:0 0 12px;padding:10px 12px;background:var(--card2);border:1px solid var(--line);border-radius:6px}
+#cca-refer-box code{flex:1;min-width:0;font-family:ui-monospace,Consolas,monospace;font-size:14px;line-height:1.6;color:var(--text);background:none;white-space:pre-wrap;overflow-wrap:anywhere;user-select:text}
+#cca-refer-box.empty code{font-family:inherit}
+#cca-refer-box button{flex:none}
 #cca-ui .audiohelp .ex{margin-top:6px;font-family:ui-monospace,Consolas,monospace;font-size:13px;white-space:pre-wrap;background:#0b0d10;border-radius:6px;padding:6px 8px}
 #cca-addon{position:fixed;inset:0;z-index:1004;background:#000b;display:none;align-items:center;justify-content:center;
   font:15px/1.6 system-ui,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif;color:#e4e7eb}
@@ -307,6 +320,7 @@ ${METER_CSS}
 #cca-addon .hd .sp{flex:1}
 #cca-addon button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit;font-size:14px}
 #cca-addon .md{overflow:auto;padding:8px 22px 22px}
+#cca-addon .md, #cca-addon .md :is(li, p, ol, ul, .state){color:var(--text, #e4e7eb) !important;opacity:1 !important}
 #cca-addon h3{font-size:18px;margin:18px 0 6px;color:#9fe0d8}
 #cca-addon .state{background:#20252e;border-radius:8px;padding:8px 12px;margin-top:10px}
 #cca-addon .code{display:flex;gap:8px;align-items:center;margin:6px 0}
@@ -314,7 +328,7 @@ ${METER_CSS}
 #cca-addon .rec{color:#9fe0d8;font-size:13px;margin-left:8px}
 #cca-addon a{color:#7cc4ff}
 #cca-ui .hist{display:flex;gap:6px;overflow-x:auto;padding-bottom:4px}
-#cca-ui .hist .t{flex:0 0 var(--histsz,72px);height:var(--histsz,72px);border:1px solid var(--line);border-radius:6px;overflow:hidden;cursor:pointer;background:#0b0d10;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:12px}
+#cca-ui .hist .t{flex:0 0 var(--histsz,72px);height:var(--histsz,72px);border:1px solid var(--line);border-radius:6px;overflow:hidden;cursor:pointer;background:#0b0d10;display:flex;align-items:center;justify-content:center;color:var(--text);font-size:12px}
 #cca-ui .hist .t.on{border-color:var(--accent)}
 #cca-ui .hist img{width:100%;height:100%;object-fit:cover}
 #cca-ui .err{white-space:pre-wrap;background:#2a1414;border:1px solid #6b2a2a;color:#ffc9c7;border-radius:8px;padding:10px;font-size:13px;margin-top:8px}
@@ -337,14 +351,14 @@ ${METER_CSS}
 #cca-ui #cca-body [data-sec="model"].sec-folded #cca-tasks{order:1;display:flex !important}
 #cca-ui #cca-body [data-sec="model"].sec-folded > .tasksel > .sp{order:2;flex:1;display:block !important}
 #cca-ui #cca-body [data-sec="model"].sec-folded > h3 > button, #cca-ui #cca-body [data-sec="model"].sec-folded #cca-mguide-open{display:none !important}
-#cca-ui .nopanel{margin:auto;max-width:520px;text-align:center;color:var(--muted)}
+#cca-ui .nopanel{margin:auto;max-width:520px;text-align:center;color:var(--text)}
 #cca-mask{position:fixed;inset:0;z-index:1001;background:#000c;display:none;align-items:center;justify-content:center;color:#e4e7eb;
   font:13px system-ui,"Segoe UI","Hiragino Sans","Yu Gothic UI",Meiryo,sans-serif}
 #cca-mask.open{display:flex}
 #cca-mask .mb{background:#1a1e25;border:1px solid #303744;border-radius:10px;width:min(1280px,96vw);height:min(92vh,1100px);display:flex;flex-direction:column;overflow:hidden;box-shadow:0 10px 40px #0008}
 #cca-mask .mh{display:flex;gap:10px;align-items:baseline;padding:10px 14px;border-bottom:1px solid #303744}
 #cca-mask .mh b{font-size:15px}
-#cca-mask .mh span{color:#959eab}
+#cca-mask .mh span{color:var(--text,#e4e7eb)}
 #cca-mask .tools{display:flex;gap:8px 12px;align-items:center;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid #303744}
 #cca-mask .tools label{display:inline-flex;gap:6px;align-items:center}
 #cca-mask .tools .sep{width:1px;align-self:stretch;background:#303744}
@@ -373,7 +387,7 @@ ${METER_CSS}
 .cca-help button{padding:2px 8px}
 .cca-help summary{cursor:pointer;list-style:none;color:inherit;font-size:13px;margin:0}
 .cca-help summary::-webkit-details-marker{display:none}
-.cca-help summary::before{content:"▸ ";color:#9fb0c2}
+.cca-help summary::before{content:"▸ ";color:inherit}
 .cca-help details[open]>summary::before{content:"▾ "}
 .cca-help .fn{font-family:ui-monospace,Consolas,monospace;word-break:break-all}
 .cca-help b,#cca-ui .help b{word-break:break-all}
@@ -385,26 +399,26 @@ ${METER_CSS}
 #cca-dirs .box{background:#1a1e25;border:1px solid #303744;border-radius:10px;padding:16px;width:min(900px,calc(100vw - 32px));max-height:88vh;overflow:auto;display:flex;flex-direction:column;gap:10px;font-size:14px}
 #cca-dirs h3{margin:0;font-size:17px}
 #cca-dirs .hd{display:flex;align-items:center;gap:8px}
-#cca-dirs .lead{display:flex;align-items:center;gap:8px;color:#c9d1da}
+#cca-dirs .lead{display:flex;align-items:center;gap:8px;color:inherit}
 #cca-dirs .k{border:1px solid #303744;border-radius:8px;padding:10px}
 #cca-dirs .kh{display:flex;align-items:center;gap:8px}
 #cca-dirs .p{display:flex;gap:8px;align-items:center;margin-top:6px;flex-wrap:wrap}
 #cca-dirs .p code{flex:1;min-width:260px;word-break:break-all;background:#0e1115;padding:4px 8px;border-radius:4px;font-size:13px}
-#cca-dirs .cnt{color:#c9d1da;font-size:13px;min-width:4.5em;text-align:right}
-#cca-dirs .tag{font-size:13px;color:#959eab}
+#cca-dirs .cnt{color:inherit;font-size:13px;min-width:4.5em;text-align:right}
+#cca-dirs .tag{font-size:13px;color:inherit}
 #cca-dirs .sm{border-color:#e0a23c;background:#231d12}
-#cca-dirs details.add summary{cursor:pointer;color:#c9d1da}
+#cca-dirs details.add summary{cursor:pointer;color:inherit}
 #cca-dirs details.add .row{display:flex;gap:6px;flex-wrap:wrap;margin-top:8px}
 #cca-dirs details.add input{flex:1;min-width:260px}
 #cca-dirs input,#cca-dirs select{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:6px 8px}
 #cca-dirs button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 10px;cursor:pointer}
 #cca-dirs button.pri{background:#2b8f84;border-color:#3db4a6}
 #cca-ui .info{margin-top:10px;border-top:1px solid var(--line);padding-top:10px;display:flex;flex-direction:column;gap:6px;font-size:13px}
-#cca-ui .info .k{color:var(--muted);min-width:7em;display:inline-block}
+#cca-ui .info .k{color:var(--text);min-width:7em;display:inline-block}
 #cca-ui .info .txt{white-space:pre-wrap;word-break:break-word;background:#0e1115;border:1px solid var(--line);border-radius:6px;padding:6px 8px}
 #cca-ui .info .meta{display:flex;flex-wrap:wrap;gap:4px 14px}
 #cca-ui .viewer .live{position:relative}
-#cca-ui .viewer .live .tag{position:absolute;left:8px;top:8px;background:var(--card,rgba(0,0,0,.7)) !important;color:var(--text,#fff) !important;border:1px solid rgba(0,0,0,.35);font-size:12px;line-height:1.5;padding:2px 8px;border-radius:4px;font-variant-numeric:tabular-nums}
+#cca-ui .viewer .live .tag{white-space:nowrap;position:absolute;left:8px;top:8px;background:var(--card,rgba(0,0,0,.7)) !important;color:var(--text,#fff) !important;border:1px solid rgba(0,0,0,.35);font-size:12px;line-height:1.5;padding:2px 8px;border-radius:4px;font-variant-numeric:tabular-nums}
 #cca-ui select[data-lorapick],#cca-ui .cca-select-wrap:has(> select[data-lorapick]){display:none !important}
 #cca-ui .lorabtn{min-width:0;width:100%;box-sizing:border-box;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;padding:6px 10px;border:1px solid #3db4a6;border-radius:6px;background:var(--card2,#1f242c);color:inherit;font:inherit;cursor:pointer}
 #cca-ui .lorabtn:hover{background:#2a323c}
@@ -418,14 +432,13 @@ ${METER_CSS}
 #cca-pop.open{display:flex}
 #cca-pop input{margin:6px;background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:6px 8px;font:inherit}
 #cca-pop .list{overflow:auto;position:relative}
-#cca-pop .g{padding:4px 10px;color:#959eab;font-size:12px;background:#151920;position:sticky;top:0}
+#cca-pop .g{padding:4px 10px;color:inherit;font-size:12px;background:#151920;position:sticky;top:0}
 #cca-pop .o{padding:5px 10px;cursor:pointer;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #cca-pop .o.on{background:#2b8f84;color:#fff}
 #cca-pop .o.cur{font-weight:700}
 #cca-pop .o.hasnote{white-space:normal}
-#cca-pop .o .nt{display:block;font-weight:400;font-size:12px;color:#aab3bf;line-height:1.35}
-#cca-pop .o.on .nt{color:#e8fffb}
-#cca-pop .none{padding:8px 10px;color:#959eab}
+#cca-pop .o .nt{display:block;font-weight:400;font-size:12px;color:inherit;line-height:1.35}
+#cca-pop .none{padding:8px 10px;color:inherit}
 @media (max-width:1000px){#cca-ui .body > .mid{display:block;flex:1;min-height:0;overflow-y:auto;overscroll-behavior:contain}#cca-ui .col{height:auto;min-height:0;overflow:visible}#cca-ui .col > *{flex-shrink:0}#cca-ui .col.right{padding-top:0}#cca-ui .mid > .cca-split{display:none}
   #cca-ui .body > .hzrow{grid-template-columns:1fr !important}#cca-ui .body > .hzrow > .cca-split{display:none}
   #cca-ui [data-sec].wpx{min-width:0 !important;max-width:100% !important}}
@@ -538,6 +551,7 @@ function build() {
     <button id="cca-setio-open" class="gear" title="設定(自動で表示・言語・テーマカラー・途中経過の表示・設定の書き出し / 読み込み)">設定</button>
     <button id="cca-pnginfo-open" title="画像(PNG・JPEG・WebP)に入っているプロンプト・設定などを読み取る(コピー・生成ページへの反映)">PNGinfo</button>
     <button id="cca-viewer-open" title="画像・動画・音楽・3D・本棚をまとめて見るビューアーを、別のウィンドウで開く(開いた後は ComfyUI を閉じても使えます)">⛶ ビューア起動</button>
+    <button id="cca-3d-open" title="人物や 3D モデルを置いてポーズを付け、画像(透過 PNG など)・ポーズ画像・3D ファイルに書き出す(TRELLIS.2 で作った 3D も読み込めます)">🧊 3D 編集</button>
     <button id="cca-ms-open" title="書いた文章を本の形に整える(縦書き・ルビ・目次・校正・EPUB / PDF の書き出し)">📝 文章編集</button>
     <button id="cca-vedit-open" title="動画をつなげる・切り取る・文字や画像や動画を重ねる">🎬 動画編集</button>
     <button id="cca-imgedit-open" title="画像を開いて編集する(背景を透明にする・オブジェクト除去)">✏ 画像編集</button>
@@ -564,9 +578,11 @@ function build() {
 
       <section class="card" id="cca-sec-images" data-sec="images">
         <h3>入力画像 ${ib("images")}</h3>${ibox("images", "枠をクリックして画像を選ぶか、画像をドラッグ&ドロップします。コピーした画像は Ctrl+V で貼り付けられます。")}
+        ${CHARA_BASE}
         <div class="slots" id="cca-slots">
           ${IMG_KEYS.map((k, i) => slotHtml(k, i + 1)).join("")}
         </div>
+        ${CHARA_AI}
         <div class="hint hide" id="cca-slots-more" style="margin-top:6px"></div>
         <div style="margin-top:10px;max-width:320px">${field("mid_frame_pos", num("mid_frame_pos", 1, 'min="0" max="100"'))}</div>
         <div class="row" style="margin-top:10px"><button id="cca-comp-open">🧩 画像を合成する(背景を塗りつぶす)</button></div>
@@ -590,9 +606,10 @@ function build() {
         <div class="row wordbar" style="margin-top:6px">
           <button class="fold" id="cca-words-btn" aria-expanded="false" title="よく使う言葉の一覧を開く / 閉じる(押すとプロンプトのカーソルの位置に入ります)">💬 サンプルワード</button>
           <button class="fold" id="cca-wc-btn" aria-expanded="false" title="ワイルドカードの一覧と編集を開く / 閉じる(__名前__ と書くと、生成のたびに登録した言葉のどれかに置き換わります)">🎲 ワイルドカード</button>
+          <button class="fold hide" id="cca-ttstags-btn" aria-expanded="false" title="Irodori-TTS で使える、話し方・息・笑いなどのタグの一覧を開く / 閉じる(押すとプロンプトのカーソルの位置に入ります)">🏷 タグ一覧</button>
         </div>
         <div class="words foldbox hide" id="cca-words"><div class="hint">押すと、プロンプトのカーソルの位置に入ります(カーソルを置いていなければ最後)。</div><div id="cca-words-box"></div></div>
-${wildcardHtml()}
+${wildcardHtml()}${ttsTagsHtml()}
         <div class="row" style="margin-top:6px;flex-wrap:wrap;gap:6px" id="cca-caption-row"><button id="cca-caption" title="入力画像1の内容を、画像を読めるテキストエンコーダーで文章にします">📝 画像1からプロンプトを作る</button>
           <span id="cca-imgnames" class="row" style="gap:6px;flex-wrap:wrap"></span></div>
         <div style="height:8px"></div>
@@ -705,7 +722,9 @@ ${wildcardHtml()}
 
       <section class="card hide" id="cca-sec-audio" data-sec="audiogen">
         <h3><span id="cca-audio-title">音楽・音声の設定</span> ${ib("audiogen")}</h3>${ibox("audiogen", '<div id="cca-audiogen-note"></div>')}
+        <div class="hint hide" id="cca-audio-tip" style="margin-bottom:8px"></div>
         <div id="cca-audio-opts"></div>
+        <div id="cca-chara-panel" class="hide"></div>
       </section>
 
       <section class="card" data-sec="sampling">
@@ -731,6 +750,38 @@ ${wildcardHtml()}
           ${field("video_shift", num("video_shift", 0.1, 'min="0.1"'), "grow")}
           <div class="hint" id="cca-video-dur" style="padding-bottom:8px"></div>
         </div>
+      </section>
+
+      <section class="card" id="cca-sec-refer" data-sec="refer">
+        <h3>参照画像 ${ib("refer")}</h3>${ibox("refer", '<div id="cca-refer-help"></div>')}
+        <label class="row" style="margin-bottom:8px" data-field="refer_enable"><input type="checkbox" data-w="refer_enable"> <b>参照画像を使う</b></label>
+        <div class="code" id="cca-refer-box"><code id="cca-refer-text"></code><button id="cca-refer-add">プロンプトに追加</button></div>
+        <div class="slots">${slotHtml("refer_image", 0)}
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${field("refer_use", sel("refer_use"))}
+            <div class="f" data-field="refer_subject"><label class="l"><span data-label="refer_subject"></span></label>
+              <div class="row"><input class="grow" type="text" data-w="refer_subject" placeholder="fluffy toy"><button id="cca-refer-name" title="参照画像を、画像を読めるテキストエンコーダーで見て、短い英語の言葉にします">📝 画像から作る</button></div></div>
+            ${rangeField("refer_strength", 0, 2, 0.05)}
+          </div>
+        </div>
+        ${["_2", "_3"].map((k) => `<div class="slots" data-refmore="${k}" style="margin-top:10px">${slotHtml("refer_image" + k, 0)}
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${field("refer_use" + k, sel("refer_use" + k))}
+            <div class="f" data-field="refer_subject${k}"><label class="l"><span data-label="refer_subject${k}"></span></label>
+              <div class="row"><input class="grow" type="text" data-w="refer_subject${k}" placeholder="fluffy toy"><button data-refname="${k}" title="参照画像を、画像を読めるテキストエンコーダーで見て、短い英語の言葉にします">📝 画像から作る</button></div></div>
+          </div>
+        </div>`).join("")}
+        <div class="slots" style="margin-top:10px">${slotHtml("refer_pose", 0)}
+          <div style="display:flex;flex-direction:column;gap:8px">
+            ${rangeField("refer_pose_strength", 0, 2, 0.05)}
+            <div class="hint">黒い背景に骨格だけを描いた OpenPose の画像を入れると、その姿勢で描きます。3D 編集の書き出し「ポーズ(OpenPose)」で作れます。参照画像なしでも使えます。</div>
+            <div class="f" id="cca-pose-size" style="margin-top:14px"><label class="l"><span>OpenPoseの画像サイズに合わせる</span></label>
+              <div class="rng" style="grid-template-columns:1fr 82px auto"><input type="range" data-posescale min="0.1" max="2" step="0.05" value="1"><input type="number" data-posescale min="0.1" max="8" step="0.05" value="1"><span>倍</span></div>
+              <div id="cca-pose-wh" style="margin:4px 0 6px"></div>
+              <button id="cca-pose-apply" style="align-self:flex-start;justify-self:start;width:auto" title="上の大きさを、幅と高さに入れます">サイズを反映する</button></div>
+          </div>
+        </div>
+        <div class="hint" id="cca-refer-need" style="margin-top:8px"></div>
       </section>
 
       <details class="card" id="cca-sec-models2" data-sec="models2" data-remember open>
@@ -779,6 +830,7 @@ ${wildcardHtml()}
       <section class="card" data-sec="result" data-title="生成結果・履歴">
         <div class="resmain">
         <div class="viewer" id="cca-viewer"><div class="empty">生成結果がここに表示されます</div></div>
+        <div id="cca-chara-res" class="hide"></div>
         <div class="row resrow" style="margin-top:8px">
           <button id="cca-edit-img" disabled title="表示中の画像を画像編集で開く(背景を透明にする・オブジェクト除去)"><span class="ic">✏</span><span class="lbl">この画像を編集する</span></button>
           <button id="cca-zoom-btn" disabled title="画面いっぱいに表示(ホイールで拡大・縮小、ドラッグで移動)"><span class="ic">🔍</span><span class="lbl">拡大表示</span></button>
@@ -808,7 +860,7 @@ ${wildcardHtml()}
   </div>
   <div class="nopanel hide" id="cca-nopanel">
     <h3>今のタブに CCA Generator パネルがありません</h3>
-    <p>パネルの入ったワークフローのタブに切り替えてください。無ければ、同梱の cca_generator_workflow.json を開いてください。</p>
+    <p>パネルの入ったワークフローのタブに切り替えてください。無ければ、同梱の cca_generator_workflow_jp.json を開いてください。</p>
   </div>`;
   document.body.appendChild(root);
   buildMaskEditor();
@@ -969,10 +1021,10 @@ function setupBlockOpts() {
   return { setEdit() {}, editing: () => false, undo() {}, reset() { lsSet(blk(), {}); applyBlockOpts(); } };
 }
 
-const LAYOUT_PRESETS = { forge: {"narrow": {"v": 4, "areas": {"top": ["model", "models", "models2"], "topR": [], "left": ["prompt", "images", "audiogen", "sampling", "hires", "size", "tile", "reg", "neg"], "right": ["result", "info", "hist", "out"], "bottom": ["gen"], "bottomR": []},
-  "fold": {"models": true, "models2": true, "hires": true, "reg": true, "neg": true}}, "layout": {"v": 4, "areas": {"top": ["model"], "topR": ["models", "models2"], "left": ["prompt", "audiogen"], "right": ["info", "hist", "gen", "out"], "bottom": ["images", "sampling", "hires", ["size", "tile"], "reg", "neg"], "bottomR": ["result"]}, "fold": {"models": true, "out": false, "model": false, "size": false, "prompt": false, "hires": true, "sampling": false, "tile": false, "images": false, "audiogen": false, "models2": true, "adv": false, "reg": true, "neg": true, "advp": false}}, "details": {"cca-sec-models": false, "cca-sec-out": true, "cca-sec-hires": false, "cca-sec-models2": false, "cca-sec-adv": true, "cca-sec-reg": false, "cca-sec-neg": false}, "blockopt": {"sampling": {"mode": "normal"}, "size": {"wmode": "px", "wpx": 250}, "result": {"size": "l"}, "model": {"wmode": "px", "wpx": 255, "mode": "normal"}, "prompt": {"mode": "simple"}}, "splits": {"cca_generator.areah.panel.bottom": "744", "cca_generator.areah.panel.top": "122", "cca_generator.sidew.panel.top.r": "0.8903", "cca_generator.sidew.panel.bottom": "533", "cca_generator.sidew.panel": "360", "cca_generator.sidew.panel.top": "2256"}} };
+const LAYOUT_PRESETS = { forge: {"narrow": {"v": 4, "areas": {"top": ["model", "models", "models2"], "topR": [], "left": ["prompt", "images", "audiogen", "sampling", "refer", "hires", "size", "tile", "reg", "neg"], "right": ["result", "info", "hist", "out"], "bottom": ["gen"], "bottomR": []},
+  "fold": {"models": true, "models2": true, "hires": true, "reg": true, "neg": true}}, "layout": {"v": 4, "areas": {"top": ["model"], "topR": ["models", "models2"], "left": ["prompt", "audiogen"], "right": ["info", "hist", "gen", "out"], "bottom": ["images", "sampling", "refer", "hires", ["size", "tile"], "reg", "neg"], "bottomR": ["result"]}, "fold": {"models": true, "out": false, "model": false, "size": false, "prompt": false, "hires": true, "sampling": false, "tile": false, "images": false, "audiogen": false, "models2": true, "adv": false, "reg": true, "neg": true, "advp": false}}, "details": {"cca-sec-models": false, "cca-sec-out": true, "cca-sec-hires": false, "cca-sec-models2": false, "cca-sec-adv": true, "cca-sec-reg": false, "cca-sec-neg": false}, "blockopt": {"sampling": {"mode": "normal"}, "size": {"wmode": "px", "wpx": 250}, "result": {"size": "l"}, "model": {"wmode": "px", "wpx": 255, "mode": "normal"}, "prompt": {"mode": "simple"}}, "splits": {"cca_generator.areah.panel.bottom": "744", "cca_generator.areah.panel.top": "122", "cca_generator.sidew.panel.top.r": "0.8903", "cca_generator.sidew.panel.bottom": "533", "cca_generator.sidew.panel": "360", "cca_generator.sidew.panel.top": "2256"}} };
 const PRESET_LS = "cca_generator.layoutpreset.panel", CUSTOM_LS = "cca_generator.layoutcustom.panel";
-const NARROW_DEFAULT = { layout: {"v": 4, "areas": {"top": [["images", "prompt"]], "topR": [], "left": [[["model", "sampling", "reg", "neg"], ["models", "hires", "size", "tile"]], "audiogen"], "right": ["models2", "out"], "bottom": [["result", ["gen", "hist", "info"]]], "bottomR": []}, "fold": {"out": false, "models": true, "models2": true, "model": false, "tile": false, "reg": true}},
+const NARROW_DEFAULT = { layout: {"v": 4, "areas": {"top": [["images", "prompt"]], "topR": [], "left": [[["model", "sampling", "refer", "reg", "neg"], ["models", "hires", "size", "tile"]], "audiogen"], "right": ["models2", "out"], "bottom": [["result", ["gen", "hist", "info"]]], "bottomR": []}, "fold": {"out": false, "models": true, "models2": true, "model": false, "tile": false, "reg": true}},
   blockopt: {"split": true, "result": {"wmode": "auto", "wpx": 321, "size": "l", "mode": "simple"}, "gen": {"wmode": "px", "wpx": 250, "mode": "simple"}, "hist": {"mode": "simple", "wmode": "px", "wpx": 250, "size": "s"}, "sampling": {"mode": "simple"}, "model": {"mode": "simple"}, "size": {"mode": "simple"}, "infoSplit": true, "info": {"wmode": "px", "wpx": 250, "mode": "simple"}}, heights: {"top": "304", "bottom": "335"} };
 function seedNarrow(force = false) {
   try {
@@ -1050,11 +1102,17 @@ function layoutPresets(areas) {
   return { el: box, cur, apply: (k) => { apply(k); show(k); }, setEdit() {}, editing: () => false, undo() {}, reset() { apply(cur()); } };
 }
 
+const REFER_IMGS = ["refer_image", "refer_image_2", "refer_image_3"], REFER_NAMES = { refer_image: "参照画像", refer_image_2: "参照画像2", refer_image_3: "参照画像3", refer_pose: "ポーズ(OpenPose の画像)" };
+// 画像→3D: 左側面・背面・右側面の枠。使わない角度は飛ばせる
+const VIEW_KEYS = ["image_2", "image_3", "image_4"];
+const isViews = (n) => CCA.SPEC.types_info?.[W(n, "model_type")?.value]?.gen === "trellis2";
+const skipViews = (n) => (isViews(n) ? String(audioOpts(n).skip_views || "").split(",").filter((k) => VIEW_KEYS.includes(k)) : []);
+const PICK_KEYS = [...IMG_KEYS, ...REFER_IMGS, "refer_pose"]; // 画像を選ぶ欄
 function slotHtml(name, n) {
   return `<div class="slot" data-field="${name}" data-slot="${name}">
-    <div class="st"><span data-iname="${name}">入力画像${n}</span><small data-role="${name}"></small></div>
+    <div class="st"><span data-iname="${name}">${REFER_NAMES[name] || `入力画像${n}`}</span><small data-role="${name}"></small></div>
     <div class="drop" data-drop="${name}"><span>クリックして選ぶ<br>またはここにドロップ</span></div>
-    ${name === "image" ? `<div class="hint hide" id="cca-noalpha" style="margin:4px 0;font-size:11px;line-height:1.4;opacity:.65"></div>` : ""}
+    ${name === "image" ? `<div class="hint hide" id="cca-noalpha" style="margin:4px 0;font-size:11px;line-height:1.4"></div>` : ""}
     <div class="row">
       <select data-w="${name}" class="grow" title="input フォルダの画像から選ぶ"></select><button data-relist title="保存先(output)と input のファイルの一覧を読み直して、最新にします">更新</button>
     </div>
@@ -1062,6 +1120,8 @@ function slotHtml(name, n) {
       <button data-upload="${name}">挿入</button>
       ${name === "image" ? `<button data-mask="image" class="hide">マスクを描く</button>` : ""}
       <button data-clear="${name}">外す</button>
+      ${VIEW_KEYS.includes(name) ? `<button data-skipview="${name}" class="hide" title="この向きの画像を使わないときに押します。次の向きの枠が出るので、正面と背面だけ、のように入れられます">この角度は使わない</button>` : ""}
+      ${name === "image" ? `<button id="cca-split4" class="hide" title="1 枚に並んだ 4 面図を、向きごとに切り分けて、入力画像1〜4 に入れます。並び順は「3D の設定」の「4 面図の並び」で選べます">✂ 4面図を切り分ける</button>` : ""}
     </div>
     <div class="warn hide" data-missing="${name}"></div>
     ${name === "image" ? `<div class="warn hide" id="cca-mask-warn">⚠ MOSS の画像→画像は、変えたい所をマスクで塗って使います(塗った所だけを描き直します)。マスクが無いと画像全体を描き直すため、元の画像がうまく残らないことがあります。「マスクを描く」で塗ってください。</div>` : ""}
@@ -1078,12 +1138,17 @@ function coerce(name, el) {
   }
   return el.value;
 }
+// 前の版の種別名。保存した設定・履歴・画像に入っている名前を、今の名前に読み替える
+const OLD_TYPES = { "CCA Chara3D": "Poiko3D_cocoamix" };
 async function setW(name, value) {
   const n = node();
+  if (name === "model_type") value = OLD_TYPES[value] || value;
   if (!n || value === undefined) return;
   busy = true;
   try {
     await setWidget(n, name, value);
+    // 参照画像は、入れたら使う・外したら使わない
+    if (REFER_NAMES[name]) await setWidget(n, "refer_enable", Object.keys(REFER_NAMES).some((k) => { const v = k === name ? value : W(n, k)?.value; return !!v && v !== NONE; }));
   } finally {
     busy = false;
   }
@@ -1214,7 +1279,7 @@ function bind() {
     const n = node();
     if (!n) return;
     const mt = W(n, "model_type").value;
-    if (!confirm(`「${mt}」の設定(モデル・LoRA・ステップ数など)を既定値に戻しますか?\nプロンプトは変わりません。`)) return;
+    if (!await confirm(`「${mt}」の設定(モデル・LoRA・ステップ数など)を既定値に戻しますか?\nプロンプトは変わりません。`)) return;
     await resetToDefaults(n);
     refresh();
   };
@@ -1223,27 +1288,29 @@ function bind() {
     if ($("#cca-preset").value === PRESET_RESTORE) {
       const n = node();
       $("#cca-preset").value = PRESET_NEW;
-      if (!n || !confirm("消したおすすめプリセット(★)を一覧に戻しますか?")) return;
+      if (!n || !await confirm("消したおすすめプリセット(★)を一覧に戻しますか?")) return;
       try { const k = await restoreHidden(n); fillPresets(); notify(`おすすめプリセットを ${k} 件戻しました`, "info"); }
       catch (e) { notify(`戻せませんでした: ${e.message}`, "error", $("#cca-preset")); }
       return;
     }
     const p = findPreset(node(), $("#cca-preset").value);
     $("#cca-preset-del").disabled = !p;
-    $("#cca-preset").title = p ? `ポジティブ: ${p.positive || "(なし)"}\nネガティブ: ${p.negative || "(なし)"}` : "";
+    $("#cca-preset").title = p ? (p.style !== undefined ? `${p.positive}\n${T("話し方の説明")}: ${p.style}` : `ポジティブ: ${p.positive || "(なし)"}\nネガティブ: ${p.negative || "(なし)"}`) : "";
   };
   $("#cca-preset-add").onclick = async () => {
     const n = node();
     const id = $("#cca-preset").value;
     if (!n || !id || id === PRESET_NEW || id === PRESET_RESTORE) return;
-    await appendPreset(n, id);
+    const pr = findPreset(n, id);
+    await appendPreset(n, id, pr?.look ? await lookFrom(W(n, "image")?.value, $("#cca-preset-add")) : "");
+    if (pr?.style) { await setAO("style", pr.style); await renderAudioOpts(n, true); }
     refreshLight();
   };
   $("#cca-preset-save").onclick = async () => {
     const n = node();
     if (!n) return;
     const cur = $("#cca-preset").value;
-    const name = prompt(`プリセット名(同じ名前は上書き)\n保存先: ${(presetGroup(n) === "audio" ? CCA.SPEC.audio_preset_file : CCA.SPEC.preset_file) || ""}`,
+    const name = await prompt(`プリセット名(同じ名前は上書き)\n保存先: ${(presetGroup(n) === "audio" ? CCA.SPEC.audio_preset_file : CCA.SPEC.preset_file) || ""}`,
       cur !== PRESET_NEW && !cur.startsWith(BUILTIN_MARK) ? cur : "");
     if (!name) return;
     try {
@@ -1256,7 +1323,7 @@ function bind() {
     const p = findPreset(n, $("#cca-preset").value);
     if (!p) return;
     const msg = p.builtin ? `おすすめプリセット「${p.name}」を一覧から消しますか?(あとで元に戻せます)` : `プリセット「${p.name}」を削除しますか?`;
-    if (!confirm(msg)) return;
+    if (!await confirm(msg)) return;
     try {
       if (p.builtin) await hidePreset(n, p);
       else await deletePreset(p.name, presetGroup(n));
@@ -1287,6 +1354,7 @@ function bind() {
   $("#cca-secbar").appendChild(lp.el);
   setupTile(UICTX);
   setupWildcards(UICTX);
+  initTtsTags({ root, T, esc, caretOf, putText, value: () => String(W(node(), "positive")?.value || "") });
   const fw = (el) => (el?.classList?.contains("wpx") ? parseFloat(el.style.width) || 0 : 0);
   const fixedMin = (area) => Math.max(0, ...[...area.children].map((c) => (c.matches("[data-sec]") ? fw(c)
     : c.classList.contains("sec-row") ? [...c.children].reduce((s, x) => s + (fw(x) ? fw(x) + 12 : 0), 0) : Math.max(0, ...[...c.children].map(fw))))) + 16;
@@ -1414,7 +1482,24 @@ function bind() {
     e.dataTransfer.effectAllowed = "copy";
   });
   for (const b of $$("[data-upload]")) b.onclick = () => pickAndUpload(b.dataset.upload);
+  $("#cca-split4").onclick = (e) => splitSheetTo(e.currentTarget);
+  $("#cca-refer-add").onclick = addReferText;
+  $("#cca-refer-name").onclick = (e) => nameRefer(e.currentTarget);
+  for (const el of $$("[data-posescale]")) {
+    el.oninput = () => { if (!(+el.value > 0)) return; poseScale = +el.value; for (const o of $$("[data-posescale]")) if (o !== el) o.value = poseScale; showPoseSize(); };
+    el.onchange = () => { for (const o of $$("[data-posescale]")) o.value = poseScale; };
+  }
+  $("#cca-pose-apply").onclick = async (e) => {
+    const btn = e.currentTarget, s = poseSize(); if (!s) return;
+    const n = node(), put = async (k, bad, v) => { if (W(n, "task")?.value === "I2I" && W(n, k)?.value === bad) await setW(k, v); }; // 画像→画像で「画像1のサイズ」「倍率指定」になっていると、幅と高さが使われないため
+    await put("size_mode", SIZE_SCALE, "サイズ指定"); await put("resize_mode", "画像1のサイズ", "切り抜いて拡大縮小"); await put("auto_image_size", true, false);
+    await setW("width", s[0]); await setW("height", s[1]);
+    notify(T("幅と高さに {0}x{1} を入れました", s[0], s[1]), "info", btn, { toast: false });
+    refresh();
+  };
+  for (const b of document.querySelectorAll("#cca-sec-refer [data-refname]")) b.onclick = (e) => nameRefer(e.currentTarget, b.dataset.refname);
   for (const b of $$("[data-clear]")) b.onclick = () => clearSlot(b.dataset.clear);
+  for (const b of $$("[data-skipview]")) b.onclick = async () => { const nd = node(), k = b.dataset.skipview, L = skipViews(nd); await setAO("skip_views", (L.includes(k) ? L.filter((x) => x !== k) : [...L, k]).join(",")); refresh(); };
   const maskBtn = root.querySelector("[data-mask]");
   if (maskBtn) maskBtn.onclick = () => openMaskEditor();
 
@@ -1434,14 +1519,20 @@ function bind() {
   $("#cca-audio-ex").onclick = () => insertAudioExample();
   $("#cca-layout-open").onclick = () => openLayout();
   $("#cca-layout-clear").onclick = async () => { await setW("layout_boxes", ""); refresh(); };
-  $("#cca-clear-hist").onclick = () => {
+  $("#cca-clear-hist").onclick = async () => {
     if (!history.length) return;
-    if (!confirm(`下の一覧(${history.length} 件)を消去しますか?\nファイルは消えません(フォルダに残ります)。`)) return;
+    if (!await confirm(`下の一覧(${history.length} 件)を消去しますか?\nファイルは消えません(フォルダに残ります)。`)) return;
     history = []; lsSet(LS_HISTORY, history); renderHistory(); show(null);
   };
-  $("#cca-edit-img").onclick = () => current && (current.isVideo ? openVideoEditorFor(current.value) : openImageEditorFor(current.value));
+  $("#cca-edit-img").onclick = () => current && (current.is3d ? openModelEditorFor(current.value) : current.isVideo || current.isAudio ? openVideoEditorFor(current.value) : openImageEditorFor(current.value));
   $("#cca-vedit-open").onclick = () => openVideoEditorFor("");
   $("#cca-ms-open").onclick = () => { guardComfyKeys(); openManuscript(textCtx()); };
+  $("#cca-3d-open").onclick = () => openModelEditorFor("");
+  initChara({ $, show, notify, opts: modelOpts, saved: (j) => {
+    const q = new URLSearchParams({ filename: j.filename, subfolder: j.subfolder || "", type: j.type || "output" }), n = node();
+    const e = { url: api.apiURL(`/view?${q}`), isVideo: false, isAudio: false, is3d: true, ts: Date.now(), promptId: "", value: j.value, audio: { model_type: "Poiko3D_cocoamix", task: "I23D", opts: { image: W(n, "image")?.value } } };
+    history.unshift(e); history = history.slice(0, HISTORY_MAX); lsSet(LS_HISTORY, history); renderHistory(); current = e; resButtons(e); renderInfo(e);
+  } });
   $("#cca-viewer-open").onclick = async (e) => {
     const btn = e.currentTarget;
     if (!["localhost", "127.0.0.1", "[::1]", "::1"].includes(location.hostname)) {
@@ -1494,7 +1585,8 @@ async function clearSlot(name) {
   if (!n) return;
   const max = maxImages(n);
   const idx = IMG_KEYS.indexOf(name);
-  if (max <= 3 || idx < 0) { await setW(name, NONE); return; }
+  // 画像→3D の 1〜4 枚目は、枠ごとに向きが決まっているので、外しても後ろの画像を前へ詰めない
+  if (max <= 3 || idx < 0 || (isViews(n) && idx < 4)) { await setW(name, NONE); refresh(); return; }
   const vals = IMG_KEYS.slice(0, max).map((k) => W(n, k)?.value);
   vals.splice(idx, 1);
   vals.push(NONE);
@@ -1515,30 +1607,169 @@ function refreshSlots(n, vis) {
   const many = max > 3;
   $("#cca-slots").classList.toggle("many", many);
   let filled = 0;
+  const views = isViews(n), skip = skipViews(n);
   IMG_KEYS.forEach((k, i) => {
     const el = root.querySelector(`.slot[data-field="${k}"]`);
     if (!el) return;
     const v = W(n, k)?.value;
     const on = v && v !== NONE;
     let show = vis.has(k);
-    if (show && many && i > 0) show = on || i <= filled;
-    if (on && vis.has(k)) filled = i + 1;
+    const off = !on && skip.includes(k);
+    if (show && many && i > 0) show = on || off || i <= filled;
+    if ((on || off) && vis.has(k)) filled = i + 1;
+    if (VIEW_KEYS.includes(k)) {
+      const b = el.querySelector("[data-skipview]"); b.classList.toggle("hide", !views || !!on); const t = T(off ? "この角度を使う" : "この角度は使わない"); if (b.textContent !== t) b.textContent = t;
+      el.classList.toggle("skipview", views && off);
+    }
     el.classList.toggle("hide", !show);
   });
   const more = $("#cca-slots-more");
   more.classList.toggle("hide", !many);
   if (many) {
     const used = IMG_KEYS.slice(0, max).filter((k) => W(n, k)?.value && W(n, k).value !== NONE).length;
-    more.textContent = `画像は ${max} 枚まで使えます(今 ${used} 枚)。画像を入れると次の枠が出ます。「外す」と後ろの画像が前に詰まります。`;
+    more.textContent = views ? T("画像は {0} 枚まで使えます(今 {1} 枚)。枠ごとに向きが決まっています。使わない角度は「この角度は使わない」を押すと、次の角度の枠が出ます。", max, used)
+      : `画像は ${max} 枚まで使えます(今 ${used} 枚)。画像を入れると次の枠が出ます。「外す」と後ろの画像が前に詰まります。`;
   }
 }
 
+// 参照画像: 使い方に合わせた文。ボタンで押したときだけプロンプトに足す
+function referAddText(n, tp) {
+  const has = (k) => { const v = W(n, k)?.value; return !!v && v !== NONE; }, pose = has("refer_pose"), first = Object.values(tp)[0];
+  const L = ["", "_2", "_3"].filter((k) => has("refer_image" + k)), K = L.length || pose ? L : [""], [names, bones] = first.at[`${K.length}${pose ? "P" : ""}`], use = (k) => W(n, "refer_use" + k)?.value, whoU = "このキャラクターを描く", who = first.many ? names.filter((_, i) => use(K[i]) === whoU) : [], sub = (k) => String(W(n, "refer_subject" + k)?.value || "").trim(), named = tp[whoU]?.named, whoK = K.filter((k) => use(k) === whoU), out = who.length > 1 ? [first.many.split("{list}").join(who.map((x, i) => `the ${(named && sub(whoK[i])) || "character"} from ${x}`).join(" and "))] : [];
+  const pos = String(W(n, "positive")?.value || "");
+  K.forEach((k, i) => { if (who.length > 1 && use(k) === whoU) return; if (first.inline && sub(k) && referHit(pos, sub(k))) { out.push(`${sub(k)} from ${names[i]}`); return; } const t = tp[use(k)] || first; out.push((sub(k) && t.named || t.add).split("{img}").join(names[i]).split("{s}").join(sub(k) || t.empty)); });
+  if (pose && first.pose) out.push(first.pose.split("{img}").join(bones));
+  return out.map((x) => x.trim()).filter(Boolean).join(first.many ? " " : ", ");
+}
+// 文の中で、その物の名前が出てくる所
+function referHit(text, s) { const m = new RegExp(`(^|[^\\w])(${s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")})(?!\w)`.replace("(?!w)", "(?!\\w)"), "i").exec(text); return m ? { at: m.index + m[0].length, done: /^\s+from (Picture|Image) \d/i.test(text.slice(m.index + m[0].length)) } : null; }
+async function addReferText() {
+  const n = node(), tp = n && CCA.SPEC.refer?.[W(n, "model_type")?.value]; if (!tp) return;
+  let cur = String(W(n, "positive")?.value || "").replace(/\s+$/, "");
+  // MOSS: 物の名前がプロンプトにあれば、その後ろに「どの画像の物か」だけを付ける(文は足さない)
+  if (Object.values(tp)[0].inline) {
+    const rest = []; for (const x of referAddText(n, tp).split(", ")) { const m = /^(.+) (from (?:Picture|Image) \d+)$/.exec(x), h = m && referHit(cur, m[1]); if (!h) rest.push(x); else if (!h.done) cur = `${cur.slice(0, h.at)} ${m[2]}${cur.slice(h.at)}`; }
+    await setW("positive", [rest.length ? cur.replace(/[,.\s]+$/, "") : cur, ...rest].filter(Boolean).join(", ")); refresh(); return;
+  }
+  const add = referAddText(n, tp);
+  if (!add) return;
+  await setW("positive", cur ? `${cur}\n${add}` : add);
+  refresh();
+}
+function refreshRefer(n) {
+  const mt = W(n, "model_type")?.value, tp = CCA.SPEC.refer?.[mt], sec = $("#cca-sec-refer"), on = !!tp && visibleSet(n).has("refer_image"); if (!sec) return;
+  sec.classList.toggle("hide", !on); if (!on) return;
+  const add = Object.keys(REFER_NAMES).some((k) => { const v = W(n, k)?.value; return !!v && v !== NONE; }) ? referAddText(n, tp) : "", box = $("#cca-refer-text"), t = add || T("画像がないときは、ここに通常のプロンプトに入力する参考プロンプトが表示されます"); if (box.textContent !== t) box.textContent = t;
+  $("#cca-refer-box").classList.toggle("empty", !add);
+  $("#cca-refer-add").classList.toggle("hide", !add);
+  for (const k of ["", "_2", "_3"]) {
+    const sl = $(`[data-w="refer_use${k}"]`); if (sl) for (const o of sl.options) { o.hidden = o.disabled = !tp[o.value]; }
+    if (!tp[W(n, "refer_use" + k)?.value]) setW("refer_use" + k, Object.keys(tp)[0]);
+    const has = (q) => { const v = W(n, q)?.value; return !!v && v !== NONE; }; if (k) $(`[data-refmore="${k}"]`)?.classList.toggle("hide", !has("refer_image" + k) && !has(k === "_2" ? "refer_image" : "refer_image_2"));
+  }
+  referNeed(mt);
+  const help = $("#cca-refer-help"); if (help._ccaKey === mt) return; help._ccaKey = mt;
+  const base = CCA.SPEC.types_info[mt]?.base;
+  help.innerHTML = [T("別の画像に写っている人物や物を、新しい絵に出します。"),
+    base === "Anima" ? T("見た目(顔・髪・目・服・色)と画風は、参照画像から取り込みます。プロンプトには、何がどうしているかだけを短い英語の文で書きます(例: girl hugging fluffy toy.)。色や髪・目・服の特徴は書きません。")
+      : ["Illustrious", "SDXL"].includes(base) ? T("人物の特徴と画風を、参照画像から取り込みます。プロンプトはタグで書きます。「画像から作る」を押すと、参照画像の特徴がタグで入ります。似ないときは強さを上げ、絵が崩れるときは下げます。人物がぬいぐるみなどを持つ絵では、「何の画像か」の言葉をプロンプトにも書くと、その物を描く所だけに参照画像が効きます。")
+        : base === "Krea2" ? T("プロンプトは英語の文で、参照画像を Picture 1 と呼んで書きます(例: the character from Picture 1, reading a book in a cafe)。")
+          : base === "MOSS" ? T("参照画像の人物や物で新しい絵を描きます。構図・ポーズ・背景は、プロンプトの文で決めます。強さを上げるほど、見た目が参照画像に近くなります。参照用の LoRA が要ります(SFT 用)。") : T("画像を読んで編集するモデルに切り替えて、参照画像の人物や物で新しい絵を描きます。"),
+    T("参照画像は、人物や物の全体が 1 つだけ大きく写っている物がうまくいきます。"),
+    T("参照画像は 3 枚まで入れられます。1 枚ごとに使い方を選べます。"),
+    base === "Anima" ? T("2 枚以上入れると、左から順に並べてモデルに見せます。人物が 2 人のときは、プロンプトに左の人物と右の人物を書き分けます。") : base === "Krea2" ? T("ポーズの画像を入れると、はじめの手順は骨格だけ、そのあとは参照画像だけを見せて描きます。文の中では、ポーズの画像が Picture 1、参照画像が Picture 2 からになります。") : base === "MOSS" ? T("ポーズの画像を入れると、その骨格の姿勢で描きます。ポーズ用の LoRA が要ります。") : base === "Qwen Image" ? T("モデルが受け取れる枚数より多いときは、画像を左から順に並べた 1 枚にまとめて渡します。") : ""].filter(Boolean).map((x) => `・${esc(x)}`).join("<br>");
+}
+// ポーズの画像の大きさ × 倍率。モデルが作れる刻み(8・16 など)に丸める
+let poseScale = 1;
+function poseSize() {
+  const n = node(), v = W(n, "refer_pose")?.value, on = !!v && v !== NONE, s = on ? naturalSize(v, () => showPoseSize()) : null;
+  if (!s) return null;
+  const step = CCA.SPEC.types_info[W(n, "model_type")?.value]?.size_step || 16, r = (x) => Math.max(step, Math.round((x * poseScale) / step) * step);
+  return [r(s[0]), r(s[1])];
+}
+function showPoseSize() {
+  const box = root?.querySelector("#cca-pose-size"); if (!box) return;
+  const v = W(node(), "refer_pose")?.value, s = poseSize();
+  box.style.display = v && v !== NONE ? "" : "none";
+  box.querySelector("#cca-pose-wh").textContent = s ? `${s[0]}x${s[1]}` : "…";
+  box.querySelector("#cca-pose-apply").disabled = !s;
+}
+// 参照画像に必要なファイルが無いときの案内
+async function referNeed(mt, force = false) {
+  showPoseSize();
+  const nd = node(), on = (k) => { const v = W(nd, k)?.value; return !!v && v !== NONE; }, pose = on("refer_pose"), refs = REFER_IMGS.some(on) || !pose, file = String(W(nd, "refer_file")?.value || ""), pfile = String(W(nd, "refer_pose_file")?.value || ""), key = `${mt}|${pose}|${refs}|${file}|${pfile}`;
+  const box = $("#cca-refer-need"); if (!box || (box._ccaKey === key && !force)) return; box._ccaKey = key;
+  let r; try { r = await (await api.fetchApi(`/cca_generator/refer?${new URLSearchParams({ type: mt, file, pfile })}`, { cache: "no-store" })).json(); } catch { return; }
+  if (!r.ok || box._ccaKey !== key) return;
+  const a = (u, t) => `<a href="${esc(u)}" target="_blank" rel="noopener noreferrer">${esc(t)}</a>`;
+  const need = (q, p) => { const f = q.missing[0]; return `${esc(p ? T("⚠ ポーズを使うには、{0} を {1} に入れます。", f.file, f.dir) : T("⚠ {0} を {1} に入れると使えます。", f.file, f.dir))} ${q.page ? a(q.page, T("配布元")) : ""}${q.license ? ` (${esc(q.license)})` : ""}${q.fetch ? ` <button data-reffetch="${p}"${r.active ? " disabled" : ""}>${esc(r.active ? T("ダウンロード中") : T("ダウンロードする"))}</button>` : ""}`; };
+  const H = [];
+  // 使うファイルを選ぶ欄: おすすめと、自分で入れたほかのファイル
+  const opt = (c, now) => `<option value="${esc(c.file)}"${c.file === now ? " selected" : ""}>${esc(c.have ? c.name : T("{0}(まだ入っていません・約 {1}MB)", c.name, c.mb))}</option>`;
+  const pick = (q, k, l) => { const a = q.choices.filter((c) => c.rec), b = q.choices.filter((c) => !c.rec); return a.length + b.length ? `<label class="row" style="margin-bottom:6px"><span>${esc(T(l))}</span><select class="grow" data-reffile="${k}">${a.length ? `<optgroup label="${esc(T("おすすめ"))}">${a.map((c) => opt(c, q.now)).join("")}</optgroup>` : ""}${b.length ? `<optgroup label="${esc(T("入っているファイル"))}">${b.map((c) => opt(c, q.now)).join("")}</optgroup>` : ""}</select></label>` : ""; };
+  if (refs && r.choices) H.push(`${pick(r, "refer_file", "使うファイル")}${/V2/.test(r.license) ? esc(T("Identity は人物やキャラクターを新しい場面に描く用、General は指示どおりに直す用です。v2 は、作った絵も含めて、個人の非商用だけ無料です。商用に使うときは、作者の有料の許可が要ります。")) + ` ${a(`${r.page}/blob/main/LICENSE_V2.md`, T("使用条件"))}` : ""}`);
+  if (refs && !r.ready) {
+    if (r.kind === "ipa") H.push(`${esc(T("⚠ 参照画像用のファイルがまだ入っていません。ボタンを押すと、必要な物を全部ダウンロードして入れます(合計 約 {0}GB)。", (r.missing.reduce((x, f) => x + f.mb, 0) / 1000).toFixed(1)))} <button data-reffetch="0"${r.active ? " disabled" : ""}>${esc(r.active ? T("ダウンロード中") : T("ダウンロードする"))}</button>`);
+    else if (r.optional) H.push(`${esc(T("このまま使えます。参照用の LoRA({0})を {1} に入れると、場面の文により忠実になります。配布元のページには、LoRA のファイルへのリンクがありません。", r.missing[0].file, r.missing[0].dir))} ${a(r.page, T("配布元"))}`);
+    else H.push(need(r, 0));
+  }
+  if (pose && r.pose?.choices) H.push(pick(r.pose, "refer_pose_file", "使うファイル(ポーズ)"));
+  if (pose && !r.pose?.ready && !(refs && !r.ready && r.kind === "edit")) H.push(need(r.pose, 1));
+  if (r.error) H.push(esc(r.error));
+  box.innerHTML = H.filter(Boolean).join("<br>");
+  for (const sl of box.querySelectorAll("[data-reffile]")) sl.onchange = async () => { let m = {}; try { m = JSON.parse(W(node(), sl.dataset.reffile)?.value || "{}") || {}; } catch { } m[r.key] = sl.value; await setW(sl.dataset.reffile, JSON.stringify(m)); /* モデルの種類ごとに覚える */ referNeed(mt, true); };
+  if (r.active) setTimeout(() => referNeed(mt, true), 2000);
+  for (const b of box.querySelectorAll("[data-reffetch]")) {
+    const q = b.dataset.reffetch === "1" ? r.pose : r;
+  b.onclick = async () => {
+    if (!(await askYesNo(q.missing.map((f) => T("{0}(約 {1}MB)を、Hugging Face の {2} からダウンロードして {3} に入れます。", f.file, f.mb, f.repo || q.repo, f.dir)).join("\n") + "\n" + T("始めますか?"), { T, ok: "ダウンロードする" }))) return;
+    try { const j = await (await api.fetchApi(`/cca_generator/refer/fetch?${new URLSearchParams({ type: mt, pose: b.dataset.reffetch, file, pfile })}`, { method: "POST" })).json(); if (!j.ok) throw new Error(j.error); } catch (e) { notify(e.message, "error", b); }
+    referNeed(mt, true);
+  };
+}
+}
+// 参照画像に写っている物を、英語の言葉にする。見た目は参照画像から入るので、文には「何なのか」だけを短く書く(色や特徴まで書くと、文と画像がけんかして似なくなる)。Illustrious と SDXL はタグ
+const referTag = (n) => ["Illustrious", "SDXL"].includes(CCA.SPEC.types_info[W(n, "model_type")?.value]?.base);
+async function nameRefer(btn, k = "") {
+  const n = node(), v = W(n, "refer_image" + k)?.value; if (!v || v === NONE) { notify("先に、参照画像を入れてください", "info", btn); return; }
+  const enc = captionEncoder(); if (!enc) { notify("画像を読めるテキストエンコーダーが必要です(「この画像からプロンプトを作る」と同じもの)", "error", btn); return; }
+  const label = btn.textContent; btn.disabled = true; btn.textContent = T("読み取り中…");
+  try {
+    const out = await runMini({
+      1: { class_type: "CLIPLoader", inputs: { clip_name: enc.name, type: enc.type, device: "default" } },
+      2: { class_type: "LoadImage", inputs: { image: v } },
+      3: { class_type: "TextGenerateV2", inputs: { clip: ["1", 0], prompt: referTag(n) ? "Describe the main character in this image with Danbooru tags only: number of people, hair color, hair length, hairstyle, bangs, eye color, animal ears or tail if present, hair ornaments, headwear, each piece of clothing with its color, and footwear. For a toy, animal or object, write what it is and the color of its body and ears instead. Write a tag only when the thing is really in the image. Lowercase English tags separated by commas, at most 25 tags, no sentences, no background, no pose. Output only the tags." : "Choose the kind of the main subject of this image from this list: girl, boy, woman, man, stuffed toy, doll, figure, robot, real animal, vehicle, food, clothing, bag, object. If it is not a person, put one word for its texture in front of the kind. Output only those two or three words, without any color.", "images.image1": ["2", 0], max_length: referTag(n) ? 160 : 24,
+        sampling_mode: "off", thinking: false, use_default_template: true, mtp: "auto" } },
+      4: { class_type: "PreviewAny", inputs: { source: ["3", 0] } },
+    });
+    const raw = String(out?.outputs?.["4"]?.text?.[0] ?? "").split("\n")[0].replace(/^["'\s]+|["'.\s]+$/g, "").replace(/^(a|an|the)\s+/i, "").replace(/,\s*$/, "").replace(/^real\s+/i, ""), text = referTag(n) ? [...new Set(raw.split(",").map((x) => x.trim()).filter((x) => x && !/^no\b/i.test(x)))].slice(0, 25).join(", ") : raw.split(/[,.;]/)[0].trim().toLowerCase();
+    if (!text) throw new Error(T("文章が返ってきませんでした"));
+    await setW("refer_subject" + k, text);
+  } catch (e) { notify(`${T("参照画像を読み取れませんでした")}: ${e.message}`, "error", btn); }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
 function pickAndUpload(name) {
   const input = document.createElement("input");
   input.type = "file";
   input.accept = "image/*";
   input.onchange = () => { const f = input.files?.[0]; if (f) uploadTo(name, f); };
   input.click();
+}
+// 4 面図を切り分けて、正面・左側面・背面・右側面の順に入力画像1〜4 へ入れる
+async function splitSheetTo(btn) {
+  const n = node(), v = W(n, "image")?.value; if (!v || v === NONE) { notify("先に、4 面図の画像を入力画像1に入れてください", "error", btn); return; }
+  btn.disabled = true;
+  try {
+    const im = new Image(); im.src = imageUrl(v); await im.decode(); const P = splitSheet(im, 4);
+    if (P.length !== 4) throw new Error(T("4 つの絵に分けられませんでした。絵どうしの間を空けた、背景が無地の画像を使ってください"));
+    const order = String(audioOpts(n).sheet_order || "flbr"), stamp = Date.now();
+    for (const [i, k] of [...order].entries()) {
+      const blob = await new Promise((r) => P[i].cv.toBlob(r, "image/png")), f = new File([blob], `cca_view_${stamp}_${{ f: "front", l: "left", b: "back", r: "right" }[k]}.png`, { type: "image/png" });
+      await setW({ f: "image", l: "image_2", b: "image_3", r: "image_4" }[k], await uploadImage(f));
+    }
+    notify("4 面図を切り分けて、入力画像1〜4 に入れました(正面・左側面・背面・右側面)", "info");
+  } catch (e) { notify(`${T("切り分けられませんでした")}: ${e.message}`, "error", btn); }
+  finally { btn.disabled = false; refresh(); }
 }
 async function uploadTo(name, file) {
   try {
@@ -1649,7 +1880,7 @@ function fillModelTypes(n) {
   if (!CCA.SPEC) return;
   const groups = { image: [], video: [], audio: [], "3d": [] };
   for (const t of CCA.SPEC.types) groups[CCA.SPEC.types_info[t].kind].push(t);
-  const label = (t) => (CCA.SPEC.types_info[t].is_turbo ? `${t} ⚡` : t);
+  const label = (t) => (CCA.SPEC.types_info[t].label ? T(CCA.SPEC.types_info[t].label) : CCA.SPEC.types_info[t].is_turbo ? `${t} ⚡` : t);
   const opt = (t) => `<option value="${esc(t)}" data-note="${esc(CCA.SPEC.types_info[t].note || "")}" data-lic="${esc(CCA.SPEC.types_info[t].license || "")}" data-lic-html="${esc(licBadge(CCA.SPEC, CCA.SPEC.types_info[t].license))}">${esc(label(t))}</option>`;
   const textOpt = (x) => `<option value="${x.v}" data-note="${esc(T(x.note))}" data-lic="${x.lic || ""}" data-lic-html="${x.lic ? esc(licBadge(CCA.SPEC, x.lic)) : ""}">${esc(T(x.label))}</option>`;
   const html = `<optgroup label="画像" data-grp="1">${groups.image.map(opt).join("")}</optgroup>`
@@ -1733,10 +1964,10 @@ function refreshLight() {
     if (!w) continue;
     if (name === "model_type") continue;
     if (el.tagName === "SELECT") {
-      const values = IMG_KEYS.includes(name) ? [NONE, ...(w.options?.values || []).filter((v) => v !== NONE)] : typeList(n, name) || w.options?.values;
+      const values = PICK_KEYS.includes(name) ? [NONE, ...(w.options?.values || []).filter((v) => v !== NONE)] : typeList(n, name) || w.options?.values;
       const dl = CCA.SPEC.types_info[W(n, "model_type").value]?.downloaded || {};
       let hist = [];
-      if (IMG_KEYS.includes(name)) { try { hist = galleryValues("image"); } catch { hist = []; } }
+      if (PICK_KEYS.includes(name)) { try { hist = galleryValues("image"); } catch { hist = []; } }
       fillSelect(el, values, w.value, name === "edit_format" ? (v) => EDIT_FORMAT_LABELS[v] || v
         : (v) => (dl[v] === false ? `${v}(${T("未ダウンロード")})` : v), hist);
       el.classList.toggle("missing", isMissingFile(n, name));
@@ -1764,7 +1995,8 @@ function refreshLight() {
   }
   renderLoras(n);
   updateEditInfo(n);
-  for (const name of IMG_KEYS) {
+  refreshRefer(n);
+  for (const name of PICK_KEYS) {
     const v = W(n, name)?.value;
     const drop = root.querySelector(`[data-drop="${name}"]`);
     const on = v && v !== NONE;
@@ -1772,8 +2004,10 @@ function refreshLight() {
     const src = masked ? (maskPreview(n, v) || imageUrl(v)) : imageUrl(v);
     const html = on
       ? `<img src="${esc(src)}" alt="">`
-      : `<span>クリックして選ぶ<br>またはここにドロップ${name !== "image" ? "<br><small>(任意・使う場合だけ)</small>" : ""}</span>`;
+      : skipViews(n).includes(name) ? `<span>${esc(T("この角度は使いません"))}</span>` : `<span>クリックして選ぶ<br>またはここにドロップ${name !== "image" && !REFER_NAMES[name] ? "<br><small>(任意・使う場合だけ)</small>" : ""}</span>`;
     if (drop._ccaHtml !== html) { drop.innerHTML = html; drop._ccaHtml = html; }
+    const up = root.querySelector(`[data-upload="${name}"]`), upText = T(on ? "入れ替え" : "挿入");
+    if (up && up.textContent !== upText) up.textContent = upText;
   }
   {
     const v = W(n, "image")?.value;
@@ -1806,7 +2040,7 @@ function refreshLight() {
   refreshSize(n, vis);
   refreshSlots(n, vis);
   refreshImageNames(n, vis);
-  $("#cca-chip").textContent = textType ? T(TEXT_TYPES.find((x) => x.v === textType)?.label || "") : `${W(n, "model_type").value} / ${CCA.SPEC.task_labels[W(n, "task").value] || W(n, "task").value}`;
+  $("#cca-chip").textContent = textType ? T(TEXT_TYPES.find((x) => x.v === textType)?.label || "") : `${T(CCA.SPEC.types_info[W(n, "model_type").value]?.label || "") || W(n, "model_type").value} / ${CCA.SPEC.task_labels[W(n, "task").value] || W(n, "task").value}`;
 }
 
 const miniIds = new Set();
@@ -1899,7 +2133,7 @@ async function captionFrom(value, btn) {
     notify("画像からプロンプトを作るには、画像を読めるテキストエンコーダーが必要です。MOSS 用の qwen3.5_9b_w4a8_gptq か、Krea2・FLUX.3 用の qwen3vl_4b をテキストエンコーダーのフォルダに入れてください(ComfyUI 本体の機能を使うので、追加のインストールはいりません)。Qwen Image の qwen_2.5_vl は、ComfyUI のこの版では文章を作れません。", "error", btn);
     return;
   }
-  if (!confirm(`画像を読み取って、プロンプトを作ります。\n\n使うテキストエンコーダー: ${enc.name}\n(初めて使うときは読み込みに時間がかかります)\n\n作ったプロンプトは、プロンプト欄の最後に入ります。始めますか?`)) return;
+  if (!await confirm(`画像を読み取って、プロンプトを作ります。\n\n使うテキストエンコーダー: ${enc.name}\n(初めて使うときは読み込みに時間がかかります)\n\n作ったプロンプトは、プロンプト欄の最後に入ります。始めますか?`)) return;
   const tags = ["ckpt"].includes(CCA.SPEC.types_info[W(n, "model_type").value]?.loader) || CCA.SPEC.types_info[W(n, "model_type").value]?.base === "Anima";
   const instruction = tags
     ? "List the contents of this image as comma-separated Danbooru-style tags, most important first. Output only the tags."
@@ -2031,6 +2265,25 @@ function openComp() {
   });
 }
 
+// 3面図・4 面図など: 元の画像の髪型・服装を文にする(モデルに文でも伝えて、変わりにくくする)。読み取らないときは空
+async function lookFrom(value, btn) {
+  const enc = value && value !== NONE ? captionEncoder() : null;
+  if (!enc) return "";
+  if (!await confirm(`元の画像の髪型・服装を読み取って、プロンプトに書き足しますか?\n文でも伝わるので、髪型や服が変わりにくくなります。\n\n使うテキストエンコーダー: ${enc.name}\n(初めて使うときは読み込みに時間がかかります)\n\n「キャンセル」なら、読み取らずにプロンプトだけを入れます。`)) return "";
+  const label = btn.textContent;
+  btn.disabled = true; btn.textContent = "読み取り中…";
+  try {
+    const out = await runMini({
+      1: { class_type: "CLIPLoader", inputs: { clip_name: enc.name, type: enc.type, device: "default" } },
+      2: { class_type: "LoadImage", inputs: { image: value } },
+      3: { class_type: "TextGenerateV2", inputs: { clip: ["1", 0], prompt: "Describe only the look of the character in this image, for a character design sheet, in one English paragraph. First the hair: color, length, hairstyle, bangs and side locks, then eye color, and ears, horns or a tail if there are any. Then every garment and accessory from head to toe with its shape, length, color, pattern and trim, and the side of the body for one-sided details. Do not mention the pose, the expression, the background or the art style. Output only the description.", "images.image1": ["2", 0], max_length: 400,
+        sampling_mode: "off", thinking: false, use_default_template: true, mtp: "auto" } },
+      4: { class_type: "PreviewAny", inputs: { source: ["3", 0] } },
+    });
+    return String(out?.outputs?.["4"]?.text?.[0] ?? "").replace(/\s+/g, " ").trim();
+  } catch (e) { notify(`髪型・服装を読み取れませんでした: ${e.message}`, "error", btn); return ""; }
+  finally { btn.disabled = false; btn.textContent = label; }
+}
 async function describeImage(value) {
   const enc = captionEncoder();
   if (!enc) throw new Error("画像を読めるテキストエンコーダーが必要です(「この画像からプロンプトを作る」と同じもの)");
@@ -2058,7 +2311,7 @@ function textCtx() {
     openUsage: (key) => openGuide(key),
     guideBox: (el, o) => { el.className = "cca-help"; guideBox(el, o); },
     openPath: (path, anchor) => openWithMessage(anchor, path),
-    editImage: (value, after) => openImageEditorFor(value, after),
+    editImage: (value, after, apply, hist, guide) => openImageEditorFor(value, after, null, apply, hist, guide),
     useIllust: async (mt, prompt) => {
       hideTextPane();
       if (mt && node() && mt !== W(node(), "model_type")?.value) await setW("model_type", mt);
@@ -2068,12 +2321,12 @@ function textCtx() {
   };
 }
 
-function openImageEditorFor(value, after, file = null) {
+function openImageEditorFor(value, after, file = null, apply = null, hist = "", guide = null) {
   guardComfyKeys();
   const n = node(), ed = document.getElementById("cca-imged");
   if (ed) document.body.appendChild(ed);
   openImageEditor({
-    value, file,
+    value, file, applyImage: apply, histId: hist, guide,
     images: () => [...new Set([...galleryValues("image"), ...(n ? W(n, "image")?.options?.values || [] : [])].filter((v) => v && v !== NONE))],
     imageUrl: (v) => imageUrl(v),
     upload: (file) => uploadImage(file, ""),
@@ -2109,6 +2362,45 @@ function openImageEditorFor(value, after, file = null) {
   });
 }
 
+function openModelEditorFor(value) {
+  guardComfyKeys();
+  const n = node(), ed = document.getElementById("cca-3d");
+  if (ed && !ed.classList.contains("like")) document.body.appendChild(ed);
+  openModelEditor({ ...modelOpts(), value });
+}
+function modelOpts() {
+  const n = node();
+  return {
+    notify,
+    // 部品の絵に描き込む: 画像編集で開いて、保存した絵を部品に貼る(文章のフリーページと同じつなぎ方)
+    editImage: (v, after, apply, hist, guide) => openImageEditorFor(v, after, null, apply, hist, guide),
+    upload: (file) => uploadImage(file, ""),
+    models3d: () => [...new Set(history.filter((h) => h.is3d && h.value).map((h) => h.value))],
+    outPrefix: () => (node() ? W(node(), "image_output_prefix")?.value : null) ?? null,
+    onSaved: (info) => {
+      const q = new URLSearchParams({ filename: info.filename, subfolder: info.subfolder || "", type: info.type || "output" });
+      history.unshift({ url: api.apiURL(`/view?${q}`), isVideo: false, ts: Date.now(), promptId: "", value: info.value, edited: true });
+      history = history.slice(0, HISTORY_MAX);
+      lsSet(LS_HISTORY, history);
+      renderHistory();
+      show(history[0]);
+    },
+    // 3D 作成(TRELLIS.2)の入力画像1〜4 = 正面・左側面・背面・右側面(3D 編集の「4面図を投影」で使う)
+    genViews: () => { const m = node(); if (!m) return []; const vis = visibleSet(m); return [["f", "image"], ["l", "image_2"], ["b", "image_3"], ["r", "image_4"]].map(([k, w]) => [k, vis.has(w) ? W(m, w)?.value : null]).filter(([, v]) => v && v !== NONE).map(([k, v]) => [k, imageUrl(v)]); },
+    useAsImage1: async (v) => {
+      if (!n) throw new Error("CCA Generator パネルが見つかりません");
+      const mt = W(n, "model_type").value;
+      if (!visibleSet(n).has("image")) {
+        const t = (CCA.SPEC.types_info[mt]?.tasks || []).find((x) => x === "I2I" || x === "I2V");
+        if (t) await setW("task", t);
+      }
+      await rememberImage(v);
+      await setW("image", v);
+      refresh();
+    },
+  };
+}
+
 let histTopOpt = true;
 const refreshHistOpt = () => mediaDirs().then((d) => { histTopOpt = !!(d.options || {}).history_top; }).catch(() => {});
 setTimeout(refreshHistOpt, 1500);
@@ -2126,7 +2418,8 @@ function openVideoEditorFor(value) {
     outPrefix: () => (node() ? W(node(), "video_output_prefix")?.value : null) ?? null,
     onSaved: (info) => {
       const q = new URLSearchParams({ filename: info.filename, subfolder: info.subfolder || "", type: info.type || "output" });
-      history.unshift({ url: api.apiURL(`/view?${q}`), isVideo: !["webp", "gif"].includes(info.format), ts: Date.now(), promptId: "", value: info.value, edited: true });
+      const au = ["mp3", "wav"].includes(info.format);
+      history.unshift({ url: api.apiURL(`/view?${q}`), isVideo: !au && !["webp", "gif"].includes(info.format), isAudio: au, ts: Date.now(), promptId: "", value: info.value, edited: true });
       history = history.slice(0, HISTORY_MAX);
       lsSet(LS_HISTORY, history);
       renderHistory();
@@ -2643,7 +2936,7 @@ async function makeTheme(kind, btn, input) {
     ask = THEME_ASK("whose colors match the mood and main colors of this image");
     image = input;
   }
-  if (!confirm(T("テーマを作ります。\n\n使うテキストエンコーダー: {0}\n(初めて使うときは読み込みに時間がかかります)\n\nできたテーマは保存され、テーマカラーで選べるようになります。", enc.name))) return;
+  if (!await confirm(T("テーマを作ります。\n\n使うテキストエンコーダー: {0}\n(初めて使うときは読み込みに時間がかかります)\n\nできたテーマは保存され、テーマカラーで選べるようになります。", enc.name))) return;
   const btns = [...themeBox.querySelectorAll("[data-tg]")];
   btns.forEach((x) => { x.disabled = true; });
   const label = btn.textContent;
@@ -2786,7 +3079,7 @@ function themePanel() {
       const body = { id: th.id, theme: JSON.parse(JSON.stringify(th)), overwrite: false };
       let r = await api.fetchApi("/cca_generator/themes/import", { method: "POST", body: JSON.stringify(body) });
       if (r.status === 409) {
-        if (!confirm(T("同じ id のテーマ({0})があります。置き換えますか？", th.id))) return;
+        if (!await confirm(T("同じ id のテーマ({0})があります。置き換えますか？", th.id))) return;
         body.overwrite = true;
         r = await api.fetchApi("/cca_generator/themes/import", { method: "POST", body: JSON.stringify(body) });
       }
@@ -2826,7 +3119,7 @@ function mediaDirsPanel() {
   m.innerHTML = `<style>#cca-mediadirs [data-list]{display:contents}#cca-mediadirs h4{margin:12px 0 4px}#cca-mediadirs > h4:first-of-type{margin-top:2px}#cca-mediadirs .grp{margin:10px 0 0;border:1px solid color-mix(in srgb,var(--md-c) 40%,var(--border,#303744));border-radius:10px;padding:8px 12px 10px;background:color-mix(in srgb,var(--md-c) 12%,var(--card,#1a1e25))}
 #cca-mediadirs .grp.md-opt{--md-c:var(--muted,#959eab)}#cca-mediadirs .grp.md-a{--md-c:var(--accent,#3db4a6)}#cca-mediadirs .grp.md-b{--md-c:var(--accent2,#ffd24d)}#cca-mediadirs .grp.md-add{--md-c:var(--warn,#e0b04a)}
 #cca-mediadirs .grp > h4{margin:0 0 4px}#cca-mediadirs .md-ttl{font-weight:700;margin:0 0 2px}#cca-mediadirs details.grp > summary{font-weight:700;cursor:pointer}#cca-mediadirs .p{display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin:4px 0}
-#cca-mediadirs label.ck{display:flex !important;flex-direction:row;justify-content:flex-start;align-items:center;gap:8px;margin:4px 0;width:auto;text-align:left}#cca-mediadirs label.ck input{width:auto !important;flex:0 0 auto;margin:0}#cca-mediadirs code{word-break:break-all}#cca-mediadirs .cnt{color:#959eab;font-size:12px}
+#cca-mediadirs label.ck{display:flex !important;flex-direction:row;justify-content:flex-start;align-items:center;gap:8px;margin:4px 0;width:auto;text-align:left}#cca-mediadirs label.ck input{width:auto !important;flex:0 0 auto;margin:0}#cca-mediadirs code{word-break:break-all}#cca-mediadirs .cnt{color:inherit;font-size:12px}
 #cca-mediadirs input:not([type=checkbox]){flex:1 1 12em;min-width:10em;background:#12151a;color:#e4e7eb;border:1px solid #303744;border-radius:6px;padding:4px 8px}
 #cca-mediadirs select{flex:0 0 auto;min-width:11em;max-width:100%;background:#12151a;color:#e4e7eb;border:1px solid #303744;border-radius:6px;padding:4px 8px}</style>
     <h4>${esc(T("画像・動画を読み込む場所"))}</h4>
@@ -2892,6 +3185,7 @@ function refresh() {
   $("#cca-body").classList.toggle("hide", !n);
   $("#cca-nopanel").classList.toggle("hide", !!n);
   if (!n || !CCA.SPEC) return;
+  { const m = W(n, "model_type"); if (m && OLD_TYPES[m.value]) m.value = OLD_TYPES[m.value]; }
   { const rw = W(n, "resize_mode"); if (rw && rw.value === "今まで通り") rw.value = "画像1のサイズ"; }
   const vis = visibleSet(n);
   const key = currentKey(n);
@@ -2986,6 +3280,7 @@ function refresh() {
     const mt = String(W(n, "model_type").value || ""), na = $("#cca-noalpha");
     na.textContent = T(/^(Qwen|FLUX\.3)/i.test(mt) ? "⚠透過画像で上手くいかない場合、「画像を合成」から背景を塗りつぶして試してください。" : "⚠透過画像は使えないモデルがあります。下の「画像を合成」から背景を塗りつぶして試してください。");
     na.classList.toggle("hide", !vis.has("image") || ALPHA_OK.has(mt));
+    $("#cca-split4").classList.toggle("hide", tinfo.gen !== "trellis2");
   }
   root.querySelector("[data-mask]")?.classList.toggle("hide", !CCA.SPEC.mask[key]);
   const sizes = CCA.SPEC.size_presets.map(([w, h]) => `<option value="${w}x${h}">${w} × ${h}</option>`).join("");
@@ -3058,10 +3353,25 @@ function fillToast(span, msg) {
     span.append(d);
   }
 }
+// 知らせの窓を、つかんで好きな場所へ動かせるようにする(次に出る知らせも、動かした場所に出る)
+function toastDrag(box) {
+  box.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, a, input, select, textarea, [data-tx]") || !e.target.closest(".t")) return;
+    const r = box.getBoundingClientRect(), x0 = e.clientX, y0 = e.clientY; let on = false;
+    const mv = (m) => {
+      const dx = m.clientX - x0, dy = m.clientY - y0; if (!on && Math.hypot(dx, dy) < 4) return;
+      if (!on) { on = true; box.classList.add("mv"); try { getSelection()?.removeAllRanges(); } catch { /* 選んだ文字が無い */ } }
+      m.preventDefault(); const w = box.offsetWidth, x = Math.max(0, Math.min(innerWidth - Math.min(w, innerWidth), r.left + dx)), y = Math.max(0, Math.min(innerHeight - 44, r.top + dy));
+      box.style.setProperty("left", x + "px", "important"); box.style.setProperty("top", y + "px", "important"); box.style.setProperty("transform", "none", "important");
+    }, up = () => { removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); box.classList.remove("mv"); };
+    addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  });  // 文をコピーできるように、ダブルクリックで文を選ぶ
+  box.addEventListener("dblclick", (e) => { const el = e.target.closest(".t")?.querySelector(":scope > span"); if (!el || e.target.closest("button, a")) return; el.style.userSelect = "text"; getSelection()?.selectAllChildren(el); });
+}
 function notify(msg, kind = "error", anchor = null, opt = {}) {
   if (opt.toast !== false) {
     let box = document.getElementById("cca-toast");
-    if (!box) { box = document.createElement("div"); box.id = "cca-toast"; document.body.appendChild(box); }
+    if (!box) { box = document.createElement("div"); box.id = "cca-toast"; document.body.appendChild(box); toastDrag(box); }
     const t = document.createElement("div");
     t.className = `t ${kind}`;
     if (opt.key) { for (const x of box.querySelectorAll(".t")) if (x.dataset.key === opt.key) x.remove(); t.dataset.key = opt.key; }
@@ -3090,6 +3400,18 @@ function notify(msg, kind = "error", anchor = null, opt = {}) {
     if (kind !== "error") setTimeout(() => d.remove(), 5000);
   }
 }
+// っぽい子3D: 画面の中で作る(ComfyUI のキューは使わない)
+async function generateChara(n) {
+  const v = W(n, "image")?.value;
+  if (!v || v === NONE) { showError(T("入力画像に、キャラクターの絵を入れてください")); return; }
+  $("#cca-bar").style.width = "0%"; setStatus(T("画像を調べて人物を作成中…"));
+  try {
+    const r = await fetch(imageUrl(v)); if (!r.ok) throw new Error(`${r.status}`);
+    const b = await r.blob(), t0 = Date.now();
+    await charaMake(new File([b], "chara.png", { type: b.type || "image/png" }), audioRaw(n).base || "");
+    $("#cca-bar").style.width = "100%"; setStatus(`${T("完了")} (${secLabel(Math.round((Date.now() - t0) / 100) / 10)})`);
+  } catch (e) { showError(`${T("作れませんでした")}: ${e.message || e}`); setStatus(T("失敗しました")); }
+}
 async function generate() {
   const n = node();
   if (!n) return;
@@ -3101,7 +3423,8 @@ async function generate() {
   if (missNode) { showError(T(missNode)); setStatus(T("追加ノードが必要です")); return; }
   $("#cca-go").disabled = true;
   try {
-    if (audioKind(n)) await generateAudio(n, batch);
+    if (CCA.SPEC.types_info?.[W(n, "model_type")?.value]?.gen === "chara3d") await generateChara(n);
+    else if (audioKind(n)) await generateAudio(n, batch);
     else if (tileActive()) {
       const combine = tileCombine();
       const k = await tileGenerate();
@@ -3145,6 +3468,11 @@ function mediaList(fresh = false) {
   return mediaCache;
 }
 function audioOpts(n) {
+  const o = audioRaw(n), A = CCA.SPEC.audio, mt = W(n, "model_type").value; if (mt !== "Irodori-TTS") return o;
+  const k = o.tag_power || (Object.keys(A.tag_power.std).some((x) => o[x] !== A.defaults[mt][x]) ? "custom" : A.tag_power_def[W(n, "task")?.value] || "std");
+  return { ...o, ...(A.tag_power[k] || {}), tag_power: k };
+}
+function audioRaw(n) {
   let o = {};
   try { o = JSON.parse(W(n, "audio_opts")?.value || "{}") || {}; } catch { o = {}; }
   return { ...(CCA.SPEC.audio?.defaults?.[W(n, "model_type").value] || {}), ...o };
@@ -3152,7 +3480,9 @@ function audioOpts(n) {
 async function setAO(k, v) {
   const n = node();
   if (!n) return;
-  const o = audioOpts(n);
+  const o = audioRaw(n);
+  if (k in (CCA.SPEC.audio.tag_power?.std || {}) && "tag_power" in o) { Object.assign(o, audioOpts(n), { tag_power: "custom" }); const s = $('[data-ao="tag_power"]'); if (s) s.value = "custom"; }
+  if (k === "tag_power" && v === "custom") Object.assign(o, audioOpts(n));
   o[k] = v;
   const json = JSON.stringify(o);
   $("#cca-audio-opts")._json = json;
@@ -3218,12 +3548,20 @@ const audioName = (e) => String(e?.value || "").split(" [")[0].split("/").pop();
 const LEN_MODES = { normal: "声の長さで動画を切る(動画が短いときは声を切る)", pingpong: "動画を行き来させて、声の長さまでのばす",
   loop_to_audio: "動画をくり返して、声の長さまでのばす" };
 const FMT_LABEL = { mp3: "MP3", flac: "FLAC(音が劣化しない)", opus: "Opus(小さい)" };
+const TAG_POWER_LAB = { weak: "弱め", std: "標準", strong: "強め", max: "とても強め(音が荒れることがあります)", custom: "自分で決めた値(細かい設定)" };
+// いつも見せておく案内
+const NEXT_VOICE = "同じような声で続けたい場合は、タスクを「テキスト読み上げ(ボイスクローン)」に変えて、前回作った音声を「参照音声」に入れてください。";
+const AUDIO_TIPS = { ir_TTS: NEXT_VOICE, ir_TTD: NEXT_VOICE, TTD: NEXT_VOICE, ir_TTC: "参照音声の話し方も一緒に写ります。タグが効かないときは「タグの効き方」を強めに、声が似なくなったときは弱めにしてください。" };
 const AUDIO_NOTES = {
   usvg: "画像 1 枚を SVG(線と面のデータ)にします。図・ロゴ・アイコン・文字は温度 0、写真や絵は 0.5〜0.8 がおすすめです。複雑な絵は時間がかかります。できた SVG は output/svg に保存し、画像編集でも開けます。",
-  trellis2: "画像 1 枚から 3D モデル(GLB)を作ります。標準の値は ComfyUI の公式テンプレートと同じです。色が黒くなる・細部が崩れるときは、「細かい設定」の色の CFG・ステップ数や、骨組み・形のステップ数を変えて試します。同じ画像でもシードで結果が変わります。",
+  chara3d: "",
+  trellis2: "画像 1 枚から 3D モデル(GLB)を作ります。左側面・背面・右側面の画像も入れると、見えない所が減って形がよくなります(1 枚に並んだ 4 面図は「✂ 4面図を切り分ける」で各枠に入ります。眼鏡などの小物は外した絵がおすすめ)。標準の値は ComfyUI の公式テンプレートと同じです。色が黒くなる・細部が崩れるときは、「細かい設定」の色の CFG・ステップ数や、骨組み・形のステップ数を変えて試します。同じ画像でもシードで結果が変わります。",
   TTS: "プリセットの声でテキストを読み上げます。「話し方の指示」に英語などで書くと話し方が変わります(空なら指示なし)。ひな形を選ぶこともできます(指示を書いたときは、書いた指示を使います)。言語は「Auto」なら文から決めます。モデルは初めて使うときに自動でダウンロードされます。",
   TTD: "「声の説明」に書いたとおりの声で読み上げます(1.7B のモデルだけ)。年齢・性別・声の高さ・話す速さなどを書きます。",
   TTC: "「参照音声」に数秒〜10 秒くらいの声を入れ、その声で読み上げるテキストを書きます。参照音声で話している内容(参照音声の文字起こし)を入れると、よく似ます(「📝 書き起こす」で文にできます)。名前を付けて保存すると、次から「保存した声を使う」で選べます。",
+  ir_TTS: "モデルが選んだ声で日本語を読み上げます。テキストの中に [whisper] [laughing] のような英語のタグや <whisper>…</whisper> を入れると話し方が変わります(タグがないと平らな読み方になりやすいです)。「話し方の説明」で全体の感情・調子・速さも指定できます。",
+  ir_TTD: "「声の説明」に書いたとおりの声で読み上げます。年齢・性別・声の質などを日本語か英語で書きます。「話し方の説明」で全体の感情・調子・速さも指定できます。",
+  ir_TTC: "「参照音声」に同じ人の声(合わせて 120 秒まで。30 秒くらいあると似やすい)を入れ、その声で読み上げます。参照音声の書き起こしはいりません。本人の同意のない声のクローンには使わないでください。",
   LIP: "リップシンク: 動画の人物の口の動きを、選んだ音声に合わせて作り直します。顔がはっきり写っている動画を使います。動画は 25fps に並べ直して作り、25fps の MP4 で「動画の保存先」に保存します。モデルは初めて使うときに自動でダウンロードされます。",
   heartmula: "「スタイル」にジャンル・声・雰囲気・楽器をカンマで区切って書き、「歌詞」を [Verse] [Chorus] などで区切って書きます。長さは上限で、歌詞が終われば短くなります。モデルは初めて使うときに自動でダウンロードされます(models/heartmula)。",
   rvc: "RVC で、音声の声を学習済みの声(models/rvc の .pth)に変えます(ボイスチェンジ)。声の高さは半音で上下できます(男性 → 女性は +12 くらい)。同じ名前の .index があれば自動で使います(faiss が入っているとき)。HuBERT と RMVPE は初めて使うときに自動でダウンロードされます(約 370MB)。",
@@ -3259,12 +3597,17 @@ function audioFields(gen, task, o) {
   if (gen === "trellis2") {
     return [
       { k: "preset3d", t: "select", label: "おすすめ設定", opts: Object.keys(P3D), lab: P3D_LAB, none: "選んでください" },
+      { k: "mv_mode", t: "select", label: "画像が 2 枚以上のときの見せ方", opts: c.mv_mode, lab: { average: "平均する(おすすめ・枚数の分だけ時間がかかる)", turn: "順番に見せる(速い)", concat: "まとめて見せる(細かい所を補い合う)" } },
+      { k: "sheet_order", t: "select", label: "4 面図の並び(左から)", opts: c.sheet_order, lab: Object.fromEntries(SHEET_ORDERS) },
       { k: "faces", t: "num", label: "面の数(多いほど細かく、ファイルが重い)", min: 10000, max: 2000000, step: 10000 },
       { k: "texture", t: "select", label: "テクスチャの大きさ", opts: c.texture },
       { k: "metal_mode", t: "select", label: "金属の度合いの決め方", opts: ["fixed", "model"], lab: LAB3D },
       ...(o.metal_mode !== "model" ? [{ k: "metallic", t: "num", label: "金属の度合い(0〜1。0 で金属なし、1 で金属)", min: 0, max: 1, step: 0.05 }] : []),
       { k: "rough_mode", t: "select", label: "粗さの決め方", opts: ["model", "fixed"], lab: LAB3D },
       ...(o.rough_mode === "fixed" ? [{ k: "roughness", t: "num", label: "粗さ(0〜1。0 でつるつる、1 でざらざら)", min: 0, max: 1, step: 0.05 }] : []),
+      { adv: true, k: "mv_front", t: "num", label: "正面の画像の重み", min: 0, max: 4, step: 0.1 },
+      { adv: true, k: "mv_other", t: "num", label: "ほかの向きの画像の重み", min: 0, max: 4, step: 0.1 },
+      { adv: true, k: "mv_use", t: "select", label: "ほかの向きの画像を使う所", opts: c.mv_use, lab: { all: "形と色の両方", shape: "形だけ(色は正面から)", texture: "色だけ(形は正面から)" } },
       { adv: true, k: "ss_steps", t: "num", label: "骨組みのステップ数", min: 1, max: 50, step: 1 },
       { adv: true, k: "ss_cfg", t: "num", label: "骨組みの CFG", min: 1, max: 10, step: 0.1 },
       { adv: true, k: "ss_shift", t: "num", label: "骨組みのシフト", min: 0, max: 20, step: 0.5 },
@@ -3333,6 +3676,33 @@ function audioFields(gen, task, o) {
     }
     return f;
   }
+  if (gen === "irodori") {
+    const f = [];
+    if (task === "TTC") f.push({ k: "ref_audio", t: "media", media: "audio", label: "参照音声" });
+    f.push({ k: "tag_power", t: "select", label: "タグの効き方", opts: ["weak", "std", "strong", "max", "custom"], lab: TAG_POWER_LAB },
+      { k: "style", t: "area", label: "話し方の説明(任意)", ph: "全体の感情・調子・速さ。例: 穏やかに、少し楽しそうに話す" },
+      { k: "seconds", t: "num", label: "長さ(秒。0 で自動)", min: 0, max: 60, step: 0.1 },
+      ...(Number(o.seconds) > 0 ? [] : [{ k: "duration_scale", t: "num", label: "長さの伸び縮み(自動のときの長さに掛ける。1 より大きいと長く、小さいと短く)", min: 0.5, max: 2, step: 0.01 }]),
+      { k: "steps", t: "num", label: "ステップ数", min: 1, max: 80, step: 1 },
+      { k: "rvc_on", t: "check", label: "読み上げた声を RVC で変える(ボイスチェンジ)" });
+    if (o.rvc_on) f.push(...rvcFields().map((x) => ({ ...x, adv: false })));
+    f.push(...fmt,
+      { adv: true, k: "cfg_text", t: "num", label: "テキストの効き(0 で効かせない)", min: 0, max: 10, step: 0.1 },
+      { adv: true, k: "cfg_tag", t: "num", label: "タグの効き", min: 0, max: 10, step: 0.1 },
+      ...(task === "TTC" ? [{ adv: true, k: "cfg_reference", t: "num", label: "参照音声の効き", min: 0, max: 10, step: 0.1 }] : []),
+      ...(task === "TTD" ? [{ adv: true, k: "cfg_caption", t: "num", label: "声の説明の効き", min: 0, max: 10, step: 0.1 }] : []),
+      { adv: true, k: "cfg_style", t: "num", label: "話し方の説明の効き", min: 0, max: 10, step: 0.1 },
+      { adv: true, k: "long_generation", t: "check", label: "長い文を区切って作る(60 秒を超えるとき)" },
+      ...(o.long_generation ? [{ adv: true, k: "chunk_max_chars", t: "num", label: "1 回で読む文字数の上限", min: 20, max: 1000, step: 10 },
+        { adv: true, k: "pause_ms", t: "num", label: "区切りの間の無音(ミリ秒)", min: 0, max: 10000, step: 50 }] : []),
+      { adv: true, k: "model_name", t: "select", label: "モデル", dyn: "model_name", opts: ["Irodori-TTS-v5-Small"] },
+      { adv: true, k: "precision", t: "select", label: "精度", opts: c.ir_precision },
+      { adv: true, k: "device", t: "select", label: "使う装置", opts: c.ir_device },
+      { adv: true, k: "codec_device", t: "select", label: "音にする部分の装置", opts: c.ir_codec_device },
+      { adv: true, k: "attention", t: "select", label: "アテンション", opts: c.ir_attention },
+      { adv: true, k: "unload_models", t: "check", label: "作り終えたらモデルをメモリから外す" });
+    return f;
+  }
   if (gen === "latentsync") {
     return [
       { k: "video", t: "media", media: "video", label: "リップシンクする動画" },
@@ -3377,7 +3747,8 @@ async function audioDyn(gen) {
     Object.assign(out, { speaker: objChoices(cv, "speaker"), language: objChoices(cv, "language"), device: objChoices(cv, "device"),
       voice: (objChoices(lv, "voice_name") || []).filter(Boolean), inst_char: objChoices(vi, "character"), inst_style: objChoices(vi, "style") });
   } else if (gen === "heartmula") out.model_version = objChoices(await objInfo("FL_HeartMuLa_ModelLoader"), "model_version");
-  if (gen === "qwen_tts" || gen === "rvc") {
+  else if (gen === "irodori") out.model_name = (objChoices(await objInfo("IrodoriTTSGenerate"), "model_name") || []).filter((x) => /v5/i.test(x));
+  if (gen === "qwen_tts" || gen === "irodori" || gen === "rvc") {
     const rv = await objInfo("CCARVCConvert");
     out.rvc_model = (objChoices(rv, "model") || []).filter((x) => x && x !== NONE);
     out.rvc_index = objChoices(rv, "index") || [NONE];
@@ -3393,14 +3764,16 @@ async function renderAudioOpts(n, force = false) {
   const [dyn, media] = await Promise.all([audioDyn(ti.gen), mediaList()]);
   if (ticket !== aoBusy || !root) return;
   const o = audioOpts(n), json = W(n, "audio_opts")?.value || "{}";
-  const sig = JSON.stringify([mt, task, !!o.voice, !!o.rvc_on, o.format, dyn, media, history.length]);
+  const sig = JSON.stringify([mt, task, !!o.voice, !!o.rvc_on, o.format, Number(o.seconds) > 0, !!o.long_generation, dyn, media, history.length]);
   const focused = box.contains(document.activeElement);
   if (!force && box._sig === sig && (box._json === json || focused)) return;
   if (!force && focused && box._sig === sig) return;
   box._sig = sig;
   box._json = json;
   $("#cca-audio-title").textContent = T(ti.gen === "usvg" ? "SVG の設定" : ti.kind === "3d" ? "3D の設定" : "音楽・音声の設定");
-  $("#cca-audiogen-note").textContent = T(AUDIO_NOTES[ti.gen === "qwen_tts" || ti.gen === "latentsync" ? task : ti.gen] || "");
+  const about = ti.gen === "qwen_tts" || ti.gen === "latentsync" ? task : ti.gen === "irodori" ? "ir_" + task : ti.gen;
+  $("#cca-audiogen-note").textContent = T(AUDIO_NOTES[about] || "");
+  $("#cca-audio-tip").textContent = T(AUDIO_TIPS[about] || ""); $("#cca-audio-tip").classList.toggle("hide", !AUDIO_TIPS[about]);
   const opt = (f, v) => `<option value="${esc(v)}" ${String(v) === String(o[f.k] ?? "") ? "selected" : ""}>${esc(f.lab?.[v] ? T(f.lab[v]) : String(v).replace(LINK_RE, "$2"))}</option>`;
   const control = (f) => {
     const v = o[f.k];
@@ -3500,11 +3873,17 @@ function refreshAudioGen(n, vis, tinfo) {
     $("#cca-sec-models").classList.remove("hide");
   }
   root.querySelector('section[data-sec="prompt"]').classList.toggle("hide", on && !vis.has("positive"));
+  showTtsTags(root, tinfo.base === "Irodori-TTS" && vis.has("positive"));
   $("#cca-words-btn").classList.toggle("hide", on);
   if (on) $("#cca-words").classList.add("hide");
   $("#cca-prompt-title").textContent = T(on ? lab("positive", "プロンプト") : "プロンプト");
   root.querySelector('textarea[data-w="positive"]').placeholder = T(on ? lab("positive_ph", "") : "生成したい内容");
   root.querySelector('textarea[data-w="negative"]').placeholder = T(on ? lab("negative_ph", "") : "避けたい内容");
+  const chara = tinfo.gen === "chara3d";
+  charaRefresh(chara, audioRaw(n).base || "", (k) => setAO("base", k));
+  for (const s of root.querySelectorAll('[data-sec="sampling"]')) s.classList.toggle("hide", chara); if (chara) $("#cca-comp-open").closest(".row").classList.add("hide");
+  if (chara) { $("#cca-audio-opts").innerHTML = ""; $("#cca-audio-opts")._sig = ""; $("#cca-audio-title").textContent = T("っぽい子3Dの調整"); $("#cca-audiogen-note").textContent = T("作った人物を、髪・顔・ケモ耳・体格・服・小物ごとに調整します。右の表示がすぐに変わります。終わったら、右の「保存」を押します。"); $("#cca-audio-tip").classList.add("hide"); charaPanelOn(); return; }
+  $("#cca-chara-panel").classList.add("hide");
   if (on) renderAudioOpts(n);
 }
 async function advanceSeed(n) {
@@ -3519,7 +3898,7 @@ const AUDIO_STAGE = {
   FL_HeartMuLa_ModelLoader: "モデルを読み込んでいます", FL_HeartMuLa_Conditioning: "歌詞とスタイルを読んでいます",
   FL_HeartMuLa_Sampler: "曲を作っています", FL_HeartMuLa_Decode: "音にしています",
   AILab_Qwen3TTSCustomVoice_Advanced: "声を作っています", AILab_Qwen3TTSVoiceDesign_Advanced: "声を作っています",
-  AILab_Qwen3TTSVoiceClone_Advanced: "声を作っています", AILab_Qwen3TTSVoicesLibrary: "声を保存しています",
+  AILab_Qwen3TTSVoiceClone_Advanced: "声を作っています", IrodoriTTSGenerate: "声を作っています", AILab_Qwen3TTSVoicesLibrary: "声を保存しています",
   LoadVideo: "動画を読み込んでいます", CCAFramesAtFps: "コマを並べ直しています", VideoLengthAdjuster: "長さを合わせています",
   LatentSyncNode: "リップシンクを作成しています", CreateVideo: "動画にまとめています", CCASaveVideoFile: "保存しています",
   SaveAudioMP3: "保存しています", SaveAudio: "保存しています", SaveAudioOpus: "保存しています",
@@ -3582,12 +3961,13 @@ async function generateAudio(n, batch) {
   }
 }
 function renderAudioInfo(entry) {
-  const box = $("#cca-info"), i = entry.audio, o = i.opts || {};
+  const box = $("#cca-info"), i = { ...entry.audio, model_type: OLD_TYPES[entry.audio.model_type] || entry.audio.model_type }, o = i.opts || {};
   const ti = CCA.SPEC.types_info?.[i.model_type] || {};
   const lab = (k) => ti.labels?.[i.task]?.[k] ?? ti.labels?.["*"]?.[k] ?? CCA.SPEC.labels?.[k] ?? k;
   const kv = (k, v) => (v === undefined || v === null || v === "" || v === NONE ? "" : `<span><span class="k">${esc(T(k))}</span>${esc(v)}</span>`);
   const sum = ti.gen === "qwen_tts" ? kv("言語", o.language) + kv("声", i.task === "TTS" ? o.speaker : "") + kv("モデルの大きさ", i.task === "TTD" ? "1.7B" : o.model_size)
       + kv("参照音声", i.task === "TTC" ? (o.voice || audioName({ value: o.ref_audio })) : "")
+    : ti.gen === "irodori" ? kv("参照音声", i.task === "TTC" ? audioName({ value: o.ref_audio }) : "") + kv("話し方の説明", o.style) + kv("長さ(秒)", Number(o.seconds) > 0 ? o.seconds : T("自動")) + kv("ステップ数", o.steps)
     : ti.gen === "latentsync" ? kv("動画", audioName({ value: o.video })) + kv("声", audioName({ value: o.audio })) + kv("長さの合わせ方", T(LEN_MODES[o.length_mode] || o.length_mode))
     : ti.gen === "rvc" ? kv("変換する音声", audioName({ value: o.audio }))
     : ti.gen === "heartmula" ? kv("長さの上限(秒)", o.duration) + kv("温度", o.temperature) + kv("top_k", o.top_k)
@@ -3683,11 +4063,33 @@ let livePreviewUrl = "";
 function onPreview(e) {
   const blob = e.detail?.blob ?? e.detail;
   if (!root || !running || !(blob instanceof Blob)) return;
-  const url = URL.createObjectURL(blob);
-  const v = $("#cca-viewer");
-  v.innerHTML = `<div class="live"><img src="${url}" alt=""><span class="tag">途中経過</span></div>`;
-  if (livePreviewUrl) URL.revokeObjectURL(livePreviewUrl);
-  livePreviewUrl = url;
+  // 絵として開けてから出す(開く前に札だけが出て点滅しないように)
+  showPreview(blob, ++livePreviewN, true);
+}
+let livePreviewN = 0, livePreviewDone = 0;
+function showPreview(blob, no, again) {
+  const url = URL.createObjectURL(blob), im = new Image();
+  im.onload = () => {
+    if (!root || !running || no < livePreviewDone || im.naturalWidth < 2) { URL.revokeObjectURL(url); return; }
+    livePreviewDone = no;
+    const v = $("#cca-viewer"), box = v.querySelector(".live");
+    im.alt = "";
+    if (box) box.querySelector("img")?.replaceWith(im);
+    else { v.innerHTML = `<div class="live"><span class="tag">途中経過</span></div>`; v.firstElementChild.prepend(im); }
+    if (livePreviewUrl) URL.revokeObjectURL(livePreviewUrl);
+    livePreviewUrl = url;
+  };
+  im.onerror = async () => {
+    URL.revokeObjectURL(url);
+    if (!again) return;
+    // 絵の前に別のデータが付いて届いたとき: 絵の始まり(JPEG・PNG・WebP)を探して、そこから開く
+    const u = new Uint8Array(await blob.arrayBuffer()), n = Math.min(u.length - 12, 262144);
+    for (let i = 0; i < n; i++) {
+      const jpg = u[i] === 0xff && u[i + 1] === 0xd8 && u[i + 2] === 0xff, png = u[i] === 0x89 && u[i + 1] === 0x50 && u[i + 2] === 0x4e && u[i + 3] === 0x47, webp = u[i] === 0x52 && u[i + 1] === 0x49 && u[i + 2] === 0x46 && u[i + 3] === 0x46 && u[i + 8] === 0x57;
+      if (jpg || png || webp) { showPreview(new Blob([u.subarray(i)], { type: jpg ? "image/jpeg" : png ? "image/png" : "image/webp" }), no, false); return; }
+    }
+  };
+  im.src = url;
 }
 const startedAt = new Map();
 function onStart(e) {
@@ -3748,14 +4150,14 @@ function extractInfo(prompt) {
     try { return JSON.parse(g("CCAGenModels", "loras") || "[]").filter((l) => l.on && l.name && l.name !== NONE); } catch { return []; }
   })();
   const info = {
-    model_type: g("CCAGenModels", "model_type"), task: g("CCAGenModels", "task"),
+    model_type: OLD_TYPES[g("CCAGenModels", "model_type")] || g("CCAGenModels", "model_type"), task: g("CCAGenModels", "task"),
     model: g("CCAGenModels", "ckpt_name") !== NONE && g("CCAGenModels", "ckpt_name") ? g("CCAGenModels", "ckpt_name") : g("CCAGenModels", "unet_name"),
     wan: [g("CCAGenModels", "wan_high_unet"), g("CCAGenModels", "wan_low_unet")],
     loras: loras.map((l) => `${l.name} (${l.strength})`),
     turbo: g("CCAGenModels", "turbo_lora_name"), edit: g("CCAGenModels", "edit_lora_name"),
     positive: g("CCAGenPrompt", "positive_text") ?? g("CCAGenPrompt", "positive"), negative: g("CCAGenPrompt", "negative"),
     template: byClass.CCAGenPrompt?.wildcard_template || "",
-    layoutRaw: g("CCAGenPrompt", "layout_boxes") || "", negwRaw: g("CCAGenPrompt", "negw_settings") || "", regionalRaw: g("CCAGenPrompt", "regional_settings") || "",
+    layoutRaw: g("CCAGenPrompt", "layout_boxes") || "", negwRaw: g("CCAGenPrompt", "negw_settings") || "", regionalRaw: g("CCAGenPrompt", "regional_settings") || "", referRaw: g("CCAGenPrompt", "refer_settings") || "",
     negw: (() => { try { return (JSON.parse(g("CCAGenPrompt", "negw_settings") || "{}").terms || []).map(([w, x]) => `${w}:-${x}`).join(", "); } catch { return ""; } })(),
     layout: (() => { const b = parseLayout(g("CCAGenPrompt", "layout_boxes") ?? ""); return b.length ? layoutSummary(b) : ""; })(),
     seed: g("CCAGenSeed", "seed"), steps: g("CCAGenSampling", "steps"), cfg: g("CCAGenSampling", "cfg"),
@@ -3808,6 +4210,7 @@ function renderInfo(entry) {
     ${i.negative ? `<div><span class="k">ネガティブ</span></div><div class="txt">${esc(i.negative)}</div>` : ""}
     ${i.template ? `<div><span class="k">ワイルドカードを置き換える前</span></div><div class="txt">${esc(i.template)}</div>` : ""}
     <div class="row"><button data-reuse="prompt">プロンプトを入力欄に戻す</button>${i.template ? '<button data-reuse="template" title="__名前__ の入った、置き換える前の文を入力欄に戻す">置き換える前の文を戻す</button>' : ""}<button data-reuse="seed">このシードを使う</button>
+      ${i.referRaw ? '<button data-reuse="refer" title="参照画像と、その設定を入力欄に戻す">参照画像を戻す</button>' : ""}
       ${i.negwRaw ? '<button data-reuse="negw" title="マイナスプロンプトの設定を入力欄に戻す">マイナスプロンプトを戻す</button>' : ""}
       ${i.layoutRaw ? '<button data-reuse="range" title="範囲(枠とそのプロンプト)と範囲別指定の設定を入力欄に戻す">範囲別指定を戻す</button>' : ""}
       <button data-reuse="copy">プロンプトをコピー</button></div>`;
@@ -3816,6 +4219,8 @@ function renderInfo(entry) {
   if (nb) nb.onclick = async () => {
     try { await setAll(JSON.parse(i.negwRaw).settings); await advCommit(); } catch { }
   };
+  const fb = box.querySelector('[data-reuse="refer"]');
+  if (fb) fb.onclick = async () => { try { const o = JSON.parse(i.referRaw); await setAll(o); await setW("refer_enable", !!o.refer_enable); } catch { } };
   const rb = box.querySelector('[data-reuse="range"]');
   if (rb) rb.onclick = async () => {
     await setW("layout_boxes", i.layoutRaw);
@@ -3847,8 +4252,10 @@ function onStatus(e) {
 
 let meterNow = null, view3dNow = null;
 function show(entry) {
-  current = entry;
+  charaOff();
+  current = entry?.chara ? null : entry;
   const v = $("#cca-viewer");
+  if (entry?.chara) { meterNow?.destroy(); meterNow = null; view3dNow?.destroy(); view3dNow = null; v.classList.remove("withmeter"); resButtons(null, true); renderInfo(null); for (const t of $$("#cca-hist .t")) t.classList.remove("on"); return; }
   meterNow?.destroy();
   meterNow = null;
   view3dNow?.destroy();
@@ -3869,16 +4276,20 @@ function show(entry) {
   } else {
     v.innerHTML = `<img src="${esc(entry.url)}" alt="">`;
   }
-  $("#cca-send").disabled = !entry || entry.isVideo || entry.isAudio || entry.is3d || entry.pdf;
-  const ed = $("#cca-edit-img");
-  ed.disabled = !entry || entry.isAudio || entry.is3d || entry.pdf;
-  ed.innerHTML = entry?.isVideo ? `<span class="ic">🎬</span><span class="lbl">${esc(T("この動画を編集する"))}</span>` : `<span class="ic">✏</span><span class="lbl">${esc(T("この画像を編集する"))}</span>`;
-  ed.title = entry?.isVideo ? "表示中の動画を動画編集で開く(つなげる・切り取る・文字などを重ねる)" : "表示中の画像を画像編集で開く(背景を透明にする・オブジェクト除去)";
-  $("#cca-open").disabled = !entry;
-  $("#cca-zoom-btn").disabled = !entry || entry.isAudio || entry.is3d;
-  $("#cca-folder").disabled = !entry;
+  resButtons(entry);
   renderInfo(entry);
   for (const t of $$("#cca-hist .t")) t.classList.toggle("on", entry && t.dataset.ts === String(entry.ts) && t.dataset.url === entry.url);
+}
+function resButtons(entry, chara = false) {
+  $("#cca-send").disabled = !entry || entry.isVideo || entry.isAudio || entry.is3d || entry.pdf;
+  const ed = $("#cca-edit-img");
+  ed.disabled = !entry || entry.pdf || (entry.isAudio && !entry.value);
+  ed.innerHTML = entry?.isAudio ? `<span class="ic">🎵</span><span class="lbl">${esc(T("音声を編集する"))}</span>` : entry?.is3d ? `<span class="ic">🧊</span><span class="lbl">${esc(T("この 3D を編集する"))}</span>` : entry?.isVideo ? `<span class="ic">🎬</span><span class="lbl">${esc(T("この動画を編集する"))}</span>` : `<span class="ic">✏</span><span class="lbl">${esc(T("この画像を編集する"))}</span>`;
+  ed.title = entry?.isAudio ? T("表示中の音声を動画編集で開く") : entry?.is3d ? "表示中の 3D モデルを 3D 編集で開く(形を変える・人物と並べる・画像に書き出す)" : entry?.isVideo ? "表示中の動画を動画編集で開く(つなげる・切り取る・文字などを重ねる)" : "表示中の画像を画像編集で開く(背景を透明にする・オブジェクト除去)";
+  $("#cca-open").disabled = !entry;
+  $("#cca-open").classList.toggle("hide", chara || !!entry?.is3d); // 3D(VRM・GLB)はブラウザのタブでは表示できず、押すたびに保存(ダウンロード)が増えるだけなので、出さない
+  $("#cca-zoom-btn").disabled = !entry || entry.isAudio || entry.is3d;
+  $("#cca-folder").disabled = !entry;
 }
 function renderHistory() {
   if (!root) return;
@@ -4084,7 +4495,7 @@ async function openAddonGuide(forNode) {
     const r = await api.fetchApi(`/cca_generator/addon_help?node=${encodeURIComponent(need)}`);
     const h = await r.json();
     if (!r.ok || h.ok === false) throw new Error(h.error || r.status);
-    m.querySelector(".ttl").textContent = forNode ? `「${h.name}」の入れ方(文章を書く AI に使います)` : `追加ノード「${h.name}」の入れ方(${h.title} を使うために必要)`;
+    m.querySelector(".ttl").textContent = h.bundled ? `「${h.title}」に必要な部品の入れ方` : forNode ? `「${h.name}」の入れ方(文章を書く AI に使います)` : `追加ノード「${h.name}」の入れ方(${h.title} を使うために必要)`;
     md.innerHTML = addonHtml(h);
     for (const b of md.querySelectorAll("[data-copy]")) b.onclick = () => copyPath(b, b.dataset.copy);
     for (const b of md.querySelectorAll("[data-open]")) b.onclick = () => openWithMessage(b, b.dataset.open);
@@ -4101,13 +4512,13 @@ function addonHtml(h) {
     + `${e.stability_matrix ? "<br>StabilityMatrix から起動しています" : ""}${e.portable ? "<br>ポータブル版(python_embeded)です" : ""}</div>`;
   const viaManager = (first) => `<h3>ComfyUI Manager で入れる${first ? rec : ""}</h3><ol>
     <li>ComfyUI の画面の「Manager」ボタン(新しい画面では、右上のパズルの形の「拡張機能」アイコン、またはメニューの「ヘルプ → Manage Extensions」)を押します。</li>
-    <li>「Custom Nodes Manager」(新しい画面では検索欄)で <b>${esc(h.name)}</b> を検索します。</li>
+    <li>「Custom Nodes Manager」(新しい画面では検索欄)で <b>${esc(h.search || h.name)}</b> を検索します。</li>
     <li>作者が <b>${esc(h.author)}</b> のものの「Install」を押します。</li>
     <li>終わったら ComfyUI を再起動し、ブラウザを <b>Ctrl+Shift+R</b> で読み込み直します。</li></ol>`;
   const viaSM = (first) => `<h3>StabilityMatrix で入れる${first ? rec : ""}</h3><ol>
     <li>StabilityMatrix の「パッケージ」の画面を開きます。</li>
     <li>ComfyUI のカードの「︙」(メニュー)から「Extensions」を開きます(StabilityMatrix の版によって表示が少し違います)。</li>
-    <li>検索欄に <b>${esc(h.name)}</b> と入れ、見つかったものをインストールします。</li>
+    <li>検索欄に <b>${esc(h.search || h.name)}</b> と入れ、見つかったものをインストールします。</li>
     <li>ComfyUI を再起動し、ブラウザを <b>Ctrl+Shift+R</b> で読み込み直します。</li></ol>
     <p>一覧に出てこないときは、下の「手で入れる」の方法を使ってください。</p>`;
   const enable = (first) => {
@@ -4139,8 +4550,14 @@ function addonHtml(h) {
       ${git ? `<br>Git を使うときは、1・2 の代わりにコマンドプロンプト(ターミナル)で次を実行しても入れられます。${code(git)}` : ""}</li>
     ${h.pip ? `<li>ComfyUI を止めて、コマンドプロンプト(ターミナル)で次のコマンドを実行し、必要な部品を入れます。${code(h.pip)}</li>` : ""}
     <li>ComfyUI を起動し、ブラウザを <b>Ctrl+Shift+R</b> で読み込み直します。</li></ol>
-    ${h.core_update ? `<h3>${esc(T("入れたのに動かないとき"))}</h3><p>${esc(T("この追加ノードは新しい ComfyUI の機能を使います。入れたのに動かないときは、ComfyUI を止めて、コマンドプロンプト(ターミナル)で次を実行し、ComfyUI を最新にしてから起動し直してください(StabilityMatrix で入れたときは、ComfyUI のカードの更新ボタンで更新します)。"))}</p>${code(h.core_update)}` : ""}
+    ${`<h3>${esc(T("一覧に出てこない・入れたのに動かないとき"))}</h3><p>${esc(T(h.core_update ? "ComfyUI Manager の一覧に出てこないときや、入れたのに動かないときは、ComfyUI(と ComfyUI Manager)が古いことがあります。ComfyUI を止めて、コマンドプロンプト(ターミナル)で次を実行し、ComfyUI を最新にしてから起動し直してください(StabilityMatrix で入れたときは、ComfyUI のカードの更新ボタンで更新します)。" : "ComfyUI Manager の一覧に出てこないときや、入れたのに動かないときは、ComfyUI(と ComfyUI Manager)が古いことがあります。ComfyUI を最新に更新してから、もう一度試してください(StabilityMatrix で入れたときは、ComfyUI のカードの更新ボタンで更新します)。"))}</p>${h.core_update ? code(h.core_update) : ""}`}
     ${h.pip ? `<h3>入れたのに動かないとき</h3><p>ComfyUI Manager などで入れても必要な部品が入らなかったときは、ComfyUI を止めて、ComfyUI のフォルダで(Windows は PowerShell で)次を実行すると直ることがあります。</p>${code(h.pip)}${h.pip_extra ? `<p>${esc(h.title)} は、次も実行します。</p>${code(h.pip_extra)}` : ""}` : ""}`;
+  if (h.bundled) return `<div class="state"><b>今の ComfyUI</b><br>${h.title}: ${h.installed ? "使えます" : "必要な部品がまだ入っていません"}</div>`
+    + `<p>${esc(h.title)} はこのパネルに入っています。ComfyUI Manager で入れる必要はありません。</p>`
+    + `<p>${esc(T("初めて生成するときに、モデルを自動でダウンロードします(models/irodori_tts)。ダウンロード中は、このパネルに進み具合が出ます。"))}</p>`
+    + (h.separate ? `<p>${esc(T("別に入れた {0} が custom_nodes にあります。Python 3.11 以前では、ComfyUI の起動時にこちらの読み込みでエラー(invalid syntax)が出ますが、このパネルの Irodori-TTS には影響ありません。", h.name))}</p>${code(h.separate)}` : "")
+    + `<ol><li>ComfyUI を止めて、コマンドプロンプト(ターミナル)で次のコマンドを実行し、必要な部品を入れます。${code(h.pip)}</li><li>ComfyUI を起動し直します。</li></ol>`
+    + `<h3>入れたあと</h3><p>このパネルの ⚠ が消えれば使えます。「使い方」の「${esc(h.title)}」を見てください。</p>`;
   let order;
   if (h.no_manager) order = [manual(true)];
   else if (e.manager === "on") order = [viaManager(true), e.stability_matrix ? viaSM(false) : "", manual(false)];
@@ -4459,7 +4876,9 @@ function renderPop() {
     if (q && !o.textContent.toLowerCase().includes(q) && !o.value.toLowerCase().includes(q) && !note.toLowerCase().includes(q)) return;
     any = true;
     const lic = o.dataset.lic ? ` ${licBadge(CCA.SPEC, o.dataset.lic)}` : "";
-    parts.push(`<div class="o${o.value === select.value ? " cur" : ""}${note ? " hasnote" : ""}" data-v="${esc(o.value)}" title="${esc(o.textContent)}${note ? ` — ${esc(note)}` : ""}">${esc(o.textContent)}${lic}${note ? `<span class="nt">${esc(note)}</span>` : ""}</div>`);
+    // 「条件付き」は、どんな条件かも一緒に出す
+    const L = CCA.SPEC?.model_guide?.licenses?.[o.dataset.lic], cond = L?.commercial === "cond" ? `${T("条件")}: ${T(L.short)}` : "";
+    parts.push(`<div class="o${o.value === select.value ? " cur" : ""}${note || cond ? " hasnote" : ""}" data-v="${esc(o.value)}" title="${esc(o.textContent)}${note ? ` — ${esc(note)}` : ""}${cond ? `\n${esc(cond)}` : ""}">${esc(o.textContent)}${lic}${note ? `<span class="nt">${esc(note)}</span>` : ""}${cond ? `<span class="nt">${esc(cond)}</span>` : ""}</div>`);
   };
   for (const c of select.children) {
     if (c.tagName === "OPTGROUP") {
@@ -4719,5 +5138,5 @@ function dirSub(p) {
   const parts = [T("直下 {0} 個 + サブフォルダ {1} 個", p.direct, p.count - p.direct)];
   if (p.kinds?.length === 1) parts.push(T("使われる所: {0}だけ", T(p.kinds[0] === "checkpoints" ? "チェックポイント" : "拡散モデル")));
   if (p.skipped?.length) parts.push(T("モデルとして数えないファイル: {0}", p.skipped.map(([e, c]) => `${e || T("(拡張子なし)")} ${c}`).join("・")));
-  return `<div style="color:#9fb0c2;font-size:11.5px;margin:-2px 0 4px 6px;word-break:break-all">${esc(parts.join(" / "))}</div>`;
+  return `<div style="color:inherit;font-size:11.5px;margin:-2px 0 4px 6px;word-break:break-all">${esc(parts.join(" / "))}</div>`;
 }

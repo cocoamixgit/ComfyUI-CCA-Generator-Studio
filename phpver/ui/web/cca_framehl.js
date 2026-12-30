@@ -25,7 +25,7 @@ export function frameHlHtml() {
 
 export function frameHlCss(scope) {
   return `${scope} .fhl{margin-top:6px}
-${scope} .fhl-opt{font-size:13px;color:#c9d1da;margin:2px 0 0 22px;gap:10px}
+${scope} .fhl-opt{font-size:13px;color:inherit;margin:2px 0 0 22px;gap:10px}
 ${scope} .fhl-opt label{gap:6px}
 ${scope} .fhl-opt input[type=color]{width:3.2em;height:26px;padding:0}
 ${scope} .fhl-opt input[type=number]{width:4.5em}

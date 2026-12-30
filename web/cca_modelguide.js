@@ -1,4 +1,4 @@
-import { T } from "./cca_i18n.js";
+import { T, confirm, alert } from "./cca_i18n.js";
 import { api } from "../../scripts/api.js";
 import { postJob } from "./cca_story.js";
 
@@ -40,17 +40,16 @@ function css() {
 #cca-mg h4{margin:16px 0 6px;font-size:16px;color:#9fe0d8}
 #cca-mg table{border-collapse:collapse;width:100%}
 #cca-mg th,#cca-mg td{border-bottom:1px solid #2a303b;padding:7px 8px;text-align:left;vertical-align:top}
-#cca-mg th{color:#aab3bf;font-weight:600;font-size:13px;background:#151920;position:sticky;top:0}
+#cca-mg th{color:inherit;font-weight:600;font-size:13px;background:#151920;position:sticky;top:0}
 #cca-mg td.fn{font-family:ui-monospace,Consolas,monospace;font-size:12.5px;word-break:break-all;max-width:330px}
 #cca-mg tr.cur td{background:#1d3a37}
-#cca-mg tr.ng td{opacity:.6}
 #cca-mg .tag{font-weight:700}
 #cca-mg .star{color:#ffd54f}
 #cca-mg .have{color:#7fe0a8;font-weight:700}
-#cca-mg .miss{color:#aab3bf}
-#cca-mg .how{margin-top:4px;padding:5px 7px;border-left:3px solid #4a5568;color:#c3cad5;font-size:11.5px;white-space:pre-line;word-break:break-all}
-#cca-mg .other{display:block;color:#aab3bf;font-size:12px}
-#cca-mg .ft{padding:8px 16px;border-top:1px solid #303744;color:#aab3bf;font-size:12.5px}
+#cca-mg .miss{color:inherit}
+#cca-mg .how{margin-top:4px;padding:5px 7px;border-left:3px solid #4a5568;color:inherit;font-size:11.5px;white-space:pre-line;word-break:break-all}
+#cca-mg .other{display:block;color:inherit;font-size:12px}
+#cca-mg .ft{padding:8px 16px;border-top:1px solid #303744;color:inherit;font-size:12.5px}
 #cca-mg a{color:#7cc4ff}
 #cca-mg dl{display:grid;grid-template-columns:200px 1fr;gap:6px 14px;margin:6px 0}
 #cca-mg dt{font-weight:700}
@@ -109,6 +108,12 @@ function renderFiles() {
   if (famTypes.some((t) => spec.types_info[t].license !== ti.license)) {
     const others = famTypes.filter((t) => spec.types_info[t].license !== ti.license);
     html += `<p>同じ仲間でライセンスが違う種別: ${others.map((t) => `<b>${esc(t)}</b> ${licBadge(spec, spec.types_info[t].license)}`).join("、")}</p>`;
+  }
+  if (g.models) {
+    // 使うファイルを選ばない種別: 元にするモデルごとの条件を出す
+    return `<p>${esc(T("今の種別"))}: <b>${esc(type)}</b>${ti.label && !T(ti.label).includes(type) ? `(${esc(T(ti.label))})` : ""}</p>` + licBox(spec, ti.license)
+      + `<h4>${esc(T("元にするモデルごとの条件"))}</h4><table><tr><th>${esc(T("元にするモデル"))}</th><th>${esc(T("商用"))}</th><th>${esc(T("ライセンス"))}</th><th>${esc(T("要点"))}</th></tr>`
+      + g.models.map((m) => `<tr><td><b>${esc(T(m.name))}</b></td><td><span class="cca-lic ${esc(m.commercial)}">${esc(T(BADGE[m.commercial] || ""))}</span></td><td>${esc(T(m.license))}</td><td>${esc(T(m.short))}${m.url ? ` <a href="${esc(m.url)}" target="_blank" rel="noopener noreferrer">${esc(T("ライセンスの本文"))}</a>` : ""}</td></tr>`).join("") + "</table>";
   }
   const rows = g.rows.filter((r) => !r.task || r.task === task);
   const groups = [];
@@ -193,13 +198,13 @@ function render() {
   for (const b of bd.querySelectorAll("[data-hf]")) {
     b.onclick = async () => {
       const r = g.rows[Number(b.dataset.hf)];
-      if (!confirm(T("{0} をダウンロードします。大きなファイルです(約 {1} GB)。空き容量を確かめてから始めてください。始めますか?", r.file, (r.size || 0).toFixed(1)))) return;
+      if (!await confirm(T("{0} をダウンロードします。大きなファイルです(約 {1} GB)。空き容量を確かめてから始めてください。始めますか?", r.file, (r.size || 0).toFixed(1)))) return;
       b.disabled = true; b.textContent = T("ダウンロード中…");
       try {
         await postJob("/cca_generator/hf_download", { choice: r.file }, { label: T("ダウンロードしています: {0}", r.file) });
         for (const t of Object.values(ctx.spec.types_info || {})) if (t.downloaded && r.file in t.downloaded) t.downloaded[r.file] = true;
         render();
-      } catch (e) { b.disabled = false; b.textContent = T("ダウンロードする"); alert(e.message); }
+      } catch (e) { b.disabled = false; b.textContent = T("ダウンロードする"); await alert(e.message); }
     };
   }
   for (const b of bd.querySelectorAll("[data-use]")) {

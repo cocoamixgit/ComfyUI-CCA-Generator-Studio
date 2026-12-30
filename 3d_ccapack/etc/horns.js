@@ -1,0 +1,1 @@
+export default ({ taperTube }) => ["horns", "head", "角", "head", "#3a3030", (k, d, m) => k.G(...[-1, 1].map((s) => { const p = d.hp(s * 35, 55, 0.95); return k.mesh(taperTube(k.THREE, [p, [p[0] + s * d.hb * 0.2, p[1] + d.hb * 0.25, p[2] - d.hb * 0.1], [p[0] + s * d.hb * 0.25, p[1] + d.hb * 0.5, p[2] - d.hb * 0.35]], d.hb * 0.09, d.hb * 0.01), m); }))];

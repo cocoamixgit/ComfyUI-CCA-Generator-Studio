@@ -67,7 +67,18 @@ def _cached(repo):
         return None
 
 
-def _fail(model_type, repo, err):
+def _busy(err):
+    """Hugging Face が混んでいて断られたか(時間をおけば通る)"""
+    code = getattr(getattr(err, "response", None), "status_code", 0) or 0
+    return code == 429 or 500 <= code < 600
+
+
+def _fail(model_type, repo, err, where=""):
+    if where or _busy(err):
+        return tr("[{model_type}] Hugging Face から {repo} をダウンロードできませんでした: {err}", model_type=model_type, repo=repo, err=f"{type(err).__name__}: {err}") + "\n" + (
+            tr("Hugging Face が混んでいて、断られました。何回かやり直しましたが、通りませんでした。少し時間をおいて、もう一度「ダウンロードする」を押してください(途中まで入ったファイルは続きから入ります)。") if _busy(err)
+            else tr("ネットにつながっているかを確かめて、もう一度「ダウンロードする」を押してください(途中まで入ったファイルは続きから入ります)。")) + (
+            tr("手で入れるときは、https://huggingface.co/{repo} からファイルを落として、{where} に入れます。", repo=repo, where=where) if where else "")
     return tr("[{model_type}] Hugging Face から {repo} をダウンロードできませんでした: {err}\n"
               "ネットにつながっているかを確かめて、もう一度生成してください(途中まで入ったファイルは続きから入ります)。"
               "手でダウンロードするときは「📋 モデルの選び方・ライセンス」の手順で models/sensenova に入れ、「Local | …」を選びます。",
@@ -97,7 +108,39 @@ def _stop_thread(t):
     t.join(3)
 
 
-def _download(model_type, repo, files, watch, **kw):
+def _direct(repo, name, dest, box):
+    """配布元から直接、少しずつ受け取って書き込む。書いた分がそのまま進み具合になり、止まったら続きからやり直す。
+    (hf_hub_download は、別の受け取り方(xet)に回されると、0% のまま動かなくなったり、進み具合が分からなかったりするため)"""
+    import requests
+    from huggingface_hub import hf_hub_url
+    from huggingface_hub.utils import build_hf_headers
+    out = Path(dest) / name
+    part = out.with_name(out.name + ".part")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    have = part.stat().st_size if part.is_file() else 0
+    head = {**build_hf_headers(), "Accept-Encoding": "identity", **({"Range": f"bytes={have}-"} if have else {})}
+    with requests.get(hf_hub_url(repo, name), headers=head, stream=True, timeout=(15, 30), allow_redirects=True) as res:
+        if have and res.status_code == 416:  # もう全部入っている・大きさが合わない: はじめからやり直す
+            part.unlink(missing_ok=True)
+        res.raise_for_status()
+        if have and res.status_code != 206:
+            have = 0
+        total = have + int(res.headers.get("Content-Length") or 0)
+        box["size"] = total
+        with open(part, "ab" if have else "wb") as f:
+            for chunk in res.iter_content(1 << 20):
+                if box.get("stop") or CANCEL.is_set():
+                    return None
+                f.write(chunk)
+                have += len(chunk)
+                box["got"] = have
+    if total and have != total:
+        raise OSError(f"{name}: {have} / {total}")
+    os.replace(part, out)
+    return str(out)
+
+
+def _download(model_type, repo, files, watch, where="", **kw):
     from huggingface_hub import hf_hub_download
     import comfy.model_management as mm
     total = sum(s for _, s in files) or 1
@@ -110,12 +153,12 @@ def _download(model_type, repo, files, watch, **kw):
             err = None
             for attempt in range(RETRIES):
                 try:
-                    box["path"] = hf_hub_download(repo, name, **kw)
+                    box["path"] = _direct(repo, name, kw["local_dir"], box) if kw.get("local_dir") else hf_hub_download(repo, name, **kw)
                     return
                 except BaseException as e:  # noqa: BLE001
                     err = e
                     if attempt + 1 < RETRIES and not box.get("stop"):
-                        time.sleep(min(30, 3 * (attempt + 1)))
+                        time.sleep(min(60, 10 * (attempt + 1)) if _busy(e) else min(30, 3 * (attempt + 1)))
             box["err"] = err
         t = threading.Thread(target=run, daemon=True)
         t.start()
@@ -126,6 +169,7 @@ def _download(model_type, repo, files, watch, **kw):
             try:
                 inc = sorted(Path(watch).rglob("*.incomplete"), key=lambda f: f.stat().st_mtime) if Path(watch).is_dir() else []
                 part = min(size, inc[-1].stat().st_size) if inc else 0
+                part = min(size, box["got"]) if "got" in box else part
             except OSError:
                 pass
             now = time.time()
@@ -142,17 +186,21 @@ def _download(model_type, repo, files, watch, **kw):
                 box["stop"] = True
                 raise
         if "err" in box:
-            raise ValueError(_fail(model_type, repo, box["err"])) from box["err"]
+            raise ValueError(_fail(model_type, repo, box["err"], where)) from box["err"]
         done += size
     _send({"repo": repo, "done": total, "total": total, "count": len(files), "finished": True})
 
 
 def _files_of(model_type, repo):
-    try:
-        from huggingface_hub import HfApi
-        info = HfApi().model_info(repo, files_metadata=True)
-    except Exception as e:  # noqa: BLE001
-        raise ValueError(_fail(model_type, repo, e)) from e
+    from huggingface_hub import HfApi
+    for attempt in range(4):
+        try:
+            info = HfApi().model_info(repo, files_metadata=True)
+            break
+        except Exception as e:  # noqa: BLE001
+            if attempt == 3 or not _busy(e):
+                raise ValueError(_fail(model_type, repo, e)) from e
+            time.sleep(5 * (attempt + 1))
     return [(s.rfilename, int(getattr(s, "size", 0) or 0)) for s in (info.siblings or []) if s.rfilename != ".gitattributes"]
 
 

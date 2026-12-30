@@ -1,0 +1,1 @@
+export default () => ["eyemask", "face", "アイマスク", "head", "#7a5aa8", (k, d, m) => { const g = new k.THREE.SphereGeometry(1, 32, 12, Math.PI / 2 - 0.9, 1.8, Math.PI / 2 - 0.65, 0.35); const o = k.mesh(g, m); o.scale.set(d.ha * 1.06, d.hb * 1.06, d.hd * 1.08); o.position.set(...d.hc); return o; }];

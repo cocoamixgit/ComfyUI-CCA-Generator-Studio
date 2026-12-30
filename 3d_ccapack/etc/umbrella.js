@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["umbrella", "hand", "傘", "hand*", "#3d7fd8", (k, d, m) => { const g = k.G(k.mesh(new k.THREE.ConeGeometry(d.H * 0.32, d.H * 0.12, 8, 1, true), m, 0, d.H * 0.52, 0), k.C(0.006, 0.006, d.H * 0.56, k.M("#444", "柄"), 0, d.H * 0.24, 0, 8)); return inHand(k, d, g, "y"); }, { lr: 1 }];

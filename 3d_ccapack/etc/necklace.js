@@ -1,0 +1,1 @@
+export default () => ["necklace", "neck", "ネックレス", "chest", "#e6c34d", (k, d, m) => { const t = k.Tor(d.neR * 1.6, 0.0025, m, 0, d.chest * 0.92, 0.01 * d.u, Math.PI / 2 - 0.5); t.scale.set(1, 1.2, 1); return k.G(t, k.S(d.neR * 0.18, m, 0, d.chest * 0.82, d.chD * 0.75)); }, { metal: 1 }];

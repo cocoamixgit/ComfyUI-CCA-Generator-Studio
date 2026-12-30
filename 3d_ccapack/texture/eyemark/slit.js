@@ -1,0 +1,1 @@
+export default { id: "slit", name: "縦長", color: "#1b2350", draw: (g, cx, cy, R) => { const w = R * 0.17, h = R * 0.62; g.moveTo(cx, cy - h); g.bezierCurveTo(cx + w * 1.25, cy - h * 0.35, cx + w * 1.25, cy + h * 0.35, cx, cy + h); g.bezierCurveTo(cx - w * 1.25, cy + h * 0.35, cx - w * 1.25, cy - h * 0.35, cx, cy - h); } };

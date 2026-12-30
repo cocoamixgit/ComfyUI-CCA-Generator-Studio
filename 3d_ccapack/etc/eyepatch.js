@@ -1,0 +1,1 @@
+export default () => ["eyepatch", "face", "眼帯", "head", "#1d1d1d", (k, d, m) => { const e = d.hp(19, -5, 1.04); const p = k.S(d.hb * 0.2, m, e[0], e[1], e[2], 1, 0.9, 0.25); const r = k.Tor(1, 0.012, m, d.hc[0], d.hc[1] + d.hb * 0.1, d.hc[2], Math.PI / 2 - 0.3); r.scale.set(d.ha * 1.03, d.hd * 1.03, 1); return k.G(p, r); }];

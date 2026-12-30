@@ -1,0 +1,1 @@
+export default () => ["watch", "hand", "腕時計", "fore*", "#3a3a3a", (k, d, m) => k.G(k.C(d.fa1 * 1.25, d.fa1 * 1.25, d.fa * 0.08, m, d.fa * 0.88, 0, 0, 20, 0, 0, Math.PI / 2), k.C(d.fa1 * 0.7, d.fa1 * 0.7, d.fa1 * 0.3, k.M("#f4f4f4", "文字盤"), d.fa * 0.88, d.fa1 * 1.05, 0, 20)), { lr: 1 }];

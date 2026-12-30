@@ -1,0 +1,1 @@
+export default ({ bowShape }) => ["chestribbon", "body", "胸のリボン", "chest", "#c0392b", (k, d, m) => { const b = bowShape(k, m, d.neR * 0.9); b.position.set(0, d.chest * 0.75, d.chD * 1.05); return b; }];

@@ -6,7 +6,7 @@ const CSS = `
 #cca-firstrun{position:fixed;inset:0;z-index:1100;background:#000a;display:flex;align-items:center;justify-content:center;font:14px/1.6 system-ui,sans-serif;color:#e4e7eb}
 #cca-firstrun .bx{background:#1a1e25;border:1px solid #303744;border-radius:10px;width:min(560px,calc(100vw - 32px));max-height:calc(100vh - 40px);overflow:auto;padding:16px 18px;box-sizing:border-box}
 #cca-firstrun h3{margin:0 0 6px;font-size:17px}
-#cca-firstrun .note{font-size:12px;color:#959eab;margin:0 0 4px}
+#cca-firstrun .note{font-size:12px;color:inherit;margin:0 0 4px}
 #cca-firstrun .sec{border:1px solid var(--border,#303744);border-radius:10px;padding:10px 12px;margin:10px 0;background:var(--sec-a,#171b21)}
 #cca-firstrun .prefs{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px 12px;align-items:center}
 #cca-firstrun select{background:#12151a;color:#e4e7eb;border:1px solid #303744;border-radius:6px;padding:4px 8px;min-width:0;width:100%;box-sizing:border-box}
@@ -30,7 +30,7 @@ export async function firstRun(c) {
   const opts = (list, cur) => list.map(([v, l]) => `<option value="${esc(v)}" ${v === cur ? "selected" : ""}>${esc(l)}</option>`).join("");
   const paint = () => {
     ui.innerHTML = `<div class="bx">
-      <h3>${esc(T("初回設定"))} <small style="font-weight:400;color:#959eab">v${esc(info.version)}</small></h3>
+      <h3>${esc(T("初回設定"))} <small style="font-weight:400;color:inherit">v${esc(info.version)}</small></h3>
       <div class="note">${esc(T("言語・レイアウト・テーマを選んでください。あとから「⚙ 設定」と、項目の並べ替えで変えられます。"))}</div>
       ${info.debug ? `<div class="note">${esc(T("デバッグモードです(debug ファイルがあります)。初回設定を毎回表示します。"))}</div>` : ""}
       <div class="sec"><div class="prefs">

@@ -1,0 +1,1 @@
+export default ({ segGeo }) => ["legwarmer", "leg", "レッグウォーマー", "shin*", "#e8dccb", (k, d, m) => k.mesh(segGeo(k.THREE, { dir: "-y", y0: 0, len: d.shin, ctrl: [[0, d.th1 * 0.97, d.th1], [0.3, d.sh0, d.sh0 * 1.05, -0.03 * d.u], [1, d.sh1, d.sh1 * 1.05, 0]] }, { inf: 0.05 * d.u, t0: 0.4, t1: 1, caps: false, wave: (a) => 1 + 0.04 * Math.sin(a * 14) }), m), { lr: 1 }];

@@ -1,4 +1,5 @@
 import "./cca_dbg.js";
+import "./cca_keepscroll.js";
 import { T } from "./cca_i18n.js";
 import { api } from "../../scripts/api.js";
 import { hoverPreview, hoverText, hidePreview, mediaKind } from "./cca_hoverpv.js";
@@ -164,30 +165,40 @@ export function mapCss(text, th = cur) {
 const lumOf3 = ([r, g, b]) => { const f = (v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }; return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b); };
 const ratioOf = (a, b) => { const x = lumOf3(a), y = lumOf3(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const TEXT_DECL = /(^|[{;\s])(color\s*:\s*)([^;}]+)/g;
+const bgColorOf = (t) => { const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+))?/i.exec(t); return m ? [+m[1], +m[2], +m[3], m[4] == null ? 255 : +m[4] * 255] : hex(t); };
+const BG_DECL = /(?:^|[;\s{])background(?:-color)?\s*:\s*([^;}]+)/i;
 function fixTextColors(text, th) {
   if (th.textContrast === false) return text;
-  const ground = hex(th.vars?.["--card"] || th.bg), fg = hex(th.fg);
-  if (!ground || !fg) return text;
-  return text.replace(TEXT_DECL, (all, pre, prop, val) => pre + prop + val.replace(COLOR, (m, p2, tok) => {
-    const c = hex(tok);
-    if (!c) return m;
-    const a = (c[3] ?? 255) / 255;
-    const eff = (x) => [0, 1, 2].map((i) => x[i] * a + ground[i] * (1 - a));
-    const r0 = ratioOf(eff(c), ground);
-    if (r0 >= 4.5 || r0 < 1.6) return m;
-    for (let t = 0.1; t <= 1.001; t += 0.1) {
-      const n = [0, 1, 2].map((i) => Math.round(c[i] + (fg[i] - c[i]) * t));
-      if (ratioOf(eff(n), ground) >= 4.5 || t > 0.95) return p2 + fmt([...n, c[3] ?? 255], 1);
-    }
-    return m;
-  }));
+  const card = hex(th.vars?.["--card"] || th.bg), fg = hex(th.fg);
+  if (!card || !fg) return text;
+  // each rule is checked against its own background when it paints one (a light label on a dark chip stays light);
+  // otherwise against the card color
+  return text.replace(/([^{}]*)\{([^{}]*)\}/g, (rule, sel, body) => {
+    let ground = card, own = false;
+    const bm = BG_DECL.exec(body), tk = bm && /#[0-9a-f]{3,8}\b|rgba?\([^)]*\)/i.exec(bm[1]), bc = tk && bgColorOf(tk[0]);
+    if (bc) { const ba = (bc[3] ?? 255) / 255; if (ba >= 0.5) own = true, ground = [0, 1, 2].map((i) => bc[i] * ba + card[i] * (1 - ba)); }
+    const target = ratioOf(fg, ground) >= 4.5 ? fg : lumOf3(ground) < 0.18 ? [255, 255, 255] : [0, 0, 0];
+    return sel + "{" + body.replace(TEXT_DECL, (all, pre, prop, val) => pre + prop + val.replace(COLOR, (m, p2, tok) => {
+      const c = bgColorOf(tok);  // a color already mapped by the theme can be rgba()
+      if (!c || c.some((v) => !Number.isFinite(v))) return m;
+      const a = (c[3] ?? 255) / 255;
+      const eff = (x) => [0, 1, 2].map((i) => x[i] * a + ground[i] * (1 - a));
+      const r0 = ratioOf(eff(c), ground);
+      if (r0 >= 4.5 || (r0 < 1.6 && !own)) return m;  // on its own background, even a nearly invisible text is fixed
+      for (let t = 0.1; t <= 1.001; t += 0.1) {
+        const n = [0, 1, 2].map((i) => Math.round(c[i] + (target[i] - c[i]) * t));
+        if (ratioOf(eff(n), ground) >= 4.5 || t > 0.95) return p2 + fmt([...n, c[3] ?? 255], 1);
+      }
+      return m;
+    })) + "}";
+  });
 }
 
-const ROOT = '#cca-ui, #cca-vedit, #cca-imged, [id^="cca-"], [class^="cca-"], [class*=" cca-"]';
+const ROOT = '#cca-ui, #cca-vedit, #cca-imged, #cca-3d, [id^="cca-"], [class^="cca-"], [class*=" cca-"]';
 const SKIP = '.stage, [data-c="stage"], [data-no-theme]';
 const styleOrig = new WeakMap(), attrRec = new WeakMap();
 function doStyle(st) {
-  if (st.id === "cca-theme-deco" || st.id === "cca-disabled-check" || st.id === "cca-theme-font") return;
+  if (st.id === "cca-theme-deco" || st.id === "cca-disabled-check" || st.id === "cca-theme-font" || st.id === "cca-word-paper") return;
   if (!styleOrig.has(st)) { if (!/#cca-|\.cca-/.test(st.textContent)) return; styleOrig.set(st, st.textContent); }
   const want = withFont(mapCss(styleOrig.get(st)));
   if (st.textContent !== want) { st.__ccaSet = want; st.textContent = want; }
@@ -324,7 +335,7 @@ function initCustomSelects() {
       }
       .cca-select-menu.fontpv { max-height: min(460px, 70vh); }
       .cca-select-menu.fontpv .cca-select-option { display: block; }
-      .cca-select-fname { display: block; font-size: 11px; opacity: .75; line-height: 1.3; }
+      .cca-select-fname { display: block; font-size: 11px; line-height: 1.3; }
       .cca-select-fsample { display: block; font-size: 21px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .cca-select-menu {
         position: fixed;
@@ -584,7 +595,7 @@ function initCustomSelects() {
           select.dispatchEvent(new Event("change", { bubbles: true }));
           sync();
           close();
-          button.focus();
+          button.focus({ preventScroll: true });
         });
 
         menu.appendChild(item);
@@ -678,7 +689,7 @@ function initCustomSelects() {
       }
 
       const selected = menu.querySelector('[aria-selected="true"]');
-      selected?.scrollIntoView({ block: "nearest" });
+      if (selected) menu.scrollTop = Math.max(0, selected.offsetTop + selected.offsetHeight - menu.clientHeight + 4);
     }
 
     button.setAttribute("aria-haspopup", "listbox");
@@ -719,7 +730,7 @@ function initCustomSelects() {
 
       if (event.key === "Escape") {
         close();
-        button.focus();
+        button.focus({ preventScroll: true });
       } else if (event.key === "ArrowDown" || event.key === "ArrowUp") {
         event.preventDefault();
         const next = event.key === "ArrowDown"
@@ -873,7 +884,7 @@ export function prepTheme(t) {
     const B = hex(th.bg), F = hex(th.fg), mx = (t) => hex8(B.map((v, i) => v + (F[i] - v) * t)), lt = lumOf3(B) > 0.35;
     const ac = hex(th.accent), onAc = ratioOf(F, ac) >= ratioOf(B, ac) ? th.fg : th.bg;
     th.vars = {
-      "--bg": th.bg, "--panel": mx(0.03), "--card": mx(0.06), "--card2": mx(0.12), "--text": th.fg, "--muted": mx(0.7),
+      "--bg": th.bg, "--panel": mx(0.03), "--card": mx(0.06), "--card2": mx(0.12), "--text": th.fg, "--muted": th.fg,
       "--border": `rgba(${F[0]}, ${F[1]}, ${F[2]}, 0.22)`, "--accent": th.accent, "--accent2": th.accent2, "--accent-fg": onAc,
       "--danger": lt ? "#b3261e" : "#ff6b6b", "--warn": lt ? "#8a6a1c" : "#ffd166", "--ok": lt ? "#2e7d32" : "#5fd38d",
       ...(th.vars && typeof th.vars === "object" ? th.vars : {}),
@@ -999,16 +1010,16 @@ function nineVars(name, back, defAngle, defStops) {
 }
 const gradOf = (name) => `linear-gradient(var(--${name}-angle), ${STOPS9.map((q, i) => `var(--${name}-g${i + 1}) ${q}%`).join(", ")})`;
 const pxOf = (v) => (typeof v === "number" ? `${v}px` : String(v));
-const LOOK_ROOTS = "#cca-ui,#cca-vedit,#cca-imged,#cca-setio,#cca-site,#cca-firstrun,#cca-mask,#cca-comp,#cca-story,#cca-ms,#cca-pnginfo,#cca-layout,#cca-gal,#cca-hbox,#cca-wm,#cca-dirs,#cca-mediadirs,#cca-guide,#cca-addon,#cca-mg,#cca-gfont,#cca-vpick,#cca-pdfpick,#cca-pop,.cca-askclose,#cca-viewer,#cca-vw-dlg,#cca-vw-pop,#cca-vw-full,#cca-vw-toast";
+const LOOK_ROOTS = "#cca-ui,#cca-vedit,#cca-imged,#cca-3d,#cca-setio,#cca-site,#cca-firstrun,#cca-mask,#cca-comp,#cca-story,#cca-ms,#cca-pnginfo,#cca-layout,#cca-gal,#cca-hbox,#cca-wm,#cca-dirs,#cca-mediadirs,#cca-guide,#cca-addon,#cca-mg,#cca-gfont,#cca-vpick,#cca-pdfpick,#cca-pop,.cca-askclose,#cca-viewer,#cca-vw-dlg,#cca-vw-pop,#cca-vw-full,#cca-vw-toast";
 const LOOK_SEL = {
   modal: "#cca-comp .box, #cca-story .box, #cca-ms .box, #cca-gal .win, #cca-hbox .hb, #cca-layout .win, #cca-mg .win, #cca-pnginfo .box, #cca-setio .bx, #cca-site .bx, .cca-askclose > div, #cca-guide .box, #cca-addon .box, #cca-dirs .box, #cca-mediadirs .box, #cca-pop, #cca-gfont .pb, #cca-vpick .pb, #cca-pdfpick .pb, #cca-wm .wb, #cca-mask .mb",
   inner: "#cca-ui .card .card, #cca-ui .sizebox, #cca-ui .slot, #cca-ui .drop, #cca-ui .viewer, #cca-ui .audiohelp, #cca-ui .layoutrow, #cca-ui .help, .cca-help, #cca-ui .info .txt, #cca-ui .tilebox, #cca-ui .tprev, #cca-ui .foldbox, #cca-ui .wced, #cca-ui .editinfo, #cca-layout .row, #cca-layout .bx .h, #cca-mg .licbox, #cca-vedit .kfrow, #cca-imged .guide .lead, #cca-setio .msg, #cca-comp .guide",
-  editor: "#cca-imged > .box, #cca-vedit > .box",
-  item: "#cca-gal .it, #cca-hbox .it, #cca-hbox .th, #cca-wm .it, #cca-wm .it .th, #cca-imged .ly, #cca-ui .hist .t, #cca-ui .words .chip",
+  editor: "#cca-imged > .box, #cca-vedit > .box, #cca-3d > .box",
+  item: "#cca-gal .it, #cca-hbox .it, #cca-hbox .th, #cca-wm .it, #cca-wm .it .th, #cca-imged .ly, #cca-3d .ly, #cca-ui .hist .t, #cca-ui .words .chip",
   input: `:is(${LOOK_ROOTS}) :is(input:not([type=checkbox]):not([type=radio]):not([type=range]):not([type=color]), textarea, select), .cca-select-button`,
 };
 const LOOK_SUB = {
-  notice: { error: "#cca-toast .t.error, #cca-ui .inl-msg.error, #cca-ui .err", info: "#cca-toast .t.info, #cca-ui .inl-msg.info", warn: "#cca-ui .warn, #cca-vedit .warn" },
+  notice: { error: "#cca-toast .t.error, #cca-ui .inl-msg.error, #cca-ui .err", info: "#cca-toast .t.info, #cca-ui .inl-msg.info", warn: "#cca-toast .t.warn, #cca-ui .warn, #cca-vedit .warn" },
   license: { ok: ".cca-lic.ok.ok", cond: ".cca-lic.cond.cond", out: ".cca-lic.out.out", no: ".cca-lic.no.no", unknown: ".cca-lic.unknown.unknown" },
   clip: { clip: "#cca-vedit .blk.clip.clip", video: "#cca-vedit .blk.video.video", image: "#cca-vedit .blk.image.image", text: "#cca-vedit .blk.text.text", shape: "#cca-vedit .blk.shape.shape", mosaic: "#cca-vedit .blk.mosaic.mosaic", audio: "#cca-vedit .blk.audio.audio", selected: "#cca-vedit .blk.sel.sel.sel" },
 };
@@ -1026,15 +1037,15 @@ function lookPartsCss(sel, cfg, name, weak) {
 }
 function lookOverlayCss(o) {
   if (!o) return "";
-  const E = ":is(#cca-imged,#cca-vedit)", out = [];
+  const E = ":is(#cca-imged,#cca-vedit,#cca-3d)", out = [];
   const vars = Object.entries(o).filter(([, v]) => typeof v === "string" && v).map(([k, v]) => `--ov-${k}:${v}`);
   if (vars.length) out.push(`${E}{${vars.join(";")}}`);
   if (o.frame) out.push(`${E} .bb{border-color:${o.frame} !important}`);
-  if (o.handleBg) out.push(`${E} .bb-h,#cca-vedit .ov .rz,#cca-vedit .win .rz,#cca-vedit .crop .h{background:${o.handleBg} !important}`);
-  if (o.handleBorder) out.push(`${E} .bb-h,#cca-vedit .ov .rz,#cca-vedit .win .rz,#cca-vedit .crop .h{border-color:${o.handleBorder} !important}`);
-  if (o.crop) out.push(`#cca-imged .cbox .bb,#cca-imged .cbox .bb-h,#cca-imged .lcbox .bb,#cca-imged .lcbox .bb-h,#cca-vedit .crop{border-color:${o.crop} !important}`);
+  if (o.handleBg) out.push(`${E} .bb-h,#cca-vedit .ov .rz,#cca-vedit .win .rz{background:${o.handleBg} !important}`);
+  if (o.handleBorder) out.push(`${E} .bb-h,#cca-vedit .ov .rz,#cca-vedit .win .rz{border-color:${o.handleBorder} !important}`);
+  if (o.crop) out.push(`#cca-imged .cbox .bb,#cca-imged .cbox .bb-h,#cca-imged .lcbox .bb,#cca-imged .lcbox .bb-h{border-color:${o.crop} !important}`);
   if (o.dim) out.push(`#cca-imged .cbox,#cca-vedit .crop{box-shadow:0 0 0 9999px ${o.dim} !important}`);
-  out.push(`${E} .cdim{background:${o.chipBg || "#000000cc"} !important;color:${o.chipText || "#ffd24d"} !important}`);
+  out.push(`${E} :is(.cdim,.vp .frame span,.vp .vhint){background:${o.chipBg || "#000000cc"} !important;color:${o.chipText || "#ffd24d"} !important}`);
   if (o.guide) out.push(`#cca-vedit .dmark .v,#cca-vedit .dmark .h{background:${o.guide} !important}\n#cca-vedit .dmark .lb{border-color:${o.guide} !important}`);
   return out.join("\n");
 }
@@ -1086,7 +1097,7 @@ function decoCss(th) {
   const btnShape = (lk.button?.radius != null ? `;border-radius:${pxOf(lk.button.radius)}` : "") + (lk.button?.borderColor ? `;border-color:${lk.button.borderColor} !important` : "");
   const goBack = lk.go?.back || btnDef ? `${nineVars("go", lk.go?.back, btnDef?.angle || "180deg", btnDef?.stops || [[0, "transparent"], [100, "transparent"]])};background-image:${gradOf("go")} !important;` : "";
   const goShape = (lk.go?.radius != null ? `border-radius:${pxOf(lk.go.radius)} !important;` : "") + (lk.go?.borderColor ? `border-color:${lk.go.borderColor} !important;` : "");
-  const blkAllCss = lk.block?.back || blkShape ? `:where(#cca-ui .area > [data-sec], #cca-imged [data-sec], #cca-vedit [data-sec], #cca-setio [data-sec], #cca-site [data-sec], #cca-mask [data-sec], #cca-comp section, #cca-story section, #cca-ms section, #cca-imged section, #cca-vedit section, #cca-pnginfo section, #cca-setio .sec, #cca-site .sec){--sec-tint:transparent;--sec-accent:var(--accent);--sec-border:var(--border)${lk.block?.back ? `;${blkVars};background:${gradOf("blk")} !important` : ""}${blkShape}}` : "";
+  const blkAllCss = lk.block?.back || blkShape ? `:where(#cca-ui .area > [data-sec], #cca-imged [data-sec], #cca-vedit [data-sec], #cca-3d [data-sec], #cca-setio [data-sec], #cca-site [data-sec], #cca-mask [data-sec], #cca-comp section, #cca-story section, #cca-ms section, #cca-imged section, #cca-vedit section, #cca-3d section, #cca-pnginfo section, #cca-setio .sec, #cca-site .sec){--sec-tint:transparent;--sec-accent:var(--accent);--sec-border:var(--border)${lk.block?.back ? `;${blkVars};background:${gradOf("blk")} !important` : ""}${blkShape}}` : "";
   const ROOTS = `:is(${LOOK_ROOTS})`;
   const snapOn = [["bg", "background-color"], ["fg", "color"], ["border", "border-color"]]
     .filter(([k]) => th.snapOn?.[k] != null)
@@ -1106,23 +1117,24 @@ function decoCss(th) {
   const secCss = [
     th.sections ? `:where(#cca-ui .area > [data-sec]){--sec-accent:var(--accent);--sec-tint:color-mix(in srgb,var(--accent) 22%,transparent);--sec-border:color-mix(in srgb,var(--accent) 46%,transparent)}\n`
       + secRule(":where(#cca-ui .area > [data-sec])", null) : "",
-    ...Object.entries(th.sections || {}).map(([sec, cfg]) => secRule(`:is(#cca-ui [data-sec="${sec}"], #cca-imged [data-sec="${sec}"], #cca-vedit [data-sec="${sec}"], #cca-setio [data-sec="${sec}"], #cca-mask [data-sec="${sec}"])`, cfg)),
+    ...Object.entries(th.sections || {}).map(([sec, cfg]) => secRule(`:is(#cca-ui [data-sec="${sec}"], #cca-imged [data-sec="${sec}"], #cca-vedit [data-sec="${sec}"], #cca-3d [data-sec="${sec}"], #cca-setio [data-sec="${sec}"], #cca-mask [data-sec="${sec}"])`, cfg)),
   ].filter(Boolean).join("\n");
   const textCss = [
-    `:is(${LOOK_ROOTS}){color:var(--text)}`,
+    `html :is(${LOOK_ROOTS}){color:var(--text)}`,
     th.link ? `:is(${LOOK_ROOTS}) a[href],:is(${LOOK_ROOTS}) a[href]:visited,#cca-ui .brand b{color:${th.link} !important}` : "",
     th._accentFg ? `:is(#cca-imged,#cca-vedit) .bb-rot{color:${th._accentFg} !important}` : "",
-    `:is(${LOOK_ROOTS}) :is(summary,.sec-head,h1,h2,h3,h4,b,strong){color:var(--text)}`,
+    `html :is(${LOOK_ROOTS}) :is(summary,.sec-head,h1,h2,h3,h4,b,strong){color:var(--text)}`,
     `:is(${LOOK_ROOTS}) :is(.note,.hint,.help,.sub,.muted,.desc,.tip,small,label){color:var(--muted) !important}`,
-    `:is(#cca-ui,#cca-vedit,#cca-imged) .note{background:transparent !important;border:none !important;box-shadow:none !important}`,
+    `:is(${LOOK_ROOTS}) label:is(.rg,.ck,.fl,.l,.row){color:var(--text) !important}`, // 設定の項目の名前は、説明の薄い色にしない
+    `:is(#cca-ui,#cca-vedit,#cca-imged,#cca-3d) .note{background:transparent !important;border:none !important;box-shadow:none !important}`,
     `:is(${LOOK_ROOTS}) :is(input,textarea,select){color:var(--text) !important}`,
     `:is(${LOOK_ROOTS}) select option:hover{background:var(--hover, revert) !important;color:var(--text) !important}`,
     `:is(${LOOK_ROOTS}) select option:checked{background:var(--checked, revert) !important;color:var(--text) !important}`,
     `:is(${LOOK_ROOTS}) button.pri,:is(${LOOK_ROOTS}) .seg button.on,:is(${LOOK_ROOTS}) .tabs button.on,#cca-hbox .bd.m,#cca-hbox .bd.c{background-color:var(--accent) !important;color:var(--accent-fg) !important;border-color:var(--accent) !important}`
   ].join("\n");
   return `${varLines ? `${LOOK_ROOTS},#cca-zoom{${varLines}}\n` : ""}#cca-ui{${nineVars("pnl", lk.panel?.back, "170deg", [[0, g0], [100, g1]])};background-image:${gradOf("pnl")}
-#cca-imged > .box, #cca-vedit > .box, ${LOOK_SEL.modal}{${nineVars("mdl", null, "170deg", [[0, "var(--bg)"], [100, "var(--panel, var(--bg))"]])};background-image:${gradOf("mdl")} !important} !important}
-#cca-ui .card, #cca-vedit .card, #cca-imged .card, #cca-comp .card, #cca-story .card, #cca-ms .card, #cca-pnginfo .card{background-color:color-mix(in srgb, var(--card) ${cardPct}%, transparent);box-shadow:${deco.cardShadow}}
+#cca-imged > .box, #cca-vedit > .box, #cca-3d > .box, ${LOOK_SEL.modal}{${nineVars("mdl", null, "170deg", [[0, "var(--bg)"], [100, "var(--panel, var(--bg))"]])};background-image:${gradOf("mdl")} !important} !important}
+#cca-ui .card, #cca-vedit .card, #cca-imged .card, #cca-3d .card, #cca-comp .card, #cca-story .card, #cca-ms .card, #cca-pnginfo .card{background-color:color-mix(in srgb, var(--card) ${cardPct}%, transparent);box-shadow:${deco.cardShadow}}
 ${B}{${btnBack};box-shadow:${deco.btnShadow}${btnShape}}
 ${B}:hover{filter:brightness(1.06)}
 ${B}:active{box-shadow:${deco.btnActiveShadow}}
@@ -1146,8 +1158,9 @@ function tuneCss(th) {
   const rules = [
     [sel([":is(.note,.hint,.help,.sub,.muted,.desc,.tip,small,label)"]), { opacity: op }],
     [sel([":is(.sec-head,summary,h4)"]), { opacity: op, "font-weight": t.headWeight }],
+    [sel(["label.rg", "label.ck", "label.row"]), { color: t.labelColor, opacity: op }],
     [sel(["label.l", "label.l span", "label.fl", "summary span"]), { color: t.labelColor, opacity: op, "font-weight": t.labelWeight }],
-    [sel(["div.note", "div.ibox", "div.hint", "div.help", "div.sub", "div.desc", "div.tip", "p"]), { color: t.descColor, opacity: op, "font-weight": t.descWeight }],
+    [sel(["div.note", "div.ibox", "div.hint", "div.help", "div.sub", "div.desc", "div.tip", "p:not(.wpage *)"]), { color: t.descColor, opacity: op, "font-weight": t.descWeight }],
     [sel(["button.ib.ib.ib", "button.ib.ib.ib:hover", "button.ib.ib.ib.on"]), { width: "22px", "min-width": "22px", "max-width": "22px", height: "22px", "min-height": "22px", "box-sizing": "border-box", "aspect-ratio": "1 / 1", flex: "none", "border-radius": "999px", padding: "0", color: t.infoFg, "background-color": t.infoBg, "background-image": t.infoBg ? "none" : null, "border-color": t.infoBorder, "text-shadow": t.infoBg ? "none" : null, "font-weight": t.infoBg ? 700 : null }],
     ...Object.entries(t.groupFix || {}).flatMap(([g, v]) => [
       [sel([`.ly.grp[style*="--g:${g}"]`]), { "--g": v.hue }],

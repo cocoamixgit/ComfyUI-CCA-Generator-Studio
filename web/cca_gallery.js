@@ -46,7 +46,7 @@ function css() {
 #cca-gal .cap{font-size:12px;color:#b8c0cc;padding:4px 8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #cca-gal .zoom{position:absolute;right:6px;top:6px;padding:2px 8px;display:none;z-index:1}
 #cca-gal .it:hover .zoom{display:block}
-#cca-gal .none{color:#959eab;padding:20px}
+#cca-gal .none{color:inherit;padding:20px}
 #cca-gal .ph{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;width:100%;height:100%;color:#b8c0cc;font-size:28px;font-weight:700}
 #cca-gal .ph span{font-size:12px;font-weight:400;max-width:90%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .cca-vthumb{position:relative;width:100%;height:100%}
@@ -235,9 +235,9 @@ export function openGallery(items, opts = {}) {
     gal = document.createElement("div");
     gal.id = "cca-gal";
     gal.tabIndex = -1;
-    gal.innerHTML = `<div class="win"><div class="hd"><b>ギャラリー</b><span class="cnt" style="color:#959eab"></span>
+    gal.innerHTML = `<div class="win"><div class="hd"><b>ギャラリー</b><span class="cnt" style="color:inherit"></span>
       <select class="flt"><option value="all">すべて</option><option value="image">画像だけ</option><option value="video">動画だけ</option></select>
-      <span class="sp"></span><span style="color:#959eab;font-size:13px">押すとパネルに表示 / 🔍 で拡大表示</span><button class="cl">閉じる</button></div><div class="grid"></div></div>`;
+      <span class="sp"></span><span style="color:inherit;font-size:13px">押すとパネルに表示 / 🔍 で拡大表示</span><button class="cl">閉じる</button></div><div class="grid"></div></div>`;
     document.body.appendChild(gal);
     gal.addEventListener("click", (e) => { if (e.target === gal) closeGallery(); });
     gal.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") closeGallery(); });

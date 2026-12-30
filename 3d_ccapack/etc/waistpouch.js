@@ -1,0 +1,1 @@
+export default ({ ring }) => ["waistpouch", "body", "ウエストポーチ", "hips", "#2f2f2f", (k, d, m) => k.G(ring(k, d, m, 1, 0.02, d.pel * 0.4, Math.PI / 2, d.waW * 1.12, d.waD * 1.12), k.S(d.u * 0.35, m, d.waW * 0.4, d.pel * 0.3, d.waD * 1.15, 1.3, 0.8, 0.6))];

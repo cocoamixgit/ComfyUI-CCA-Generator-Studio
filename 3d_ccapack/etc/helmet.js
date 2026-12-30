@@ -1,0 +1,1 @@
+export default () => ["helmet", "head", "ヘルメット", "head", "#e8e8e8", (k, d, m) => { const c = k.mesh(new k.THREE.SphereGeometry(1, 32, 20, 0, Math.PI * 2, 0, Math.PI * 0.58), m); c.scale.set(d.ha * 1.18, d.hb * 1.15, d.hd * 1.18); c.position.set(...d.hc); return c; }];

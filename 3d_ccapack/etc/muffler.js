@@ -1,0 +1,1 @@
+export default ({ ring }) => ["muffler", "neck", "マフラー", "neck", "#b3343f", (k, d, m) => k.G(ring(k, d, m, d.neR * 1.3, d.neR * 0.45, d.neck * 0.25), k.B(d.neR * 1.0, d.chest * 0.7, d.neR * 0.3, m, d.neR * 0.6, -d.chest * 0.3, d.neR * 1.4, 0.1))];

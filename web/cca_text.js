@@ -102,7 +102,7 @@ export function pickColor(area, sample, put) {
   const N = 11, Z = 9;
   const box = document.createElement("div");
   box.className = "cca-pickpv";
-  box.innerHTML = `<canvas width="${N * Z}" height="${N * Z}"></canvas><div class="pv"><i></i><span></span></div>`;
+  box.innerHTML = `<canvas width="${N * Z}" height="${N * Z}"></canvas><div class="pv"><i data-no-theme></i><span></span></div>`;
   Object.assign(box.style, { position: "fixed", zIndex: 2147483600, pointerEvents: "none", display: "none", background: "#1a1e25", border: "1px solid #556", borderRadius: "8px",
     padding: "5px", boxShadow: "0 4px 14px rgba(0,0,0,.5)", font: "12px/1.4 ui-monospace,Consolas,monospace", color: "#e4e7eb" });
   const cv = box.querySelector("canvas"), g = cv.getContext("2d");
@@ -112,7 +112,9 @@ export function pickColor(area, sample, put) {
   Object.assign(sw.style, { width: "22px", height: "16px", border: "1px solid #fff", borderRadius: "3px", display: "inline-block" });
   document.body.appendChild(box);
   area.classList.add("cca-picking");
-  let cur = null;
+  let cur = null, touch = null;
+  const ta = area.style.touchAction;
+  area.style.touchAction = "none";
   const show = (e) => {
     const r = area.getBoundingClientRect();
     const inside = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
@@ -133,6 +135,13 @@ export function pickColor(area, sample, put) {
     sw.style.background = cur; tx.textContent = cur;
     box.style.display = "block";
     const bw = box.offsetWidth, bh = box.offsetHeight;
+    if (touch != null) {
+      // finger: the preview stays at the top left (top right while the finger is there)
+      const under = e.clientX < r.left + bw + 40 && e.clientY < r.top + bh + 40;
+      box.style.left = `${under ? r.right - bw - 8 : r.left + 8}px`;
+      box.style.top = `${r.top + 8}px`;
+      return;
+    }
     box.style.left = `${e.clientX + 18 + bw > innerWidth ? e.clientX - 18 - bw : e.clientX + 18}px`;
     box.style.top = `${e.clientY + 18 + bh > innerHeight ? e.clientY - 18 - bh : e.clientY + 18}px`;
   };
@@ -140,12 +149,24 @@ export function pickColor(area, sample, put) {
     e.preventDefault(); e.stopPropagation(); e.stopImmediatePropagation();
     const r = area.getBoundingClientRect();
     const inside = e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+    if (inside && e.pointerType === "touch") { if (touch == null) { touch = e.pointerId; show(e); } return; }
     if (inside) { show(e); if (cur) put(cur); }
     end();
   };
+  const move = (e) => { if (touch == null || e.pointerId === touch) show(e); };
+  // finger: the color is taken when the finger leaves the screen
+  const up = (e) => {
+    if (touch == null || e.pointerId !== touch) return;
+    e.preventDefault(); e.stopPropagation();
+    if (e.type === "pointerup" && cur) { const c = cur; end(); put(c); return; }
+    touch = null; cur = null; box.style.display = "none";
+  };
   const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); end(); } };
   const end = () => {
-    window.removeEventListener("pointermove", show, true);
+    window.removeEventListener("pointermove", move, true);
+    window.removeEventListener("pointerup", up, true);
+    window.removeEventListener("pointercancel", up, true);
+    area.style.touchAction = ta;
     window.removeEventListener("pointerdown", down, true);
     window.removeEventListener("keydown", key, true);
     area.classList.remove("cca-picking");
@@ -155,10 +176,13 @@ export function pickColor(area, sample, put) {
   pickEnd = end;
   setTimeout(() => {
     if (pickEnd !== end) return;
-    window.addEventListener("pointermove", show, true);
+    window.addEventListener("pointermove", move, true);
+    window.addEventListener("pointerup", up, true);
+    window.addEventListener("pointercancel", up, true);
     window.addEventListener("pointerdown", down, true);
     window.addEventListener("keydown", key, true);
   }, 0);
+  return end;
 }
 
 const WRAP_TOKEN = /[ \t]+|[A-Za-z0-9'’\-.,:;!?%&@#/_()[\]]+|./gsu;
@@ -203,7 +227,8 @@ export function textLayout(g, o, px, font, wrapW = 0) {
   const gap = sw > 0 ? Math.round(clamp(Number(o.strokeGap) || 0, -1, 1) * px) : 0, ow = Math.max(0, sw + gap);
   const front = sw > 0 && !!o.strokeFront;
   const fa = clamp(Number(o.colorA ?? 1), 0, 1);
-  const tw = Math.max(1, ...widths) + 2 * ow, th = lines.length * lineH - spacing + 2 * ow;
+  // 折り返しの幅を決めた文字は、その幅の箱のまま(いちばん長い行に合わせて縮めると、打つたび・幅を変えるたびに左右へずれる)
+  const tw = Math.max(1, wrapW > 0 ? wrapW : 0, Number(o.boxW) || 0, ...widths) + 2 * ow, th = lines.length * lineH - spacing + 2 * ow;
   const sdx = (o.strokeDx || 0) * px, sdy = (o.strokeDy || 0) * px;
   const sb = Math.max(0, Number(o.strokeBlur || 0)) * px;
   const ba = Number(o.bgAlpha || 0);
@@ -214,6 +239,12 @@ export function textLayout(g, o, px, font, wrapW = 0) {
 }
 export const ALIGNS = [["left", "左寄せ"], ["center", "中央寄せ"], ["right", "右寄せ"]];
 export const alignOf = (o) => (o?.align === "left" || o?.align === "right" ? o.align : "center");
+// 文字を打つ・大きさや書体を変えるときに動かさない辺: 指定なしと左寄せは左、中央寄せは中央、右寄せは右。上の辺は動かさない
+//  w0, h0 → w1, h1: 変わる前と後の箱の大きさ。返り値: 箱の中心をずらす量(傾きも見る)
+export function holdShift(o, w0, h0, w1, h1) {
+  const s = o?.align === "right" ? -1 : o?.align === "center" ? 0 : 1, a = ((Number(o?.rot) || 0) * Math.PI) / 180, x = (s * (w1 - w0)) / 2, y = (h1 - h0) / 2;
+  return [x * Math.cos(a) - y * Math.sin(a), x * Math.sin(a) + y * Math.cos(a)];
+}
 export function lineX(L, o, i) {
   const a = alignOf(o);
   if (a === "left") return -L.tw / 2 + (L.ow ?? L.sw);
@@ -246,7 +277,7 @@ export function textItems(g, o, L, opt = {}) {
   return out;
 }
 export function clipShape(c, tr, p, x, y, w, h) {
-  const pp = clamp(p, 0, 1), q = pp * pp * (3 - 2 * pp), t = tr.type, rev = !!tr.rev;
+  const pp = clamp(p, 0, 1), rv = clamp(Number(tr.rv) || 0, 0, 1), q = rv + (1 - rv) * (tr.ease === "linear" ? pp : tr.ease === "in" ? pp * pp : tr.ease === "out" ? 1 - (1 - pp) * (1 - pp) : pp * pp * (3 - 2 * pp)), t = tr.type, rev = !!tr.rev;
   const rect = (a, b, cw, ch) => c.rect(x + a * w, y + b * h, cw * w, ch * h);
   const outer = () => c.rect(x - w, y - h, w * 3, h * 3);
   const poly = (pts) => { pts.forEach(([u, v], k) => (k ? c.lineTo(x + u * w, y + v * h) : c.moveTo(x + u * w, y + v * h))); c.closePath(); };
@@ -452,6 +483,8 @@ export function enhanceNotes(root, opts = {}) {
     const ns = b._notes || [b._note], open = ns.some((n) => n.classList.contains("nh"));
     for (const n of ns) { n.classList.toggle("nh", !open); if (open) opened.add(keyOf(n)); else opened.delete(keyOf(n)); }
     b.classList.toggle("on", open);
+    // 開いた説明が見える所まで動かし、どれが出たか分かるよう少しのあいだ枠を付ける(説明が離れた所にあると、何も出ないように見えるため)
+    if (open) { const n0 = ns.find((n) => n.offsetParent); if (n0) { n0.scrollIntoView({ block: "nearest", behavior: "smooth" }); for (const n of ns) { n.classList.add("ibflash"); setTimeout(() => n.classList.remove("ibflash"), 1200); } } }
   }, true);
   sync();
 }
@@ -484,7 +517,7 @@ export function textSectionsHtml(o, h) {
       ${num("strokeGap", "縁を離す(%)", pv(o, "strokeGap"), -100, 100, 1, `title="${esc(T("文字と縁の間をあけます(枠のようになります)。マイナスにすると、縁を文字の内側へ寄せます。文字の大きさに対しての %"))}"`)}
       ${chk("strokeFront", "縁を文字の前に描く(文字の内側にも縁が入る)", !!o.strokeFront)}
       ${num("strokeDx", "ずらす 横(%)", pv(o, "strokeDx"), -100, 100, 1)}${num("strokeDy", "ずらす 縦(%)", pv(o, "strokeDy"), -100, 100, 1)}
-      ${num("strokeAlpha", "縁の濃さ(%)", pv(o, "strokeAlpha"), 0, 100, 5)}
+      ${num("strokeAlpha", "縁の不透明度(%)", pv(o, "strokeAlpha"), 0, 100, 5)}
       ${num("strokeBlur", "縁のぼかし(%)", pv(o, "strokeBlur"), 0, 50, 1, `title="${esc(T("縁(影)だけをぼかします。文字はくっきりのまま"))}"`)}
       <div class="note">${T("縁を右下へずらして濃さを下げ、ぼかすと影になります(縁の太さが 0 でも、ずらすかぼかせば文字の形の影)。% は文字の大きさに対して。")}</div>
       <div class="note">${T("「縁を離す」で文字と縁の間があき、枠のようになります。マイナスにすると、縁がその分だけ文字の内側へ入ります(文字の前に描きます)。「縁を文字の前に描く」では縁の太さのぶん文字の内側にも縁が入ります(細い文字は塗りが隠れるので、縁を細くしてください)。")}</div>`, open("stk"))
@@ -541,17 +574,18 @@ ${scope} .sec.s-ol{--sc:#ffb84d;--sc2:#ff6f61;--st:#ffe6c7}
 ${scope} button.ib.fi{display:inline-flex!important;margin:-3px 0 4px 6px!important;vertical-align:middle;float:none}
 ${scope} .ibox{background:#20252e;border:1px solid #303744;border-radius:6px;padding:8px 10px;font-size:13px;line-height:1.6;color:#d5dbe2;margin:4px 0 6px;font-weight:400}
 ${scope} .ibox.hide{display:none!important}
-${scope} button.ib{display:flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;max-width:22px;min-height:22px;box-sizing:border-box;aspect-ratio:1/1;flex:none;padding:0!important;margin:4px 0 2px auto;border-radius:999px!important;font-size:13px!important;line-height:1;background:transparent!important;color:#9fb0c2!important;border:1px solid #4a5566!important;cursor:pointer}
+${scope} button.ib{display:flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;max-width:22px;min-height:22px;box-sizing:border-box;aspect-ratio:1/1;flex:none;padding:0!important;margin:4px 0 2px auto;border-radius:999px!important;font-size:13px!important;line-height:1;background:transparent!important;color:inherit!important;border:1px solid #4a5566!important;cursor:pointer}
 ${scope} button.ib:hover,${scope} button.ib.on{color:#fff!important;border-color:#3db4a6!important}
 ${scope} .note.nh{display:none!important}
+${scope} .note.ibflash{outline:2px solid #3db4a6;outline-offset:2px;border-radius:4px}
 ${scope} .ibc{position:relative}
 ${scope} button.ib.hd{position:absolute;top:5px;right:8px;margin:0!important;z-index:2}
 ${scope} details:not([open])>button.ib.hd,${scope} .sec-folded>button.ib.hd{display:none}
 ${scope} details.ibc>summary,${scope} section.ibc>h4,${scope} .lcrop.ibc>.lch{padding-right:34px}
 ${scope} label.fl.fl-font{display:flex;flex-wrap:wrap;gap:4px 6px;align-items:center}
 ${scope} label.fl.fl-font select{flex:1 1 12em;min-width:0}
-${scope} label.fl{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:6px;align-items:center;font-size:13px;color:#c9d1da;margin-top:4px}
-${scope} label.ck{display:flex;gap:6px;align-items:center;font-size:13px;color:#c9d1da;margin-top:5px;cursor:pointer}
+${scope} label.fl{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:6px;align-items:center;font-size:13px;color:inherit;margin-top:4px}
+${scope} label.ck{display:flex;gap:6px;align-items:center;font-size:13px;color:inherit;margin-top:5px;cursor:pointer}
 ${scope} label.ck input:disabled+span{opacity:.45}
 ${scope} .cca-cpk{display:inline-flex;gap:4px;align-items:center;min-width:0}
 ${scope} .cca-cpk[hidden]{display:none!important}
@@ -664,6 +698,7 @@ export function bboxDrag(e, o) {
       let r = (o.rot || 0) + (Math.atan2(ev.clientY - o.cy, ev.clientX - o.cx) - a0) * 180 / Math.PI;
       r = ((r + 540) % 360) - 180;
       if (ev.shiftKey) r = Math.round(r / 15) * 15;
+      else if (!ev.altKey && o.rotSnap?.() && Math.abs(r - Math.round(r / 45) * 45) <= 4) r = Math.round(r / 45) * 45;
       res = { rot: r3(r) };
     } else {
       const px = ev.clientX - o.cx, py = ev.clientY - o.cy;

@@ -1,7 +1,7 @@
 import "./cca_dbg.js";
 import { app } from "../../scripts/app.js";
 import { api } from "../../scripts/api.js";
-import { T, alert, confirm, onLangChange, prompt, ready as i18nReady, watch } from "./cca_i18n.js";
+import { T, alert, confirm, lang, onLangChange, prompt, ready as i18nReady, watch } from "./cca_i18n.js";
 import { startTheme } from "./cca_theme.js";
 
 startTheme();
@@ -498,7 +498,7 @@ function addImageNWidgets(node, k) {
       const value = await uploadImage(file);
       await setWidget(node, name, value);
     } catch (e) {
-      alert(e.message);
+      await alert(e.message);
     }
   });
   up.label = T("入力画像{0}に挿入", k);
@@ -582,8 +582,10 @@ export async function restoreHidden(node) {
 }
 export function presetEntries(node) {
   const hidden = new Set(CCA.STORE.hidden || []);
+  const ul = String(lang() || "").startsWith("ja") ? "ja" : "en";
   const builtin = node ? (CCA.SPEC.builtin_presets?.[currentKey(node)] || [])
     .filter((p) => !hidden.has(builtinId(node, p.name)))
+    .map((p, i) => [p, i]).sort(([a, i], [b, j]) => ((a.lang && a.lang !== ul ? 1 : 0) - (b.lang && b.lang !== ul ? 1 : 0)) || i - j).map(([p]) => p)
     .map((p) => ({ ...p, id: BUILTIN_MARK + p.name, builtin: true })) : [];
   const group = presetGroup(node), ps = presetStore(group);
   const user = presetNames(group).map((n) => ({ ...ps[n], name: n, id: n, builtin: false }));
@@ -600,10 +602,11 @@ function joinText(cur, add) {
   if (cur.includes(add)) return cur;
   return `${cur.replace(/\n+$/, "")}\n${add}`;
 }
-export async function appendPreset(node, id) {
+// look: 元の画像から読み取った髪型・服装の説明(プロンプトの {look} の所に入れる)
+export async function appendPreset(node, id, look = "") {
   const p = findPreset(node, id);
   if (!p) return false;
-  await setWidget(node, "positive", joinText(W(node, "positive").value, p.positive));
+  await setWidget(node, "positive", joinText(W(node, "positive").value, p.look && look ? p.look.replace("{look}", () => ` The character: ${look}`) : p.positive));
   if (p.negative) await setWidget(node, "negative", joinText(W(node, "negative").value, p.negative));
   return true;
 }
@@ -644,12 +647,12 @@ function addPresetWidgets(node) {
 
   const saveBtn = node.addWidget("button", "cca_preset_save", null, async () => {
     const cur = combo.value !== PRESET_NEW && !combo.value.startsWith(BUILTIN_MARK) ? combo.value : "";
-    const name = prompt("プリセット名(同じ名前は上書き)", cur);
+    const name = await prompt("プリセット名(同じ名前は上書き)", cur);
     if (!name) return;
     try {
       await savePreset(name, W(node, "positive").value, W(node, "negative").value, presetGroup(node));
     } catch (e) {
-      alert(`保存に失敗しました: ${e.message}`);
+      await alert(`保存に失敗しました: ${e.message}`);
     }
   });
   saveBtn.label = T("今のプロンプトをプリセットに保存");
@@ -660,13 +663,13 @@ function addPresetWidgets(node) {
     const p = findPreset(node, combo.value);
     if (!p) return;
     if (p.builtin) {
-      if (!confirm(`おすすめプリセット「${p.name}」を一覧から消しますか?(生成パネルで元に戻せます)`)) return;
-    } else if (!confirm(`プリセット「${p.name}」を削除しますか?`)) return;
+      if (!await confirm(`おすすめプリセット「${p.name}」を一覧から消しますか?(生成パネルで元に戻せます)`)) return;
+    } else if (!await confirm(`プリセット「${p.name}」を削除しますか?`)) return;
     try {
       if (p.builtin) await hidePreset(node, p);
       else await deletePreset(p.name, presetGroup(node));
     } catch (e) {
-      alert(`削除に失敗しました: ${e.message}`);
+      await alert(`削除に失敗しました: ${e.message}`);
     }
   });
   delBtn.label = T("選択中のプリセットを削除");
@@ -686,7 +689,7 @@ function addOpenButton(node) {
   btn._ccaLabel = ["▶ 生成パネルを開く"];
   btn.serialize = false;
   const rb = node.addWidget("button", "cca_refresh", null, async () => {
-    try { await refreshChoices(); } catch (e) { alert(`モデル一覧を読み込めませんでした: ${e.message}`); }
+    try { await refreshChoices(); } catch (e) { await alert(`モデル一覧を読み込めませんでした: ${e.message}`); }
   });
   rb.label = T("🔄 モデル一覧を読み直す");
   rb._ccaLabel = ["🔄 モデル一覧を読み直す"];
@@ -795,7 +798,7 @@ function wire(node, { restoreLast }) {
   if (up1) up1._ccaLabel = ["入力画像1に挿入"];
   const put1 = async (file) => {
     if (!file || !/^image\//.test(file.type || "image/")) return false;
-    try { await setWidget(node, "image", await uploadImage(file)); } catch (e) { alert(e.message); }
+    try { await setWidget(node, "image", await uploadImage(file)); } catch (e) { await alert(e.message); }
     return true;
   };
   if (up1) up1.callback = async () => { const f = await pickFile(); if (f) await put1(f); };

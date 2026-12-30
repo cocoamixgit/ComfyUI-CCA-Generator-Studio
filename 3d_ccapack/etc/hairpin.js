@@ -1,0 +1,1 @@
+export default ({ onHead }) => ["hairpin", "head", "ヘアピン", "head", "#e6c34d", (k, d, m) => onHead(k, d, k.G(k.B(d.hb * 0.3, d.hb * 0.03, d.hb * 0.02, m, 0, 0, 0, 0, 0, 0.4), k.B(d.hb * 0.3, d.hb * 0.03, d.hb * 0.02, m, 0, d.hb * 0.06, 0, 0, 0, 0.4)), 45, 25), { metal: 1 }];

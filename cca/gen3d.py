@@ -1,4 +1,4 @@
-from .audiogen import _file, _num, _opts, _pick
+from .audiogen import NONE, _file, _num, _opts, _pick
 from .specs import TYPE_INFO
 
 STEPS = {"structure": 12, "shape": 20, "upsample": 12, "texture": 12}
@@ -46,6 +46,12 @@ def build_prompt(v):
     if not info or info["kind"] != "3d":
         raise ValueError(f"3D の種別ではありません: {mt}")
     image = _file(v.get("image"), "3D にする画像")
+    # 2 枚目から: 同じ物をほかの向きから写した画像(4 面図など)
+    views = [image]
+    for i in range(2, info["max_images"].get("I23D", 1) + 1):
+        x = str(v.get(f"image_{i}") or "").strip()
+        if x and x != NONE and x not in views:
+            views.append(_file(x, f"入力画像{i}"))
     f = _files(v, mt)
     unet, shape_vae, tex_vae, dino, bg = (f[k] for k, _, _ in FILES)
     seed = _seed(v)
@@ -79,6 +85,9 @@ def build_prompt(v):
     rough_fixed = _pick(o["rough_mode"], ("model", "fixed"), "model") == "fixed"
     metallic = _num(o["metallic"], 0.0, 0.0, 1.0)
     roughness = _num(o["roughness"], 0.5, 0.0, 1.0)
+    mv_mode = _pick(o["mv_mode"], ("average", "turn", "concat"), "average")
+    mv_use = _pick(o["mv_use"], ("all", "shape", "texture"), "all")
+    mv_w = ", ".join(f"{_num(o['mv_front'] if i == 0 else o['mv_other'], 1.0, 0.0, 4.0):g}" for i in range(len(views)))
     gray = lambda x: (lambda g: g * 65536 + g * 256 + g)(int(round(x * 255)))  # noqa: E731
     p = {
         "img": {"class_type": "LoadImage", "inputs": {"image": image}},
@@ -133,6 +142,28 @@ def build_prompt(v):
         "out": {"class_type": "Save3DAdvanced", "inputs": {"model_3d": ["file", 0], "filename_prefix": expand_prefix("3d/CCA"),
                                                            "viewport_state": "", "width": 1024, "height": 1024}},
     }
+    if len(views) > 1:
+        # 向きのちがう画像も 1 枚ずつ切り抜いて特徴を取り、まとめて条件にする
+        extra = {}
+        for i, name in enumerate(views[1:], 2):
+            p[f"img{i}"] = {"class_type": "LoadImage", "inputs": {"image": name}}
+            p[f"mask{i}"] = {"class_type": "RemoveBackground", "inputs": {"bg_removal_model": ["bgm", 0], "image": [f"img{i}", 0]}}
+            p[f"crop{i}"] = {"class_type": "ImageCropToMask", "inputs": {**p["crop"]["inputs"], "images": [f"img{i}", 0], "masks": [f"mask{i}", 0]}}
+            p[f"cond{i}"] = {"class_type": "Trellis2Conditioning", "inputs": {"clip_vision_model": ["cv", 0], "image": [f"crop{i}", 0]}}
+            extra[f"positive_{i}"] = [f"cond{i}", 0]
+
+        def mv(key, stage):
+            p[key] = {"class_type": "CCAMultiViewCond", "inputs": {"positive": ["cond", 0], "negative": ["cond", 1], "mode": mv_mode,
+                                                                    "weights": mv_w, "steps": steps[stage], **extra}}
+            return key
+
+        def use(node, key):
+            p[node]["inputs"].update(positive=[key, 0], negative=[key, 1])
+        if mv_use != "texture":
+            use("s1", mv("mv1", "structure"))
+            use("st2", mv("mv2", "shape"))
+            use("st3", mv("mv3", "upsample"))
+        use("st4", mv("mv4", "texture") if mv_use != "shape" else "cond")
     used = {"model_type": mt, "task": "I23D", "positive": "", "negative": "", "template": "", "seed": seed,
-            "steps": None, "cfg": None, "model": unet, "opts": {"image": image, "faces": faces, "texture": tex_size, "metallic": metallic if metal_fixed else "model"}}
+            "steps": None, "cfg": None, "model": unet, "opts": {"image": image, **({"views": len(views), "mv_mode": mv_mode} if len(views) > 1 else {}), "faces": faces, "texture": tex_size, "metallic": metallic if metal_fixed else "model"}}
     return p, "3d", used

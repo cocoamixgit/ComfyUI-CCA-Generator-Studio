@@ -279,6 +279,9 @@ def build_parameters(v, width, height):
         if isinstance(st, dict) and st:
             lay = dict(lay, settings=st)
         f.append(("CCA Range", json.dumps(lay, ensure_ascii=False, separators=(",", ":"))))
+    rf = _json("refer_settings")
+    if isinstance(rf, dict) and rf.get("refer_enable"):
+        f.append(("CCA Reference", json.dumps(rf, ensure_ascii=False, separators=(",", ":"))))
     f.append(("Version", f"{TOOL_NAME} v{TOOL_VERSION} (ComfyUI)"))
     lines.append(", ".join(f"{k}: {_quote(val)}" for k, val in f))
     return "\n".join(lines)

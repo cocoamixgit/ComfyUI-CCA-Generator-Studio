@@ -1,0 +1,1 @@
+export default { id: "star", name: "星", color: "#fff2fa", draw: (g, cx, cy, R) => { for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + (i * Math.PI) / 5, r = i % 2 ? R * 0.25 : R * 0.6; g[i ? "lineTo" : "moveTo"](cx + Math.cos(a) * r, cy + Math.sin(a) * r); } } };

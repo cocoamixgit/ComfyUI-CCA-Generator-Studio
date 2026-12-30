@@ -1,0 +1,1 @@
+export default () => ["handbag", "hand", "手提げバッグ", "hand*", "#b3343f", (k, d, m) => { const g = k.G(k.B(d.u * 1.3, d.u * 1.0, d.u * 0.4, m, 0, -d.u * 0.9, 0), k.Tor(d.u * 0.3, d.u * 0.03, m, 0, -d.u * 0.35, 0, 0, 0, 0, Math.PI)); g.position.set(d.hand * 0.35, -d.hand * 0.1, 0); return g; }, { lr: 1 }];

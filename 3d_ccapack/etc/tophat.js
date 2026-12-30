@@ -1,0 +1,1 @@
+export default () => ["tophat", "head", "シルクハット", "head", "#222222", (k, d, m) => { const g = k.G(k.C(d.ha * 1.6, d.ha * 1.6, d.hb * 0.03, m, 0, 0, 0, 40), k.C(d.ha * 0.92, d.ha * 0.92, d.hb * 1.1, m, 0, d.hb * 0.55, 0, 32)); g.position.set(d.hc[0], d.hc[1] + d.hb * 0.62, d.hc[2]); return g; }];

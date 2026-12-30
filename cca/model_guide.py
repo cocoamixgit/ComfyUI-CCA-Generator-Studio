@@ -18,6 +18,10 @@ RAIL_LIMITS = (
     "モデルを配布するときは、この使用制限をそのまま引き継いで渡す必要があります。")
 
 LICENSES = {
+    "chara3d": dict(
+        name="元のモデルに従う", commercial="cond", short="CCA のモデルは商用可(使うだけなら表示は不要。VRM を配るときだけ条件あり)。手持ちの VRM は、そのモデルの条件",
+        detail="作った VRM は、「元にするモデル」で選んだモデルを、変形・色替えした物です。そのため、使ってよい範囲は、選んだモデルで変わります。モデルごとの条件は、「この種別のファイル」の表にあります。",
+        url=""),
     "agpl3": dict(
         name="AGPL-3.0", commercial="cond", short="商用可かどうかは、読み込むモデルで決まります(下のモデルの行を見てください)",
         detail="LLM Party のライセンス(AGPL-3.0)は、作った文章には及びません。作った文章を商用で使えるかどうかは、LLM Party で読み込むモデルのライセンスで決まります。"
@@ -263,6 +267,24 @@ GUIDES = {
 }
 
 GUIDES.update({
+    # models: 元にするモデルごとの条件(名前・ライセンス・商用・要点)。内容は、それぞれの VRM のファイルに書かれている条件
+    "Poiko3D_cocoamix": dict(license="chara3d", source="", rows=[], models=[
+        dict(name="CCA(標準サイズ)・CCA(標準Lite)・CCA(ちび)・CCA(ちび素体)", license="GPL-3.0-or-later", commercial="cond",
+             short="商用可(会社も可)。使うだけなら、作者名の表示も条件もありません。直した物・配り直しも可。VRM のファイルを人に配るときだけ、著作権の表示(cocoat)を残して、GPL-3.0(またはそれより後の版)のまま配ります",
+             url="https://www.gnu.org/licenses/gpl-3.0.html"),
+        dict(name="追加データの人物(Shino・Shibu・Vita・Fumiriya・HairSample Male)", license="CC0", commercial="ok",
+             short="商用も、直した物を配ることも、自由にできます。作者名の表示も要りません", url="https://creativecommons.org/publicdomain/zero/1.0/"),
+        dict(name="手持ちの VRM", license="モデルごと", commercial="cond",
+             short="そのモデルの作者が決めた条件に従います。商用の可・不可、直してよいか、配ってよいかを、配布元のページで確かめてください", url=""),
+    ]),
+    "Irodori-TTS": dict(license="mit", source=HF + "Aratako/Irodori-TTS-v5-Small", note=(
+        "モデルは初めて使うときに自動でダウンロードします(models/irodori_tts)。"
+        "モデル・このパネルに入っている Irodori-TTS の部分とも MIT ライセンスです。本人の同意のない声のクローンやなりすまし、人をだます目的の音声には使えません。"), rows=[
+        dict(field="tts_model", file="Aratako/Irodori-TTS-v5-Small", tag="v5 Small", size=None, star=True,
+             use="日本語の読み上げ・声を文章で指定・ボイスクローン(最長 60 秒)", src=HF + "Aratako/Irodori-TTS-v5-Small"),
+        dict(field="tts_model", file="Aratako/Semantic-DACVAE-Japanese-32dim", tag="共通", size=None,
+             use="音にする部分(一緒に使う)", src=HF + "Aratako/Semantic-DACVAE-Japanese-32dim"),
+    ]),
     "Qwen3-TTS": dict(license="apache", source=HF + "collections/Qwen/qwen3-tts", note=(
         "モデルは追加ノード ComfyUI-QwenTTS が初めて使うときに自動でダウンロードします(models/TTS/Qwen3-TTS)。"
         "追加ノード自体のライセンスは GPL-3.0 です。"), rows=[
@@ -305,7 +327,7 @@ GUIDES.update({
              use="Turbo の High / Standard / Light で使う(Max では使わない)", src=HF + "Kijai/WanVideo_comfy/tree/main/LoRAs/Wan22_Lightx2v"),
     ]),
     "RVC": dict(license="mit", source=HF + "lj1995/VoiceConversionWebUI", short_note="変換の部分を同梱", note=(
-        "RVC(RVC-Project/Retrieval-based-Voice-Conversion-WebUI)の変換の部分を MIT License のまま同梱しています(rvc/LICENSE)。"
+        "RVC(RVC-Project/Retrieval-based-Voice-Conversion-WebUI)の変換の部分を MIT License のまま同梱しています(third_party/rvc/LICENSE)。"
         "HuBERT と RMVPE は初めて使うときに Hugging Face の lj1995/VoiceConversionWebUI(MIT License)から models/rvc へ自動でダウンロードします。"
         "声のモデル(.pth)と .index は各自で用意します。声のモデルのライセンス・声の持ち主の許可は、モデルごとに確かめてください。"), rows=[
         dict(field="rvc_model", file="hubert_base", tag="HuBERT", size=0.19, star=True,
@@ -444,6 +466,7 @@ TYPE_LICENSE = {
     "FLUX.2 Klein 9B": "flux_nc", "FLUX.2 Klein 9B Base": "flux_nc",
     "MiniMax-H3-Image": "minimax_image", "MiniMax-H3-Image Turbo": "minimax_image",
     "MiniMax H3": "minimax_h3", "MiniMax H3 Turbo": "minimax_h3",
+    "Poiko3D_cocoamix": "chara3d",
 }
 
 

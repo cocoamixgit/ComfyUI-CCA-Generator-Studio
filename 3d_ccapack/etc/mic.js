@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["mic", "hand", "マイク", "hand*", "#2f2f2f", (k, d, m) => inHand(k, d, k.G(k.C(d.hand * 0.1, d.hand * 0.07, d.hand * 1.2, m, 0, 0, 0, 12), k.S(d.hand * 0.17, k.M("#9aa3ad", "網", { m: 0.6 }), 0, d.hand * 0.68, 0)), "y"), { lr: 1 }];

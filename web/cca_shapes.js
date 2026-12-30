@@ -403,13 +403,24 @@ export function nearPathLine(pts, closed, x, y, tol) {
   }
   return false;
 }
+// 確認の窓を、つかんで動かせるようにする
+function winMove(win) {
+  let ox = 0, oy = 0;
+  win.addEventListener("pointerdown", (e) => {
+    if (e.button !== 0 || e.target.closest("button, input")) return;
+    const x0 = e.clientX - ox, y0 = e.clientY - oy, r = win.getBoundingClientRect(), bx = r.left - ox, by = r.top - oy; win.classList.add("mv"); e.preventDefault();
+    const mv = (m) => { ox = Math.max(-bx, Math.min(innerWidth - r.width - bx, m.clientX - x0)); oy = Math.max(-by, Math.min(innerHeight - r.height - by, m.clientY - y0)); win.style.transform = `translate(${ox}px,${oy}px)`; };
+    const up = () => { removeEventListener("pointermove", mv, true); removeEventListener("pointerup", up, true); removeEventListener("pointercancel", up, true); win.classList.remove("mv"); };
+    addEventListener("pointermove", mv, true); addEventListener("pointerup", up, true); addEventListener("pointercancel", up, true);
+  });
+}
 export function askClose(message, T = (x) => x) {
   return new Promise((res) => {
     const bg = document.createElement("div");
     bg.className = "cca-askclose";
     bg.innerHTML = `<style>.cca-askclose{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
 .cca-askclose>div{background:#1b1f26;color:#e6e9ee;border:1px solid #39424f;border-radius:10px;padding:18px 20px;max-width:min(480px,92vw);font-size:14px}
-.cca-askclose p{margin:0 0 14px;line-height:1.6}.cca-askclose .r{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.cca-askclose>div{cursor:grab;touch-action:none}.cca-askclose>div.mv{cursor:grabbing;user-select:none}.cca-askclose p{margin:0 0 14px;line-height:1.6}.cca-askclose .r{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .cca-askclose button{padding:6px 14px;border-radius:6px;border:1px solid #4a5463;background:#262c35;color:#e6e9ee;cursor:pointer}
 .cca-askclose button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff}</style>
 <div role="dialog"><p></p><div class="r"><button data-k="keep" class="pri"></button><button data-k="discard"></button><button data-k="back"></button></div></div>`;
@@ -420,7 +431,7 @@ export function askClose(message, T = (x) => x) {
     const key = (e) => { if (e.key === "Escape") { e.preventDefault(); e.stopImmediatePropagation(); done("back"); } };
     bg.addEventListener("click", (e) => { const k = e.target.closest("button")?.dataset.k; if (k) done(k); else if (e.target === bg) done("back"); });
     document.addEventListener("keydown", key, true);
-    document.body.appendChild(bg);
+    document.body.appendChild(bg); winMove(bg.querySelector(":scope > div"));
     bg.querySelector("button.pri").focus();
   });
 }
@@ -431,7 +442,7 @@ export function askDialog(message, { buttons, input = null, cancel = "cancel", T
     bg.className = "cca-askclose";
     bg.innerHTML = `<style>.cca-askclose{position:fixed;inset:0;z-index:100000;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center}
 .cca-askclose>div{background:#1b1f26;color:#e6e9ee;border:1px solid #39424f;border-radius:10px;padding:18px 20px;max-width:min(480px,92vw);font-size:14px}
-.cca-askclose p{margin:0 0 14px;line-height:1.6;white-space:pre-line}.cca-askclose .r{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.cca-askclose>div{cursor:grab;touch-action:none}.cca-askclose>div.mv{cursor:grabbing;user-select:none}.cca-askclose p{margin:0 0 14px;line-height:1.6;white-space:pre-line}.cca-askclose .r{display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
 .cca-askclose input{width:100%;box-sizing:border-box;margin:0 0 14px;padding:6px 8px;border-radius:6px;border:1px solid #4a5463;background:#262c35;color:#e6e9ee}
 .cca-askclose button{padding:6px 14px;border-radius:6px;border:1px solid #4a5463;background:#262c35;color:#e6e9ee;cursor:pointer}
 .cca-askclose button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff}</style>
@@ -448,7 +459,7 @@ export function askDialog(message, { buttons, input = null, cancel = "cancel", T
     };
     bg.addEventListener("click", (e) => { const k = e.target.closest("button")?.dataset.k; if (k) done(k); else if (e.target === bg) done(cancel); });
     document.addEventListener("keydown", key, true);
-    document.body.appendChild(bg);
+    document.body.appendChild(bg); winMove(bg.querySelector(":scope > div"));
     (inp || bg.querySelector("button.pri") || bg.querySelector("button")).focus();
     if (inp) inp.select();
   });

@@ -77,6 +77,7 @@ RULES = [
     (["illustrious-xl"], [], [("OnomaAIResearch/Illustrious-XL-v1.0", HF + "OnomaAIResearch/Illustrious-XL-v1.0/tree/main")]),
     (["sd_xl_base"], [], [("stabilityai/stable-diffusion-xl-base-1.0", HF + "stabilityai/stable-diffusion-xl-base-1.0/tree/main")]),
     (["v1-5-pruned"], [], [("stable-diffusion-v1-5/stable-diffusion-v1-5", HF + "stable-diffusion-v1-5/stable-diffusion-v1-5/tree/main")]),
+    (["moss_image_edit_charref"], [], [("pleiades7/moss-image-edit-charref-v2", HF + "pleiades7/moss-image-edit-charref-v2/tree/main/loras")]),
     (["moss-edit-lora"], [], [("akhaliq/MOSS-Image-Edit-HQ", HF + "akhaliq/MOSS-Image-Edit-HQ/tree/main")]),
     (["birefnet"], [], [("Comfy-Org/BiRefNet(background_removal)", HF + "Comfy-Org/BiRefNet/tree/main/background_removal")]),
     (["big-lama"], [], [("Sanster/models(big-lama.pt・LaMa)", "https://github.com/Sanster/models/releases/tag/add_big_lama")]),

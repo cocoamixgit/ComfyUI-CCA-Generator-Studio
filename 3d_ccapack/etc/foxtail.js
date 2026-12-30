@@ -1,0 +1,1 @@
+export default ({ taperTube }) => ["foxtail", "body", "狐のしっぽ", "hips", "#e08a3c", (k, d, m) => k.mesh(taperTube(k.THREE, [[0, -0.2 * d.u, -0.45 * d.u], [0, -0.8 * d.u, -1.4 * d.u], [0, -0.4 * d.u, -2.4 * d.u], [0, 0.4 * d.u, -2.8 * d.u]], 0.18 * d.u, 0.08 * d.u, { bulge: 1.5, radial: 16 }), m)];

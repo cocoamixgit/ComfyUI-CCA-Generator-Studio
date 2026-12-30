@@ -3,6 +3,10 @@ declare(strict_types=1);
 require __DIR__ . '/lib/boot.php';
 
 $u = require_login();
+if (!empty($u['guest'])) {
+    header('Location: ' . base_path());
+    exit;
+}
 $app = cfg('app_name', 'CCA Generator');
 header('Content-Type: text/html; charset=utf-8');
 // same tree look as CCA Generator's shelf (web/cca_shelf.js)

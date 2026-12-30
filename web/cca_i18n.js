@@ -1,3 +1,4 @@
+import { askYesNo, askNotice, askText } from "./cca_shapes.js";
 import { api } from "../../scripts/api.js";
 
 const JP = /[぀-ヿ㐀-䶿一-鿿！-～「-』]/;
@@ -22,7 +23,7 @@ function compile(strings) {
   st.pats = [];
   st.cache = new Map();
   for (const [k, v] of Object.entries(strings || {})) {
-    if (typeof v !== "string" || !v || k.startsWith("_")) continue;
+    if (typeof v !== "string" || !v || k === "_meta") continue;
     st.exact.set(k, v);
     if (!/\{[A-Za-z0-9_]+\}/.test(k)) continue;
     const names = [];
@@ -122,9 +123,9 @@ export function T(s, ...args) {
   if (args.length) r = String(r).replace(/\{(\d+)\}/g, (all, i) => (Number(i) < args.length ? String(args[Number(i)]) : all));
   return r;
 }
-export const confirm = (msg) => window.confirm(T(msg));
-export const alert = (msg) => window.alert(T(msg));
-export const prompt = (msg, def) => window.prompt(T(msg), def);
+export const confirm = (msg) => askYesNo(T(msg), { T });
+export const alert = (msg) => askNotice(T(msg), { T });
+export const prompt = (msg, def) => askText(T(msg), def ?? "", { T });
 
 const origText = new WeakMap();
 const setText = new WeakMap();

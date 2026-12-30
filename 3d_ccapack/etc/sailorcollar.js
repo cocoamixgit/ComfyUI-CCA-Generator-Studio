@@ -1,0 +1,1 @@
+export default () => ["sailorcollar", "neck", "セーラー襟", "chest", "#2c3e6b", (k, d, m) => k.G(k.B(d.chW * 1.6, d.chest * 0.5, 0.004, m, 0, d.chest * 0.75, -d.chD * 1.05), k.K(d.chW * 0.3, d.chest * 0.4, k.M("#c0392b", "スカーフ"), 0, d.chest * 0.62, d.chD * 1.08, 3, 0.15, 0, Math.PI))];

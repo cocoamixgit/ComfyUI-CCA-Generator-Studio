@@ -1,5 +1,5 @@
-// Uses three.js (MIT License; web/lib/three), loaded on first use.
-const LIB = new URL("./lib/three/", import.meta.url).href;
+// Uses three.js (MIT License; third_party/three), loaded on first use.
+const LIB = new URL("../../cca_generator/third_party/three/", import.meta.url).href;
 let libs = null;
 function loadLibs() {
   libs ||= Promise.all([import(`${LIB}three.module.min.mjs`), import(`${LIB}GLTFLoader.mjs`), import(`${LIB}OrbitControls.mjs`)])
@@ -21,7 +21,7 @@ function disposeAll(root) {
 
 function makeEnv(THREE, renderer) {
   const s = new THREE.Scene();
-  s.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshBasicMaterial({ color: 0x8f959e, side: THREE.BackSide })));
+  s.add(new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), new THREE.MeshBasicMaterial({ color: 0xa2a6ad, side: THREE.BackSide })));
   const panel = (i, x, y, z, w, h) => {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), new THREE.MeshBasicMaterial({ side: THREE.DoubleSide }));
     m.material.color.setScalar(i);
@@ -30,9 +30,7 @@ function makeEnv(THREE, renderer) {
     s.add(m);
   };
   panel(4, 0, 4.9, 0, 6, 6);
-  panel(6, 4, 2, 3, 3, 3);
-  panel(3, -4, 1, -3, 3, 3);
-  panel(2, 0, 1, 4.9, 6, 3);
+  for (const [i, x, z] of [[3.6, 4, 3], [2.4, -4, 3], [2.4, 4, -3], [3.6, -4, -3]]) panel(i, x, 2, z, 3, 3);
   const pm = new THREE.PMREMGenerator(renderer);
   const rt = pm.fromScene(s, 0.04);
   pm.dispose();
@@ -52,14 +50,12 @@ export function view3d(box, url, { onError } = {}) {
     const scene = new THREE.Scene();
     const env = makeEnv(THREE, renderer);
     scene.environment = env.texture;
-    scene.environmentIntensity = 1.0;
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x3a3f47, 1.2));
-    const key = new THREE.DirectionalLight(0xffffff, 1.6);
+    // 元の色に近い明るさにそろえ、明るい所は上限の手前でなだらかに抑える(白飛びを防ぐ)
+    scene.environmentIntensity = 1.2;
+    renderer.toneMapping = THREE.NeutralToneMapping;
+    const key = new THREE.DirectionalLight(0xffffff, 0.3);
     key.position.set(3, 5, 4);
     scene.add(key);
-    const back = new THREE.DirectionalLight(0xffffff, 0.6);
-    back.position.set(-4, 2, -3);
-    scene.add(back);
     const cam = new THREE.PerspectiveCamera(40, 1, 0.01, 1000);
     const ctl = new OrbitControls(cam, renderer.domElement);
     ctl.enableDamping = true;

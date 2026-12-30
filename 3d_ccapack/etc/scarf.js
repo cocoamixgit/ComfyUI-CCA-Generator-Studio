@@ -1,0 +1,1 @@
+export default ({ ring }) => ["scarf", "neck", "スカーフ", "neck", "#4f9bff", (k, d, m) => k.G(ring(k, d, m, d.neR * 1.12, d.neR * 0.2, d.neck * 0.25), k.K(d.neR * 0.6, d.neR * 1.4, m, d.neR * 0.3, -d.neR * 0.4, d.neR * 1.15, 3, 0.2, 0, Math.PI))];

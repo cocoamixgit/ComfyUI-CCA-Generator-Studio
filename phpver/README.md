@@ -18,7 +18,8 @@ A web version of CCA Generator Studio's text editor that edits the shelf (text f
    - `google_client_id` / `google_client_secret`: Google Cloud の OAuth クライアント(ウェブ アプリケーション)
    - `redirect_uri`: `https://www.farusaria.com/cca/oauth/oauth.php`(OAuth クライアントの「承認済みのリダイレクト URI」と同じ)
    - `admin_email`: 最初の管理者の Google アカウント
-   - `operator_name` / `contact_email`: プライバシーポリシーと利用規約に出す運営者名と連絡先
+   - `operator_name`: プライバシーポリシーと利用規約に出す運営者名
+   - `contact_url` / `contact_email`: 同じページに出す連絡先(サイトの URL かメールアドレス。どちらか片方だけでも可)
 4. Google Cloud で **Google Drive API** を有効にします。 / Enable the Google Drive API:
    https://console.cloud.google.com/apis/library/drive.googleapis.com
 5. OAuth 同意画面に次を入れます。 / On the OAuth consent screen:
@@ -34,10 +35,16 @@ A web version of CCA Generator Studio's text editor that edits the shelf (text f
 2. 初めてのときは、保存先にする Google ドライブのフォルダを選びます。文章(本棚)は中の `novel` フォルダ、画像は `image` フォルダに保存します(ない場合は作成します)。ComfyUI の CCA Generator の本棚の保存先を、Google ドライブ(パソコン版)のこの `novel` フォルダにしておくと、同じ文章を両方で編集できます。
    On first use, choose a Google Drive folder. Text (the shelf) is saved in its `novel` folder and images in its `image` folder (created when missing).
 3. 管理者は「ユーザー管理」で、使う人のメールアドレスを登録します。登録されていないアカウントはログインできません。
-4. ログインするとメイン画面(メニュー)が出ます。「文章修正」で、本棚から始まる編集画面が開きます。
-   After signing in, the main menu appears. "文章修正" (Edit text) opens the editor, starting from the shelf.
-5. スマホなど幅の狭い画面では、編集画面の下の「ツール・本文・プレビュー」で表示を切り替えます。題名の横の「⋯」で、ほかの操作(新規・一時保存・履歴など)を表示します。
-   On narrow screens such as phones, switch between Tools, Text and Preview with the bar at the bottom of the editor. "⋯" next to the title shows the other actions (New, Save temporarily, History and so on).
+4. ログインするとメイン画面(メニュー)が出ます。「文章編集」で、本棚から始まる編集画面が開きます。
+   After signing in, the main menu appears. "文章編集" (Edit text) opens the editor, starting from the shelf.
+   「画像編集」で画像編集の画面が開きます。「💾 保存」は `image` フォルダに保存します。文章修正の「フリーページ」の「画像編集で作る」も使えます。
+   "画像編集" (Edit images) opens the image editor. "💾 Save" saves to the `image` folder. "Make with the image editor" in the free pages of the text editor also works.
+   「動画編集」で動画編集の画面が開きます。編集と書き出しはブラウザの中で行います。ログインしているときは、挿入した動画・音声・画像をサーバーのライブラリにも保存し、次からは一覧から選べます(ゲストのファイルは送りません)(iPhone・iPad は iOS 26 以降、Android は Chrome)。
+   "動画編集" (Edit video) opens the video editor. Editing and exporting are done inside the browser. While signed in, inserted videos, audio and images are also saved in your library on the server and can be chosen from the list next time (guests' files are not sent) (iOS 26 or later on iPhone and iPad, Chrome on Android).
+   「ライブラリを開く」で、アップロードした画像・動画・音声と、画像編集で保存した画像の一覧が開き、名前の変更と削除ができます(Google ドライブの画像は、削除するとゴミ箱に入ります)。
+   "ライブラリを開く" (Open the library) lists the uploaded images, videos and audio, and the images saved by the image editor, where they can be renamed and deleted (deleted Google Drive images go to the trash).
+5. スマホなど幅の狭い画面では、編集画面の下の「ツール・本文・プレビュー」で表示を切り替えます。題名の横の「⋯」で、ほかの操作(新規・一時保存・履歴など)を表示します。 動画編集は、下の「ツール・タイムライン」で切り替えます。
+   On narrow screens such as phones, switch between Tools, Text and Preview with the bar at the bottom of the editor. "⋯" next to the title shows the other actions (New, Save temporarily, History and so on). In the video editor, switch between "ツール" (Tools) and "タイムライン" (Timeline) at the bottom.
 
 ## ロゴ / Logo
 
@@ -57,15 +64,25 @@ Put `img/logo.png` to show it at the top of the sign-in page and the main menu.
 
 ## CCA Generator との違い / Differences from CCA Generator
 
-- AI の機能(AI での校正・あらすじ作り など)、textlint、PDF の「文字を文字のまま入れる」、特殊フォントの追加、画像編集で作るフリーページ、PDF の読み込みはありません。校正は組み込みのルールで行います。PDF は 300dpi・600dpi で書き出せます。
-- No AI features, no textlint, no "text as text" PDF, no extra font files, no free pages made with the image editor and no PDF import. Proofreading uses the built-in rules. PDFs are exported at 300 or 600 dpi.
+- AI の機能(AI での校正・あらすじ作り、画像編集の背景を自動で消す・オブジェクト除去 など)、textlint、PDF の「文字を文字のまま入れる」、特殊フォントの追加、PDF の読み込み(文章修正)はありません。校正は組み込みのルールで行います。PDF は 300dpi・600dpi で書き出せます。
+- No AI features (AI proofreading and summaries, automatic background removal and object removal in the image editor and so on), no textlint, no "text as text" PDF, no extra font files and no PDF import in the text editor. Proofreading uses the built-in rules. PDFs are exported at 300 or 600 dpi.
+
+## 画像編集のための PHP の設定 / PHP settings for the image editor
+
+画像編集の一時保存は、レイヤーごとに画像を送ります。レイヤーが多い・画像が大きいときは、php.ini の次の値を増やしてください(足りないときは、画面にその旨が出ます)。
+The image editor's temporary save sends one image per layer. With many layers or large images, raise these php.ini values (a message tells you when they are too small).
+```
+max_file_uploads = 100
+upload_max_filesize = 64M
+post_max_size = 256M
+```
 
 ## ライセンス / License
 
-GPL-3.0(`LICENSE`)。CCA Generator Studio の画面のコード(`ui/web`)を含みます。`ui/web/lib` の中の、他の人が書いたものは元のライセンスのままで、ライセンスの文を同じフォルダに入れています。
-- pdf.js(`ui/web/lib/pdfjs`): Apache License 2.0(`LICENSE`)。文字の対応表(`cmaps`)は BSD-3-Clause、標準フォント(`standard_fonts`)は BSD-3-Clause と SIL Open Font License 1.1
-- three.js(`ui/web/lib/three`): MIT License(`LICENSE`)
+GPL-3.0(`LICENSE`)。CCA Generator Studio の画面のコード(`ui/web`)を含みます。`third_party` の中の、他の人が書いたものは元のライセンスのままで、ライセンスの文を同じフォルダに入れています。
+- pdf.js(`third_party/pdfjs`): Apache License 2.0(`LICENSE`)。文字の対応表(`cmaps`)は BSD-3-Clause、標準フォント(`standard_fonts`)は BSD-3-Clause と SIL Open Font License 1.1
+- mediabunny(`third_party/mediabunny`): Mozilla Public License 2.0(`LICENSE`)。ソースコード: https://github.com/Vanilagy/mediabunny (1.66.8)
 
-GPL-3.0 (`LICENSE`). Includes CCA Generator Studio's screen code (`ui/web`). Third-party files in `ui/web/lib` keep their own licenses, and the license texts are in the same folders.
-- pdf.js (`ui/web/lib/pdfjs`): Apache License 2.0 (`LICENSE`). The character maps (`cmaps`) are BSD-3-Clause; the standard fonts (`standard_fonts`) are BSD-3-Clause and SIL Open Font License 1.1
-- three.js (`ui/web/lib/three`): MIT License (`LICENSE`)
+GPL-3.0 (`LICENSE`). Includes CCA Generator Studio's screen code (`ui/web`). Third-party files in `third_party` keep their own licenses, and the license texts are in the same folders.
+- pdf.js (`third_party/pdfjs`): Apache License 2.0 (`LICENSE`). The character maps (`cmaps`) are BSD-3-Clause; the standard fonts (`standard_fonts`) are BSD-3-Clause and SIL Open Font License 1.1
+- mediabunny (`third_party/mediabunny`): Mozilla Public License 2.0 (`LICENSE`). Source code: https://github.com/Vanilagy/mediabunny (1.66.8)

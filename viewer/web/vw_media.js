@@ -36,7 +36,7 @@ export const EQ_PRESETS = [
   ["treble", "高音を強く", [0, 0, 0, 0, 0, 1, 3, 5, 6, 7]], ["vocal", "声を聞きやすく", [-3, -2, -1, 1, 3, 4, 4, 2, 0, -1]],
   ["loud", "ドンシャリ", [6, 5, 3, 0, -2, -2, 0, 3, 5, 6]], ["soft", "やわらかく", [2, 2, 1, 0, 0, -1, -2, -3, -4, -5]],
 ];
-const eqCfg = () => { const e = setting("eq", {}); return { on: !!e.on, preset: e.preset || "flat", gains: Array.isArray(e.gains) && e.gains.length === 10 ? e.gains.map(Number) : EQ_PRESETS[0][2].slice() }; };
+const eqCfg = () => { const e = setting("eq", {}); return { on: !!e.on, preset: e.preset || "flat", gains: Array.isArray(e.gains) && e.gains.length === 10 ? e.gains.map(Number) : EQ_PRESETS[0][2].slice(), custom: Array.isArray(e.custom) && e.custom.length === 10 ? e.custom.map(Number) : e.preset === "custom" && Array.isArray(e.gains) ? e.gains.map(Number) : null }; };
 const eqChains = new Set();
 export function makeEq(ctx) {
   const f = EQ_FREQ.map((hz, i) => {
@@ -68,7 +68,7 @@ export async function eqDialog() {
       const gains = eqCfg().gains; gains[+g] = +ev.target.value;
       box.querySelector(`[data-ev="${g}"]`).textContent = `${gains[+g] > 0 ? "+" : ""}${gains[+g]}`;
       box.querySelector("[data-e=preset]").value = "custom";
-      save({ gains, preset: "custom", on: true });
+      save({ gains, custom: gains.slice(), preset: "custom", on: true });
       box.querySelector("[data-e=on]").checked = true;
     }
   });
@@ -77,10 +77,11 @@ export async function eqDialog() {
     if (k === "on") save({ on: ev.target.checked });
     else if (k === "preset") {
       const p = EQ_PRESETS.find((x) => x[0] === ev.target.value);
-      if (!p) return save({ preset: "custom" });
-      save({ preset: p[0], gains: p[2].slice(), on: true });
+      const c = p ? p[2] : eqCfg().custom;
+      if (!c) return save({ preset: "custom" });
+      save({ preset: ev.target.value, gains: c.slice(), on: true });
       box.querySelector("[data-e=on]").checked = true;
-      p[2].forEach((v, i) => { box.querySelector(`[data-g="${i}"]`).value = v; box.querySelector(`[data-ev="${i}"]`).textContent = `${v > 0 ? "+" : ""}${v}`; });
+      c.forEach((v, i) => { box.querySelector(`[data-g="${i}"]`).value = v; box.querySelector(`[data-ev="${i}"]`).textContent = `${v > 0 ? "+" : ""}${v}`; });
     }
   });
   await dialog({ title: T("イコライザー"), body: box, float: true, buttons: [{ k: "ok", label: T("閉じる"), primary: true }] });
@@ -442,7 +443,7 @@ function startLyrics(box, path) {
 // ---------------------------------------------------------------- visualizer (2D on a canvas, 3D with three.js)
 let threeP = null;
 function three() {
-  threeP ||= import("/extensions/cca/lib/three/three.module.min.mjs");
+  threeP ||= import("/cca_generator/third_party/three/three.module.min.mjs");
   return threeP;
 }
 

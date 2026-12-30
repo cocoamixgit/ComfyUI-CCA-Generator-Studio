@@ -1,0 +1,1 @@
+export default () => ["belt", "body", "ベルト", "hips", "#3a2a1f", (k, d, m) => { const r = k.Tor(1, 0.05, m, 0, d.pel * 0.38, 0, Math.PI / 2); r.scale.set(d.waW * 1.12, d.waD * 1.15, d.u * 0.6); return k.G(r, k.B(d.u * 0.2, d.u * 0.15, d.u * 0.04, k.M("#c9a347", "金具", { m: 0.8 }), 0, d.pel * 0.38, d.waD * 1.18)); }];

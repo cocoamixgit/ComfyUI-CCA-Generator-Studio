@@ -1,0 +1,1 @@
+export default () => ["pearls", "neck", "真珠のネックレス", "chest", "#f4f1ea", (k, d, m) => k.G(...Array.from({ length: 28 }, (_, i) => { const a = (i / 28) * Math.PI * 2; return k.S(d.neR * 0.12, m, Math.sin(a) * d.neR * 1.55, d.chest * 0.93 - Math.max(0, Math.cos(a)) * d.chest * 0.08, Math.cos(a) * d.neR * 1.45 + 0.005); }))];

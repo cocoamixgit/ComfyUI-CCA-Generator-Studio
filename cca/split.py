@@ -5,6 +5,9 @@ import logging
 from .layout import apply_layout
 from .regional import NEGW_META_KEYS, REGIONAL_META_KEYS, adv_supported, build_config, extract_negw, strip_boxes
 from .panel import OUTPUT_MAP, PARTS
+from .refer import KEYS as REFER_KEYS
+from .refer import as_edit, kind_of, moss_see
+from .refer import build_config as build_refer
 from .wildcards import resolve as resolve_wildcards
 
 PANEL_CLASS = "CCAGeneratorPanel"
@@ -25,6 +28,17 @@ def split_panels(prompt):
         if any(isinstance(v, list) for v in inputs.values()):
             continue
         pid_s = str(pid)
+        refer_error = ""
+        refer_raw = json.dumps({k: inputs[k] for k in REFER_KEYS if k in inputs}, ensure_ascii=False)
+        refer_edit = kind_of(inputs.get("model_type")) == "edit" and build_refer(inputs, inputs.get("model_type"), inputs.get("task"))
+        refer_moss = None
+        if refer_edit:
+            try:
+                refer_moss, inputs = moss_see(inputs, refer_edit)
+                if not refer_moss:
+                    inputs = as_edit(inputs)
+            except Exception as e:  # noqa: BLE001
+                refer_error = str(e)
 
         for nid, other in list(prompt.items()):
             if not isinstance(other, dict) or nid == pid:
@@ -80,6 +94,26 @@ def split_panels(prompt):
                                           inputs.get("width"), inputs.get("height"))
         except Exception:  # noqa: BLE001
             logging.exception("[CCA Generator] 枠(レイアウト)をプロンプトに組み込めませんでした")
+        refer = None
+        try:
+            refer = {"error": refer_error} if refer_error else refer_moss if refer_edit else build_refer(inputs, inputs.get("model_type"), inputs.get("task"))
+            if refer_edit:
+                pp["refer_settings"] = refer_raw
+            if refer:
+                src = f"{pid_s}.adv" if f"{pid_s}.adv" in prompt else pid_s
+                ref_id = f"{pid_s}.ref"
+                for nid, other in prompt.items():
+                    for k, v in (other.get("inputs") or {}).items():
+                        if isinstance(v, list) and len(v) == 2 and str(v[0]) == src and v[1] == 0:
+                            other["inputs"][k] = [ref_id, 0]
+                        elif refer.get("clip") and isinstance(v, list) and len(v) == 2 and str(v[0]) == pid_s and v[1] == 2 and nid != f"{pid_s}.adv":
+                            other["inputs"][k] = [ref_id, 1]
+                prompt[ref_id] = {"class_type": "CCAGenRef",
+                                  "inputs": {"model": [src, 0], "vae": [pid_s, 3], **({"clip": [pid_s, 2]} if refer.get("clip") else {}), "cfg": json.dumps(refer, ensure_ascii=False)},
+                                  "_meta": {"title": f"{title} (参照画像)"}}
+                pp["refer_settings"] = refer_raw
+        except Exception:  # noqa: BLE001
+            logging.exception("[CCA Generator] 参照画像を組み込めませんでした")
         supported = adv_supported(inputs.get("model_type"), inputs.get("task"))
         terms = []
         if supported and inputs.get("negw_enable"):

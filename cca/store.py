@@ -242,8 +242,23 @@ def save_tile_settings(values):
     return out
 
 
+EQ_FILE = "videoedit_eq.json"
+
+
+def videoedit_eq():
+    return _read(EQ_FILE, {}).get("custom")
+
+
+def save_videoedit_eq(values):
+    if not isinstance(values, list) or len(values) != 10:
+        raise ValueError(tr('設定の形が不正です'))
+    with _lock:
+        _write(EQ_FILE, {"custom": [max(-12.0, min(12.0, float(v))) for v in values]})
+
+
 STYLE_FILE = "text_styles.json"
-STYLE_KEYS = ("font", "size", "color", "stroke", "strokeWidth", "strokeDx", "strokeDy", "strokeAlpha",
+# 画面の書式の項目(web/cca_text.js の STYLE_KEYS)と同じにする(足りないと、テンプレートで書式が戻らない)
+STYLE_KEYS = ("font", "size", "color", "colorA", "stroke", "strokeWidth", "strokeGap", "strokeFront", "strokeDx", "strokeDy", "strokeAlpha",
               "bg", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius", "strokeBlur")
 
 
@@ -254,6 +269,8 @@ def _clean_style(style):
             v = style[k]
             if k in ("font", "color", "stroke", "bg"):
                 out[k] = str(v)[:512]
+            elif k == "strokeFront":
+                out[k] = bool(v)
             else:
                 try:
                     out[k] = float(v)

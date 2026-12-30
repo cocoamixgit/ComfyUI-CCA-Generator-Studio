@@ -164,8 +164,8 @@ def adj_at(item, t_local, ease=None):
     i = max(j for j in range(len(ks)) if _f(ks[j].get("t")) <= t_local)
     a, b = ks[i], ks[i + 1]
     p = min(1.0, max(0.0, (t_local - _f(a.get("t"))) / max(1e-6, _f(b.get("t")) - _f(a.get("t")))))
-    if (item.get("kfEase") or "smooth") == "smooth":
-        p = p * p * (3 - 2 * p)
+    mode = item.get("kfEase") or "smooth"
+    p = p if mode == "linear" else p * p if mode == "in" else 1 - (1 - p) ** 2 if mode == "out" else p * p * (3 - 2 * p)
     return lerp_adj(a["adj"], b["adj"], p)
 
 

@@ -1,0 +1,1 @@
+export default () => ["monocle", "face", "片眼鏡", "head", "#c9a347", (k, d, m) => { const e = d.hp(19, -5, 1.08); return k.G(k.Tor(d.hb * 0.17, d.hb * 0.02, m, e[0], e[1], e[2]), k.Tube([[e[0], e[1] - d.hb * 0.17, e[2]], [e[0] + d.hb * 0.1, e[1] - d.hb * 0.6, e[2] - d.hb * 0.05]], 0.002, m)); }, { metal: 1 }];

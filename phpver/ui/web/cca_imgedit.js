@@ -6,13 +6,14 @@ import { curBrush, newStroke, strokeDab, strokeTo, texMul, setupBrushPanel, BRUS
 import { frameHlHtml, frameHlCss, bindFrameHl, frameHlPad } from "./cca_framehl.js";
 import { rulesHtml, setRule, addRule, SHAPES, shapePath as cutShapePath, PATTERNS, PAT_DEF, PAT_KEYS, patSizeSpace, patFromSizeSpace, featherBase, outlineCanvas, outlineSides, innerOutlineCanvas, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js";
 import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss } from "./cca_sections.js";
-import { saveEntry, openHistory, historyKey, makeThumb, newSid, fmtTime, fileUrl, HIST_EVERY } from "./cca_history.js";
-import { fontApi } from "./cca_videoedit.js";
+import { saveEntry, getEntry, openHistory, historyKey, makeThumb, newSid, fmtTime, fileUrl, HIST_EVERY } from "./cca_history.js";
+import { cloneSectionHtml, initClone } from "./cca_clone.js";
+import { fontApi } from "./cca_fontslist.js";
 import { isPdf, pdfToImages, pdfKey, PDF_ACCEPT, canvasToPdf } from "./cca_pdf.js";
 import { adjOn, adjSig, adjustCanvas, adjStats, adjPanelHtml, adjPanelCss, bindAdjPanel, syncAdjAll, adjActive, selSig, flattenPath } from "./cca_adjust.js";
 import { BLENDS, blendOf, blendOptions, viewBg, setViewBg, attachDroppers, pickColor, selectKey } from "./cca_text.js";
 import { textLayout, drawTextAt, textSectionsHtml, applyTextField, setTextField, sectionCss, bboxHtml, bboxCss, bboxDrag, num as tnum, sec as tsec, STYLE_RESET, STYLE_KEYS,
-  clipboard, pickText, isField, isTextField, snapLines, snapMove, snapResize, showSnapGuides, rotatedBounds, lineX, enhanceNotes } from "./cca_text.js";
+  clipboard, pickText, isField, isTextField, snapLines, snapMove, snapResize, showSnapGuides, rotatedBounds, lineX, holdShift, enhanceNotes } from "./cca_text.js";
 
 const MAX_UNDO = 30;
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -32,7 +33,7 @@ const st = {
   W: 0, H: 0, layers: [], aimg: null, isel: null,
   source: "", name: "",
   undo: [], redo: [], dirty: false, saved: null,
-  tool: "select", snap: true, msel: [], brush: 40, balpha: 100, bhard: 100, bsmooth: 0, bcolor: "#222222", btype: "round", pen: false, penWhat: "both", tol: 32, contig: true, rmMethod: "lama", mzsize: 16, mzmode: "pixel",
+  tool: "select", snap: true, msel: [], brush: 40, balpha: 100, bhard: 100, bsmooth: 0, bcolor: "#222222", btype: "round", pen: true, penWhat: "both", tol: 32, contig: true, rmMethod: "lama", mzsize: 16, mzmode: "pixel",
   tsel: null, secOpen: {}, styles: null, tplSel: "",
   bg: null, bgp: { thr: 0, grow: 0, feather: 0 },
   view: { z: 1, px: 0, py: 0, k: 1, ox: 0, oy: 0 },
@@ -75,18 +76,28 @@ function css() {
 #cca-imged .box{background:#1a1e25;border:0;border-radius:0;width:100%;height:100%;display:flex;flex-direction:column}
 #cca-imged .hd{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #303744;flex-wrap:wrap}
 #cca-imged .hd b{font-size:16px}
-#cca-imged .hd .nm{color:#9fb0c2;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40vw}
+#cca-imged .hd .nm{color:inherit;font-size:13px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:40vw}
 #cca-imged .sp{flex:1}
 #cca-imged .main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) var(--sidew,360px)}
 #cca-imged .stage{position:relative;min-width:0;min-height:0;overflow:hidden;background:repeating-conic-gradient(#2a2f37 0% 25%,#1d2128 0% 50%) 50%/20px 20px}
 #cca-imged .stage.drop{outline:3px dashed #3db4a6;outline-offset:-6px}
 #cca-imged canvas{position:absolute;inset:0;width:100%;height:100%;touch-action:none}
-#cca-imged .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;cursor:pointer;padding:20px}
-#cca-imged .empty b{display:block;font-size:17px;color:#cfd5dc;margin-bottom:6px}
+#cca-imged .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:inherit;cursor:pointer;padding:20px}
+#cca-imged .empty b{display:block;font-size:17px;color:inherit;margin-bottom:6px}
 #cca-imged .zoomv{position:absolute;right:10px;bottom:8px;background:var(--card,rgba(0,0,0,.7));color:var(--text,#fff);border:1px solid rgba(0,0,0,.35);font-size:12px;line-height:1.5;padding:2px 8px;border-radius:4px;font-variant-numeric:tabular-nums;white-space:pre;pointer-events:none;z-index:20}
 #cca-imged .side{border-left:1px solid #303744;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;container-type:inline-size}
+@media (any-pointer:coarse){
+#cca-imged .stage,#cca-imged .stage *:not(textarea):not(input){touch-action:none;-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#cca-imged .hd{-webkit-user-select:none;user-select:none;-webkit-touch-callout:none}
+#cca-imged .cca-split{width:22px;margin-left:-11px;touch-action:none}
+}
+@media (any-pointer:coarse) and (max-width:1199px){
+#cca-imged .hd{padding:6px 10px;gap:6px}
+#cca-imged .hd button{padding:4px 9px}
+#cca-imged .main{grid-template-columns:minmax(0,1fr) var(--sidew,300px)}
+}
 #cca-imged section{border:1px solid #303744;border-radius:12px;padding:9px 12px;background:#161a20}
-#cca-imged h4{margin:0 0 6px;font-size:14px;color:#cfd5dc}
+#cca-imged h4{margin:0 0 6px;font-size:14px;color:inherit}
 #cca-imged .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 #cca-imged button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;font-size:13px}
 #cca-imged button:hover{border-color:#3db4a6}
@@ -95,28 +106,28 @@ function css() {
 #cca-imged button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff;font-weight:700}
 #cca-imged button:disabled{opacity:.45;cursor:default}
 #cca-imged select{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 8px;font:inherit;font-size:13px;max-width:100%;flex:1;min-width:0}
-#cca-imged label.rg{display:grid;grid-template-columns:8em minmax(0,1fr) 4.5em;gap:6px;align-items:center;font-size:13px;color:#c9d1da;margin-top:4px}
+#cca-imged label.rg{display:grid;grid-template-columns:8em minmax(0,1fr) 4.5em;gap:6px;align-items:center;font-size:13px;color:inherit;margin-top:4px}
 #cca-imged label.rg.off{opacity:.45}
-#cca-imged label.fl{display:grid;grid-template-columns:8em minmax(0,1fr);gap:6px;align-items:center;font-size:13px;color:#c9d1da;margin-top:4px}
+#cca-imged label.fl{display:grid;grid-template-columns:9.5em minmax(0,1fr);gap:6px;align-items:center;font-size:13px;color:inherit;margin-top:4px}
 #cca-imged input[type=range]{width:100%;accent-color:#3db4a6}
 #cca-imged input[type=number]{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:3px 5px;font:inherit;font-size:13px;width:100%;box-sizing:border-box}
-#cca-imged .note{font-size:13px;color:#9fb0c2;margin-top:4px}
+#cca-imged .note{font-size:13px;color:inherit;margin-top:4px}
 #cca-imged .guide{font-size:13px;margin-top:6px;color:#e8d9b5}
 #cca-imged .guide .lead{color:#e8d9b5;background:#231d12;border:1px solid #6b5422;border-radius:6px;padding:6px 8px}
 #cca-imged .guide .cca-help button{padding:2px 8px;font-size:12.5px}
 #cca-imged .guide .cca-help summary{margin-top:0;color:inherit}
-#cca-imged details summary{cursor:pointer;color:#cfd5dc;font-size:13px;margin-top:6px}
-#cca-imged .busy{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:#000d;padding:6px 12px;border-radius:8px;display:none;z-index:3;
+#cca-imged details summary{cursor:pointer;color:inherit;font-size:13px;margin-top:6px}
+#cca-imged .busy{position:absolute;left:50%;top:12px;transform:translateX(-50%);background:var(--card,#161a20);color:var(--text,#e8ecf2);border:1px solid var(--border,#303744);box-shadow:0 4px 14px #0005;padding:6px 12px;border-radius:8px;display:none;z-index:3;
   max-width:calc(100% - 24px);box-sizing:border-box}
 #cca-imged .busy.on{display:block}
 #cca-imged .busy.job{border:1px solid #3db4a6;padding:10px 14px;width:min(440px,calc(100% - 24px));box-shadow:0 8px 24px #000a}
-#cca-imged .busy .jt{font-weight:700;color:#fff}
-#cca-imged .busy .js{font-size:13px;color:#cfe9e5;margin-top:2px}
-#cca-imged .busy .jb{height:8px;background:#2a2f37;border-radius:4px;overflow:hidden;margin-top:8px;position:relative}
+#cca-imged .busy .jt{font-weight:700;color:inherit}
+#cca-imged .busy .js{font-size:13px;color:inherit;margin-top:2px}
+#cca-imged .busy .jb{height:8px;background:var(--border,#2a2f37);border-radius:4px;overflow:hidden;margin-top:8px;position:relative}
 #cca-imged .busy .jb i{display:block;height:100%;background:#3db4a6;width:0;transition:width .4s;position:absolute;left:0;top:0}
 #cca-imged .busy .jb.ind i{width:35%;transition:none;animation:cca-imged-ind 1.4s ease-in-out infinite}
 @keyframes cca-imged-ind{0%{left:-35%}100%{left:100%}}
-#cca-imged .busy .jm{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:#9fb0c2;margin-top:4px}
+#cca-imged .busy .jm{display:flex;justify-content:space-between;gap:8px;font-size:12px;color:inherit;margin-top:4px}
 #cca-imged .busy .jm .je{white-space:nowrap}
 #cca-imged .busy .jm .jr{text-align:right}
 #cca-imged .busy .jc{margin-top:8px}
@@ -132,9 +143,9 @@ function css() {
 #cca-imged .lcbox .bb-h{border-color:#ffd24d}
 #cca-imged .lcbox .bb-rot,#cca-imged .lcbox .bb-stem{display:none}
 #cca-imged .lcrop{margin-top:8px;padding-top:6px;border-top:1px solid #303744}
-#cca-imged .lcrop .lch{font-size:13px;font-weight:700;color:#cfd5dc;margin-bottom:2px}
+#cca-imged .lcrop .lch{font-size:13px;font-weight:700;color:inherit;margin-bottom:2px}
 #cca-imged .ly .ctag{color:#c77dff;font-weight:700}
-#cca-imged .cbox .cdim,#cca-imged .lcbox .cdim{position:absolute;left:4px;top:4px;background:#000b;color:#ffd24d;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
+#cca-imged .cbox .cdim,#cca-imged .lcbox .cdim{position:absolute;left:4px;top:4px;background:#000c;color:#ffd24d;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
 #cca-imged .lylist{display:flex;flex-direction:column;gap:3px;margin:6px 0;max-height:240px;overflow:auto}
 #cca-imged .ly{display:flex;gap:6px;align-items:center;padding:3px 6px;border:1px solid #303744;border-radius:6px;background:#13161b;cursor:pointer;font-size:13px}
 #cca-imged .ly.sel{border-color:#4f8bff;background:#1a2540}
@@ -142,7 +153,7 @@ function css() {
 #cca-imged .ly.dropa{box-shadow:inset 0 -2px 0 #3db4a6}
 #cca-imged .ly .ln{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 #cca-imged .ly .th{width:34px;height:24px;flex:none;border-radius:3px;background:repeating-conic-gradient(#3a3f48 0% 25%,#2a2e35 0% 50%) 0 0/8px 8px;position:static}
-#cca-imged .ly .tt{display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:#cfd5dc}
+#cca-imged .ly .tt{display:inline-flex;align-items:center;justify-content:center;font-weight:700;color:inherit}
 #cca-imged .ly .act{font-size:11px;color:#ffd24d;white-space:nowrap}
 #cca-imged .obox.locked [data-h]{display:none}
 #cca-imged [data-c="lyinsp"].locked,#cca-imged [data-c="txinsp"].locked{opacity:.55;pointer-events:none}
@@ -158,9 +169,15 @@ function css() {
 #cca-imged .shapes button{padding:4px 7px;font-size:12.5px}
 #cca-imged textarea.tedit{position:absolute;left:0;top:0;width:4px;height:20px;min-height:0;padding:0;margin:0;border:0;opacity:0;resize:none;overflow:hidden;
   white-space:pre;font-size:16px;line-height:20px;z-index:6;pointer-events:none;background:transparent;color:transparent;caret-color:transparent}
-#cca-imged .g2{display:grid;grid-template-columns:repeat(auto-fit,minmax(9.5em,1fr));gap:2px 14px}
-#cca-imged .g2 label.fl{grid-template-columns:minmax(0,1fr) minmax(4.9em,7em)}
-#cca-imged .g2 > label.fl:has(.cca-cpk),#cca-imged .g2 > label.fl:has(input[type=color]){grid-column:1 / -1;grid-template-columns:5.5em minmax(0,1fr)}
+#cca-imged .g2{display:grid;grid-template-columns:repeat(auto-fill,minmax(16em,1fr));gap:2px 14px}
+#cca-imged .g2 label.fl{grid-template-columns:9.5em minmax(0,1fr)}#cca-imged .g2 > button[data-ga=swapfs]{justify-self:start;align-self:center;white-space:nowrap}
+#cca-imged select[data-c="placepick"]{flex:1 1 100%;min-width:0}
+#cca-imged div.fl{font-size:13px;color:inherit}
+#cca-imged .g2 > label.fl:has(.cca-cpk),#cca-imged .g2 > label.fl:has(input[type=color]){grid-column:1 / -1;grid-template-columns:9.5em minmax(0,1fr)}
+#cca-imged .g2 > label.fl .cca-cpk,#cca-imged .g2 > label.fl > input[type=color]{max-width:14em}
+#cca-imged .mnbtn,#cca-imged .mntabs,#cca-imged .mnsplit,#cca-imged .mnout,#cca-imged .mncol{display:none}
+#cca-imged.mob .hd .nm{display:none}#cca-imged.mob .mncol{display:inline-flex;align-self:stretch}#cca-imged.mob .mncol .cca-cpk{gap:14px;align-items:center}#cca-imged.mob .mncol .cca-cpk .cca-dropper{align-self:stretch;font-size:13px;padding:0 clamp(10px,3.2vw,20px)}#cca-imged.mob .mnbtn.mnadd{display:none}#cca-imged.mob .main.mnopen .mnbtn.mnadd{display:block}#cca-imged.mob .mnbar{position:absolute;right:10px;bottom:10px;z-index:21;display:flex;gap:8px}#cca-imged.mob .mncol .cca-cpk input[type=color]{flex:none;width:34px;height:34px;min-width:0;padding:0;border-radius:50%;overflow:hidden;-webkit-appearance:none;appearance:none}#cca-imged.mob .mncol input[type=color]::-webkit-color-swatch-wrapper{padding:0}#cca-imged.mob .mncol input[type=color]::-webkit-color-swatch{border-radius:50%}#cca-imged.mob .main[data-tab=out] .mnout{display:flex;flex-wrap:wrap;gap:6px;order:-1}#cca-imged.mob .main[data-tab=out] .mnout.mnfoot{order:998}#cca-imged.mob .mnout button{flex:1 1 auto;padding:8px 6px}#cca-imged.mob .main{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) auto}#cca-imged.mob .cca-split,#cca-imged.mob .zoomv,#cca-imged.mob .secbar{display:none!important}#cca-imged.mob .mnbtn{display:block;padding:8px 20px;font-size:14px;border-radius:18px}#cca-imged.mob .side{display:none;border-left:0;border-top:1px solid #303744}#cca-imged.mob .main.mnopen{display:flex;flex-direction:column}#cca-imged.mob .main.mnopen .stage{flex:1 1 0}#cca-imged.mob .main.mnopen .side{display:flex;flex:0 1 var(--sideh,50%);min-height:0}#cca-imged.mob .main.mnopen .mnsplit{display:flex;flex:none;height:22px;align-items:center;justify-content:center;cursor:row-resize;touch-action:none;background:var(--card,#161a20);border-top:1px solid var(--border,#303744)}#cca-imged.mob .mnsplit::before{content:"";width:48px;height:5px;border-radius:3px;background:var(--border,#3a4250)}#cca-imged.mob .mntabs{display:flex;gap:4px;order:-1;position:sticky;top:-10px;z-index:5;padding:4px 0;background:var(--card,#161a20)}#cca-imged.mob .mntabs button{flex:1;min-width:0;padding:8px 2px;font-size:13px}#cca-imged.mob .mntabs button.on{background:var(--accent,#3db4a6);color:#fff}#cca-imged.mob .side section[data-sec]{display:none}#cca-imged.mob .main[data-tab=tools] .side section[data-sec=tools],#cca-imged.mob .main[data-tab=layers] .side section[data-sec=layers],#cca-imged.mob .main[data-tab=layers] .side section[data-sec=text],#cca-imged.mob .main[data-tab=layers] .side section[data-sec=shapes],#cca-imged.mob .main[data-tab=adjust] .side section[data-sec=adjust],#cca-imged.mob .main[data-tab=adjust] .side section[data-sec=bg],#cca-imged.mob .main[data-tab=adjust] .side section[data-sec=remove],#cca-imged.mob .main[data-tab=adjust] .side section[data-sec=clone],#cca-imged.mob .main[data-tab=out] .side section[data-sec=canvas],#cca-imged.mob .main[data-tab=out] .side section[data-sec=watermark],#cca-imged.mob .main[data-tab=out] .side section[data-sec=output]{display:block!important}
+@media (max-width:430px){#cca-imged .hd button{padding-left:5px;padding-right:5px}}
 #cca-imged input[type=text]{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:3px 6px;font:inherit;font-size:13px;width:100%;box-sizing:border-box}
 #cca-imged .tlist{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
 #cca-imged .tlist button{max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
@@ -189,7 +206,7 @@ function build() {
   ui.id = "cca-imged";
   ui.tabIndex = -1;
   ui.innerHTML = `<div class="box">
-    <div class="hd"><b>画像編集</b><span class="nm" data-c="name"></span><span class="sp"></span>
+    <div class="hd"><b>画像編集</b><span class="nm" data-c="name"></span><span class="mncol"><input type="color" data-c="bcolor2" value="#222222" title="ブラシの色" aria-label="ブラシの色"></span><span class="sp"></span>
       <button data-c="undo" title="元に戻す(Ctrl+Z)" disabled>↶ 元に戻す</button>
       <button data-c="redo" title="やり直す(Ctrl+Y)" disabled>↷ やり直す</button>
       <button data-c="hsave" title="今の編集(文字のレイヤーも)を一時保存します(Ctrl+S)。🕘 履歴から開き直せます" disabled>📌 一時保存</button>
@@ -198,14 +215,17 @@ function build() {
       <button data-c="download" title="パソコンに「元の名前_edit.png」でダウンロードします" disabled>⬇ ダウンロード</button>
       <button data-c="copyimg" title="今の見た目をそのまま、画像としてクリップボードにコピーします(PNG)" disabled>📝クリップボードにコピー</button>
       <button data-c="use" title="保存してから入力画像1にします" disabled>入力画像1に使う</button>
+      <button class="pri" data-c="apply" hidden title="保存せずに、この画像を文章編集のフリーページに入れて戻ります" disabled>文章編集に適用</button>
       <button data-c="close">閉じる</button></div>
     <div class="main">
       <div class="stage"><canvas></canvas><div class="obox" data-c="ibox"></div><div class="cbox" data-c="cbox"></div><div class="lcbox" data-c="lcbox"></div><textarea class="tedit" data-c="tedit" spellcheck="false" autocomplete="off" aria-label="文字"></textarea><div class="tbox" data-c="tbox"></div>
         <div class="empty" data-c="empty"><div><b>画像を選んでください</b>ここをクリックして選ぶか、画像をドラッグ&ドロップします。コピーした画像は Ctrl+V で貼り付けられます。
           前の作業は、上の「🕘 履歴」から開き直せます。</div></div>
-        <div class="busy"></div><div class="zoomv" data-c="zoomv"></div></div>
+        <div class="busy"></div><div class="zoomv" data-c="zoomv"></div><div class="mnbar"><button type="button" class="mnbtn mnadd" data-c="mnadd">画像挿入</button><button type="button" class="mnbtn" data-c="mnbtn">メニュー</button></div></div>
       <div class="side">
-        <div class="row secbar" data-c="secbar"></div>
+        <div class="mntabs" data-c="mntabs"><button type="button" data-tab="tools">ツール</button><button type="button" data-tab="layers">レイヤー</button><button type="button" data-tab="adjust">補正</button><button type="button" data-tab="out">出力</button></div>
+        <div class="mnout" data-c="mnout"></div><div class="mnout mnfoot" data-c="mnfoot"></div>
+<div class="row secbar" data-c="secbar"></div>
         <section data-sec="tools"><h4>ツール</h4>
           <div class="row">
             <button data-tool="select" class="on" title="押したレイヤー(画像・文字)を選び、枠で動かす・大きさ・回転を変える">↖ 選択</button>
@@ -252,7 +272,7 @@ function build() {
           </div>
           <div class="note" data-c="toolnote"></div></section>
         <section data-sec="layers" data-c="lysec"><h4>レイヤー</h4>
-          <div class="row"><select data-c="placepick" title="画像を選んで、新しいレイヤーとして挿入します(何も開いていなければ、その画像で開きます)"></select><button data-c="placerf" title="保存先(output)と input のファイルの一覧を読み直して、最新にします">更新</button><button data-c="placeup" title="パソコンの画像を選んで、新しいレイヤーとして挿入します(何も開いていなければ、その画像で開きます)">＋ 画像を挿入</button><button data-c="newlayer" title="何も描かれていない透明なレイヤーを追加します(お絵描きなどに使います)">＋ 新規レイヤー</button></div>
+          <div class="row"><select data-c="placepick" title="ライブラリの画像を選んで、新しいレイヤーとして挿入します(何も開いていなければ、その画像で開きます)"></select><button data-c="placerf" title="保存先(output)と input のファイルの一覧を読み直して、最新にします">更新</button><button data-c="placeup" title="パソコンの画像を選んで、新しいレイヤーとして挿入します(何も開いていなければ、その画像で開きます)">＋ 画像を挿入</button><button data-c="newlayer" title="何も描かれていない透明なレイヤーを追加します(お絵描きなどに使います)">＋ 新規レイヤー</button></div>
           <div class="lylist" data-c="lylist"></div>
           <div class="row lyops"><button data-lo="top" title="いちばん前へ">⏫ 一番前</button><button data-lo="up" title="1 つ前へ">前へ</button><button data-lo="down" title="1 つ後ろへ">後ろへ</button><button data-lo="bottom" title="いちばん後ろへ">⏬ 一番後ろ</button>
             <button data-lo="dup" title="複製(Ctrl+C → Ctrl+V でも)">⧉ 複製</button><button data-lo="lock" title="ロックすると、画面の上で選ぶ・動かす・変える・消すができなくなります(一覧からは選べます)">ロック</button><button data-lo="del" title="消す(Delete)">🗑 消す</button>
@@ -282,13 +302,18 @@ function build() {
           <div class="guide" data-c="bgguide" hidden></div>
           <div class="row" style="margin-top:6px"><button data-tool="wand" title="クリックした所と似た色を透明にする">色で抜く</button></div>
           ${wandOpts("bg")}</section>
-        <section class="sec-folded" data-sec="remove"><h4>オブジェクト除去(AI)</h4>
+        <section class="sec-folded" data-sec="remove"><h4>修正ブラシ</h4>
           <div class="row"><button data-tool="remove" title="消したい部分を塗る(「塗った所を消す」で消える)">🖌 塗る</button>
             <button data-tool="rmerase" title="除去範囲の塗りを、なぞった所だけ消します(塗りすぎた所を戻す)">🧽 塗りを消す</button>
             <label class="row" style="font-size:13px;gap:4px" title="塗る・塗りを消すブラシの太さ(画像の px)">太さ <input type="number" data-c="rmbrush" min="2" max="400" step="1" value="40" style="width:5em"></label></div>
-          <label class="fl">方法<select data-c="rmmethod">
+          <label class="fl" style="display:none">方法<select data-c="rmmethod">
             <option value="lama">軽い(LaMa・約 200MB)</option>
-            <option value="flux">きれい(FLUX.2 Klein・重い)</option></select></label>
+            <option value="flux">きれい(FLUX.2 Klein・重い)</option>
+            <option value="basic">モデルを使わない(まわりから埋める)</option></select></label>
+          <div data-c="rmfillbox"><label class="fl">埋め方<select data-c="rmfill">
+            <option value="patch">近くの模様をコピー</option>
+            <option value="stretch">引き伸ばして埋める</option></select></label>
+            ${range("rmrange", "参照する範囲(px)", 8, 300, 1, 60)}</div>
           <div class="note" data-c="rmnote"></div>
           <div data-c="rmoncebox"><label class="row" title="塗って筆を離すたびに、その場で消します(「塗った所を消す」を押さなくても反映されます)。Ctrl+Z で 1 筆ずつ戻せます" style="margin-top:4px;font-size:13px;flex-wrap:nowrap;align-items:flex-start"><input type="checkbox" data-c="rmonce" style="margin-top:3px"> <span>1筆ごとに反映する(塗って離すとすぐ消える)</span></label></div>
           <div class="row" style="margin-top:6px"><button class="pri" data-c="rm">塗った所を消す</button><button data-c="rmclear" title="除去範囲の塗りを全部消します(元に戻せます)">塗りを全部消す</button>
@@ -323,15 +348,16 @@ function build() {
               作業の大きさ(MP = 百万画素)を上げると細かくなりますが、遅くなり、メモリも使います。</div>
             <div class="note">ライセンス: FLUX.2 Klein 4B・オブジェクト除去 LoRA(fal)とも Apache-2.0(商用可)。</div>
           </details></section>
+        ${cloneSectionHtml(range)}
         <section data-sec="adjust"><h4>色・明るさの補正</h4><div data-c="adjbox"></div></section>
-        <section class="sec-folded" data-sec="canvas" data-c="cvsec"><h4>キャンバス(大きさ・トリミング)</h4>
+        <section class="sec-folded" data-sec="canvas" data-c="cvsec"><h4>キャンバスサイズ(出力サイズ)</h4>
           <div class="note" data-c="cvinfo"></div>
           <div class="g2"><label class="fl">幅(px)<input type="number" data-cv="w" min="1" max="16384" step="1"></label>
             <label class="fl">高さ(px)<input type="number" data-cv="h" min="1" max="16384" step="1"></label></div>
           <label class="row" style="font-size:13px"><input type="checkbox" data-cv="keep" checked> <span>縦横比を保つ</span></label>
           <div class="row" style="margin-top:4px"><label class="row" style="font-size:13px">倍率 <input type="number" data-cv="pct" min="1" max="1000" step="1" value="100" style="width:5.5em"> %</label>
             <button class="pri" data-ca="resize" title="キャンバスを、置いたレイヤーごと拡大・縮小します(元に戻せます)">リサイズ</button></div>
-          <div class="row" style="margin-top:6px"><button data-ca="crop" title="枠で範囲を決めて切り抜きます。外まで広げると余白になります">✂ トリミング…</button>
+          <div class="row" style="margin-top:6px"><button data-ca="crop" title="枠で、書き出す範囲(キャンバスの大きさ)を決めます。レイヤーは切らずに残り、キャンバスからはみ出た所は書き出されません。外まで広げると余白になります">▭ 範囲で指定…</button>
             <button data-ca="fitall" title="置いたレイヤーがすべて入る大きさに、キャンバスを広げる / 狭める">全部が入る大きさに</button></div>
           <label class="fl" title="透明な所の見え方です(書き出す画像には関係しません。書き出しの背景は「書き出し」で選びます)">背景の表示<span class="row" style="flex-wrap:nowrap;gap:6px;min-width:0">
             <select data-c="vbg" style="flex:1;min-width:0"><option value="checker">透明柄</option><option value="white">白</option><option value="black">黒</option><option value="color">色を選ぶ</option></select>
@@ -343,14 +369,14 @@ function build() {
               <option value="16:9">16:9</option><option value="9:16">9:16</option></select></label>
             <div class="g2"><label class="fl">左(px)<input type="number" data-cr="x" step="1"></label><label class="fl">上(px)<input type="number" data-cr="y" step="1"></label>
               <label class="fl">幅(px)<input type="number" data-cr="w" min="1" step="1"></label><label class="fl">高さ(px)<input type="number" data-cr="h" min="1" step="1"></label></div>
-            <div class="row" style="margin-top:4px"><button class="pri" data-ca="cropok">✂ この範囲にする</button><button data-ca="cropno">やめる</button></div>
-            <div class="note">枠の中をドラッグで動かし、角・辺で大きさを変えます(Shift で比率をそのまま)。キャンバスの外まで広げると、そこは余白(書き出しの背景)になります。Enter で決定、Esc でやめます。</div>
+            <div class="row" style="margin-top:4px"><button class="pri" data-ca="cropok">この大きさにする</button><button data-ca="cropno">やめる</button></div>
+            <div class="note">枠の中をドラッグで動かし、角・辺で大きさを変えます(Shift で比率をそのまま)。レイヤーは切らずに残り、キャンバスからはみ出た所は書き出されません。キャンバスの外まで広げると、そこは余白(書き出しの背景)になります。Enter で決定、Esc でやめます。</div>
           </div></section>
         <section class="sec-folded" data-sec="watermark"><h4>透かし</h4>
           <div class="row"><button data-c="wm" title="登録した透かし画像(ロゴなど)を、右下・左下・右上・左上・真ん中に入れます">💧 透かしを入れる…</button></div>
           <div class="note">透かしの画像を登録しておき、置く所・大きさ(画像に対しての %)・余白・不透明度を決めて「透かし追加」で入れます。</div></section>
         <section class="sec-folded" data-sec="output" data-c="outsec"><h4>書き出し(保存・ダウンロード)</h4>
-          <label class="fl">形式<select data-o="fmt"><option value="png">PNG(劣化なし・透明も)</option><option value="jpeg">JPEG(小さい・透明なし)</option><option value="webp">WebP(小さい・透明も)</option><option value="pdf">PDF(1 ページ・印刷や配布に)</option></select></label>
+          <label class="fl">形式<select data-o="fmt"><option value="png">PNG(劣化なし・透明も)</option><option value="jpeg">JPEG(小さい・透明なし)</option><option value="webp">WebP(小さい・透明も)</option><option value="pdf">PDF(1 ページ・印刷や配布に)</option><option value="svg">SVG(図形はベクターのまま)</option></select></label>
           <label class="fl" data-orow="q">画質(%)<input type="number" data-o="q" min="1" max="100" step="1"></label>
           <label class="fl">背景<select data-o="bg"><option value="transparent">透明</option><option value="white">白</option><option value="black">黒</option><option value="color">色を選ぶ</option></select></label>
           <label class="fl" data-orow="color">背景の色<input type="color" data-o="color"></label>
@@ -365,7 +391,7 @@ function build() {
 
 const $ = (sel) => ui.querySelector(sel);
 const $$ = (sel) => [...ui.querySelectorAll(sel)];
-const BUSY_KEYS = ["save", "download", "copyimg", "use", "bg", "rm", "rmclear", "wm", "txadd", "hsave"];
+const BUSY_KEYS = ["save", "download", "copyimg", "use", "apply", "bg", "rm", "rmclear", "wm", "txadd", "hsave"];
 function busy(text) {
   st.busy = !!text;
   const b = $(".busy");
@@ -375,11 +401,294 @@ function busy(text) {
   else refresh();
 }
 
+// ---------------------------------------------------------------- SVG -> path layers (vector shapes that can be moved, resized and recolored one by one)
+const SVG_MAX_SHAPES = 5000;
+const SVG_NS = "http://www.w3.org/2000/svg", XLINK_NS = "http://www.w3.org/1999/xlink";
+const isSvgValue = (v) => /\.svg(?![a-z0-9_])/i.test(String(v || ""));
+function arcCubics(x1, y1, rx, ry, ang, fa, fs, x2, y2) {
+  rx = Math.abs(rx); ry = Math.abs(ry);
+  if (!rx || !ry || (x1 === x2 && y1 === y2)) return null;
+  const phi = (ang * Math.PI) / 180, cs = Math.cos(phi), sn = Math.sin(phi);
+  const dx = (x1 - x2) / 2, dy = (y1 - y2) / 2, xp = cs * dx + sn * dy, yp = -sn * dx + cs * dy;
+  const lam = (xp * xp) / (rx * rx) + (yp * yp) / (ry * ry);
+  if (lam > 1) { rx *= Math.sqrt(lam); ry *= Math.sqrt(lam); }
+  const den = rx * rx * yp * yp + ry * ry * xp * xp;
+  let co = Math.sqrt(Math.max(0, (rx * rx * ry * ry - den) / den));
+  if (fa === fs) co = -co;
+  const cxp = (co * rx * yp) / ry, cyp = (-co * ry * xp) / rx;
+  const cx = cs * cxp - sn * cyp + (x1 + x2) / 2, cy = sn * cxp + cs * cyp + (y1 + y2) / 2;
+  const angle = (ux, uy, vx, vy) => Math.atan2(ux * vy - uy * vx, ux * vx + uy * vy);
+  const t1 = angle(1, 0, (xp - cxp) / rx, (yp - cyp) / ry);
+  let dt = angle((xp - cxp) / rx, (yp - cyp) / ry, (-xp - cxp) / rx, (-yp - cyp) / ry);
+  if (!fs && dt > 0) dt -= 2 * Math.PI; else if (fs && dt < 0) dt += 2 * Math.PI;
+  const n = Math.max(1, Math.ceil(Math.abs(dt) / (Math.PI / 2) - 1e-9)), d = dt / n, kk = (4 / 3) * Math.tan(d / 4);
+  const pt = (t) => [cx + rx * Math.cos(t) * cs - ry * Math.sin(t) * sn, cy + rx * Math.cos(t) * sn + ry * Math.sin(t) * cs];
+  const dv = (t) => [-rx * Math.sin(t) * cs - ry * Math.cos(t) * sn, -rx * Math.sin(t) * sn + ry * Math.cos(t) * cs];
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    const a = t1 + i * d, b = a + d, p0 = pt(a), p1 = pt(b), d0 = dv(a), d1 = dv(b);
+    out.push([p0[0] + kk * d0[0], p0[1] + kk * d0[1], p1[0] - kk * d1[0], p1[1] - kk * d1[1], i === n - 1 ? x2 : p1[0], i === n - 1 ? y2 : p1[1]]);
+  }
+  return out;
+}
+// the "d" of a <path> -> sub paths of points with Bezier handles ({x, y, hi: incoming handle, ho: outgoing handle})
+function svgPathSubs(d) {
+  const s = String(d || "");
+  let i = 0;
+  const sep = () => { while (i < s.length && /[\s,]/.test(s[i])) i++; };
+  const NUM = /[-+]?(?:\d*\.\d+|\d+\.?\d*)(?:[eE][-+]?\d+)?/y;
+  const num = () => { sep(); NUM.lastIndex = i; const m = NUM.exec(s); if (!m) throw new Error("number"); i = NUM.lastIndex; return +m[0]; };
+  const flag = () => { sep(); const c = s[i++]; if (c !== "0" && c !== "1") throw new Error("flag"); return c === "1"; };
+  const subs = [];
+  let cur = null, x = 0, y = 0, sx = 0, sy = 0, lc = null, lq = null, cmd = "", pc = "";
+  const start = (nx, ny) => { cur = { pts: [{ x: nx, y: ny }], closed: false }; subs.push(cur); };
+  const last = () => cur.pts[cur.pts.length - 1];
+  const line = (nx, ny) => { if (!cur) start(x, y); cur.pts.push({ x: nx, y: ny }); x = nx; y = ny; };
+  const cubic = (c1x, c1y, c2x, c2y, nx, ny) => {
+    if (!cur) start(x, y);
+    const p = last();
+    p.ho = [c1x - p.x, c1y - p.y];
+    cur.pts.push({ x: nx, y: ny, hi: [c2x - nx, c2y - ny] });
+    x = nx; y = ny; lc = [c2x, c2y];
+  };
+  try {
+    for (;;) {
+      sep();
+      if (i >= s.length) break;
+      if (/[A-Za-z]/.test(s[i])) cmd = s[i++];
+      else if (!cmd) break;
+      const C = cmd.toUpperCase(), rel = cmd !== C, ox = rel ? x : 0, oy = rel ? y : 0;
+      if (C === "Z") {
+        if (cur) {
+          cur.closed = true;
+          const a = cur.pts[0], b = last();
+          if (cur.pts.length > 1 && Math.abs(a.x - b.x) < 1e-6 && Math.abs(a.y - b.y) < 1e-6) { if (b.hi) a.hi = b.hi; cur.pts.pop(); }
+          cur = null;
+        }
+        x = sx; y = sy; lc = lq = null; cmd = ""; pc = "Z";
+        continue;
+      }
+      if (C === "M") {
+        const nx = num() + ox, ny = num() + oy;
+        start(nx, ny); x = sx = nx; y = sy = ny;
+        cmd = rel ? "l" : "L"; lc = lq = null; pc = "M";
+        continue;
+      }
+      if (C === "L") { const nx = num() + ox, ny = num() + oy; line(nx, ny); }
+      else if (C === "H") line(num() + ox, y);
+      else if (C === "V") line(x, num() + oy);
+      else if (C === "C") { const v = [num() + ox, num() + oy, num() + ox, num() + oy, num() + ox, num() + oy]; cubic(...v); }
+      else if (C === "S") {
+        const c1 = (pc === "C" || pc === "S") && lc ? [2 * x - lc[0], 2 * y - lc[1]] : [x, y];
+        const v = [num() + ox, num() + oy, num() + ox, num() + oy];
+        cubic(c1[0], c1[1], ...v);
+      } else if (C === "Q" || C === "T") {
+        const q = C === "Q" ? [num() + ox, num() + oy] : (pc === "Q" || pc === "T") && lq ? [2 * x - lq[0], 2 * y - lq[1]] : [x, y];
+        const nx = num() + ox, ny = num() + oy, x0 = x, y0 = y;
+        cubic(x0 + (2 / 3) * (q[0] - x0), y0 + (2 / 3) * (q[1] - y0), nx + (2 / 3) * (q[0] - nx), ny + (2 / 3) * (q[1] - ny), nx, ny);
+        lq = q;
+      } else if (C === "A") {
+        const rx = num(), ry = num(), ang = num(), fa = flag(), fs = flag(), nx = num() + ox, ny = num() + oy;
+        const segs = arcCubics(x, y, rx, ry, ang, fa, fs, nx, ny);
+        if (segs) for (const c of segs) cubic(...c); else line(nx, ny);
+      } else break;
+      if (C !== "Q" && C !== "T") lq = null;
+      if (C !== "C" && C !== "S") lc = null;
+      pc = C;
+    }
+  } catch { /* the rest of a broken "d" is left out, like browsers do */ }
+  return subs.filter((q) => q.pts.length >= 2);
+}
+function svgElemSubs(el) {
+  const n = el.nodeName.toLowerCase(), A = (k) => parseFloat(el.getAttribute(k)) || 0;
+  if (n === "path") return svgPathSubs(el.getAttribute("d"));
+  if (n === "rect") {
+    const x = A("x"), y = A("y"), w = A("width"), h = A("height");
+    return w > 0 && h > 0 ? [{ closed: true, pts: [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }] }] : [];
+  }
+  if (n === "circle" || n === "ellipse") {
+    const cx = A("cx"), cy = A("cy"), rx = n === "circle" ? A("r") : A("rx"), ry = n === "circle" ? A("r") : A("ry"), K = 0.5523;
+    if (!(rx > 0 && ry > 0)) return [];
+    return [{ closed: true, pts: [
+      { x: cx + rx, y: cy, hi: [0, -K * ry], ho: [0, K * ry] }, { x: cx, y: cy + ry, hi: [K * rx, 0], ho: [-K * rx, 0] },
+      { x: cx - rx, y: cy, hi: [0, K * ry], ho: [0, -K * ry] }, { x: cx, y: cy - ry, hi: [-K * rx, 0], ho: [K * rx, 0] }] }];
+  }
+  if (n === "line") return [{ closed: false, pts: [{ x: A("x1"), y: A("y1") }, { x: A("x2"), y: A("y2") }] }];
+  const v = String(el.getAttribute("points") || "").trim().split(/[\s,]+/).map(Number), pts = [];
+  for (let k = 0; k + 1 < v.length; k += 2) if (Number.isFinite(v[k]) && Number.isFinite(v[k + 1])) pts.push({ x: v[k], y: v[k + 1] });
+  return pts.length >= 2 ? [{ closed: n === "polygon", pts }] : [];
+}
+function cssColor(c) {
+  const m = /rgba?\(\s*([\d.]+)[,\s]+([\d.]+)[,\s]+([\d.]+)(?:\s*[,/]\s*([\d.]+%?))?/.exec(c || "");
+  if (!m) return null;
+  const a = m[4] == null ? 1 : m[4].endsWith("%") ? parseFloat(m[4]) / 100 : +m[4];
+  return { hex: "#" + [m[1], m[2], m[3]].map((q) => clamp(Math.round(+q), 0, 255).toString(16).padStart(2, "0")).join(""), a };
+}
+// a paint of an element (fill / stroke): a color, or the first color of a gradient
+const svgRef = (root, e) => { const id = (e.getAttribute("href") || e.getAttributeNS(XLINK_NS, "href") || "").replace(/^#/, ""); return id ? root.querySelector(`#${CSS.escape(id)}`) : null; };
+const numOr = (v, d) => (Number.isFinite(v) ? v : d);
+function svgPaint(root, v) {
+  if (!v || v === "none") return null;
+  const id = /url\(\s*["']?#([^"')]+)/.exec(v)?.[1];
+  if (id) {
+    const g = root.querySelector(`#${CSS.escape(id)}`), n = g?.nodeName.toLowerCase();
+    if (n === "lineargradient" || n === "radialgradient") {
+      const stop = svgStops(root, g)[0];
+      const c = stop ? cssColor(getComputedStyle(stop).stopColor) : null;
+      return c ? { ...c, gref: g } : null;
+    }
+    // a pattern (a repeated picture) cannot be a shape fill: use the first color in it
+    if (n === "pattern") for (const e of g.querySelectorAll("path,rect,circle,ellipse,polygon,polyline")) { const c = cssColor(getComputedStyle(e).fill); if (c) return c; }
+    return /\)\s*(\S.*)$/.test(v) ? cssColor(/\)\s*(\S.*)$/.exec(v)[1]) : null;  // the fallback color after url(...)
+  }
+  return cssColor(v);
+}
+// the stops / an attribute of a gradient, following href to the gradient it is based on
+function svgStops(root, g) {
+  for (let e = g, n = 0; e && n < 10; n++, e = svgRef(root, e)) { const s2 = e.querySelectorAll("stop"); if (s2.length) return [...s2]; }
+  return [];
+}
+function svgGradAttr(root, g, k) {
+  for (let e = g, n = 0; e && n < 10; n++, e = svgRef(root, e)) if (e.hasAttribute(k)) return e.getAttribute(k);
+  return null;
+}
+// an SVG gradient as the shape's gradient: its own coordinates, and a matrix from them to the shape (0..1 of its box)
+function svgGradient(root, gEl, el, Md, x0, y0, w, h, W, H, fillA) {
+  const lin = gEl.nodeName.toLowerCase() === "lineargradient", A = (k) => svgGradAttr(root, gEl, k);
+  const box = (A("gradientUnits") || "objectBoundingBox") !== "userSpaceOnUse";
+  const len = (k, d, dim) => { const v = A(k); if (v == null || v.trim() === "") return d; const n = parseFloat(v); return !Number.isFinite(n) ? d : /%\s*$/.test(v) ? (n / 100) * (box ? 1 : dim) : n; };
+  let m = new DOMMatrix([1 / w, 0, 0, 1 / h, -x0 / w, -y0 / h]).multiply(Md);
+  if (box) { const b = el.getBBox(); m = m.multiply(new DOMMatrix([b.width || 1, 0, 0, b.height || 1, b.x, b.y])); }
+  const gt = A("gradientTransform");
+  if (gt) {
+    const t = document.createElementNS(SVG_NS, "g");
+    t.setAttribute("transform", gt);
+    root.appendChild(t);
+    const cm = t.transform.baseVal.consolidate()?.matrix;
+    t.remove();
+    if (cm) m = m.multiply(new DOMMatrix([cm.a, cm.b, cm.c, cm.d, cm.e, cm.f]));
+  }
+  const D = Math.hypot(W, H) / Math.SQRT2;
+  let c;
+  if (lin) c = [len("x1", 0, W), len("y1", 0, H), len("x2", box ? 1 : W, W), len("y2", 0, H)];
+  else { const cx = len("cx", box ? 0.5 : W / 2, W), cy = len("cy", box ? 0.5 : H / 2, H); c = [len("fx", cx, W), len("fy", cy, H), cx, cy, len("r", box ? 0.5 : D / 2, D)]; }
+  let last = 0;
+  const stops = svgStops(root, gEl).map((st2) => {
+    const cs = getComputedStyle(st2), col = cssColor(cs.stopColor) || { hex: "#000000", a: 1 }, o = st2.getAttribute("offset") || "0";
+    last = Math.max(last, clamp(/%\s*$/.test(o) ? parseFloat(o) / 100 : numOr(parseFloat(o), 0), 0, 1));
+    return { p: last, c: col.hex, a: col.a * numOr(parseFloat(cs.stopOpacity), 1) };
+  });
+  if (!stops.length || ![m.a, m.b, m.c, m.d, m.e, m.f].every(Number.isFinite)) return null;
+  return { on: true, type: lin ? "linear" : "radial", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops, svg: { m: [m.a, m.b, m.c, m.d, m.e, m.f], c } };
+}
+// <use> -> a <g> with a copy of what it shows (so it is read like any other shape)
+function svgExpandUse(live) {
+  for (let pass = 0; pass < 6; pass++) {
+    const uses = [...live.querySelectorAll("use")].filter((u) => !u.closest("defs,clipPath,mask,pattern,symbol,marker"));
+    if (!uses.length) return;
+    for (const u of uses) {
+      const ref = svgRef(live, u), gEl = document.createElementNS(SVG_NS, "g");
+      for (const at of [...u.attributes]) if (!/^(x|y|width|height|href|xlink:href|id|transform)$/.test(at.name)) gEl.setAttribute(at.name, at.value);
+      gEl.setAttribute("transform", `${u.getAttribute("transform") || ""} translate(${parseFloat(u.getAttribute("x")) || 0},${parseFloat(u.getAttribute("y")) || 0})`);
+      if (ref && !ref.contains(u)) {
+        if (ref.nodeName.toLowerCase() === "symbol") for (const ch of ref.childNodes) gEl.appendChild(ch.cloneNode(true));
+        else { const cl = ref.cloneNode(true); cl.removeAttribute("id"); gEl.appendChild(cl); }
+      }
+      u.replaceWith(gEl);
+    }
+  }
+}
+// reads an SVG and makes one path layer per drawn element; returns { W, H, layers, skipped } or null
+async function svgVector(url) {
+  const r = await fetch(url, { cache: "no-store" });
+  if (!r.ok) return null;
+  const txt = await r.text();
+  // as XML (an SVG without xmlns gets it); when that fails, the HTML parser, which also reads slightly broken SVG
+  let doc = new DOMParser().parseFromString(txt.replace(/<svg\b(?![^>]*\sxmlns=)/i, '<svg xmlns="http://www.w3.org/2000/svg"'), "image/svg+xml");
+  let svg = doc.documentElement;
+  if (!svg || svg.nodeName.toLowerCase() !== "svg" || doc.querySelector("parsererror")) { doc = new DOMParser().parseFromString(txt, "text/html"); svg = doc.querySelector("svg"); }
+  if (!svg) return null;
+  const vb = String(svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+  const dim = (k, i) => { const a = svg.getAttribute(k) || ""; return /%$/.test(a) || !parseFloat(a) ? vb[i] || 1024 : parseFloat(a); };
+  let W = dim("width", 2), H = dim("height", 3);
+  const k0 = Math.min(1, 4096 / Math.max(W, H));
+  W = Math.max(1, Math.round(W * k0)); H = Math.max(1, Math.round(H * k0));
+  const host = document.createElement("div");
+  host.style.cssText = `position:fixed;left:-100000px;top:0;width:${W}px;height:${H}px;overflow:hidden;opacity:0;pointer-events:none`;
+  const live = document.importNode(svg, true);
+  live.setAttribute("width", W); live.setAttribute("height", H);
+  host.appendChild(live);
+  document.body.appendChild(host);
+  try {
+    svgExpandUse(live);
+    const R = live.getBoundingClientRect(), layers = [];
+    const els = [...live.querySelectorAll("path,rect,circle,ellipse,polygon,polyline,line")].filter((e) => !e.closest("defs,clipPath,mask,pattern,symbol,marker"));
+    const skipped = [...live.querySelectorAll("text,image,foreignObject")].filter((e) => !e.closest("defs,clipPath,mask,pattern,symbol,marker")).length;
+    if (els.length > SVG_MAX_SHAPES) return { W, H, layers: [], skipped, tooMany: els.length };
+    const nz = (v, s2) => (v == null ? null : Math.round((v / s2) * 1e5) / 1e5);
+    for (const el of els) {
+      const cs = getComputedStyle(el);
+      if (cs.display === "none" || cs.visibility === "hidden") continue;
+      const m = el.getScreenCTM();
+      if (!m) continue;
+      const P = (x, y) => [m.a * x + m.c * y + m.e - R.left, m.b * x + m.d * y + m.f - R.top];
+      const V = (h) => (h ? [m.a * h[0] + m.c * h[1], m.b * h[0] + m.d * h[1]] : null);
+      const subs = svgElemSubs(el).map((sp) => ({ closed: sp.closed, pts: sp.pts.map((q) => { const [x, y] = P(q.x, q.y); return { x, y, hi: V(q.hi), ho: V(q.ho) }; }) }));
+      if (!subs.length) continue;
+      const fill = svgPaint(live, cs.fill), stroke = svgPaint(live, cs.stroke);
+      const sw = stroke ? (parseFloat(cs.strokeWidth) || 0) * Math.sqrt(Math.abs(m.a * m.d - m.b * m.c)) : 0;
+      if (!fill && !(stroke && sw > 0)) continue;
+      let op = 1;
+      for (let e = el; e && e !== live; e = e.parentElement) op *= clamp(parseFloat(getComputedStyle(e).opacity), 0, 1) || 0;
+      let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+      for (const sp of subs) for (const q of sp.pts) for (const [x, y] of [[q.x, q.y], ...["hi", "ho"].filter((k) => q[k]).map((k) => [q.x + q[k][0], q.y + q[k][1]])]) {
+        x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x); y1 = Math.max(y1, y);
+      }
+      const w = Math.max(1, x1 - x0), h = Math.max(1, y1 - y0);
+      const norm = (pts) => pts.map((q) => [nz(q.x - x0, w), nz(q.y - y0, h), nz(q.hi?.[0], w), nz(q.hi?.[1], h), nz(q.ho?.[0], w), nz(q.ho?.[1], h)]);
+      const shut = (sp) => sp.closed || !!fill;  // SVG fills an open sub path as if it were closed
+      layers.push({
+        id: tuid++, kind: "shape", shape: "path", cx: x0 + w / 2, cy: y0 + h / 2, w, h, rot: 0, opacity: op, hidden: false,
+        closed: shut(subs[0]), fill: fill?.hex || "#000000", fillA: fill ? clamp((fill.gref ? 1 : fill.a) * numOr(parseFloat(cs.fillOpacity), 1), 0, 1) : 0,
+        stroke: stroke?.hex || "#000000", strokeW: stroke ? sw : 0, pts: norm(subs[0].pts),
+        ...(subs.length > 1 ? { subs: subs.slice(1).map((sp) => ({ closed: shut(sp), pts: norm(sp.pts) })) } : {}),
+        ...(cs.fillRule === "evenodd" ? { rule: "evenodd" } : {}),
+      });
+      if (fill?.gref) {
+        const gr = svgGradient(live, fill.gref, el, new DOMMatrix([m.a, m.b, m.c, m.d, m.e - R.left, m.f - R.top]), x0, y0, w, h, W, H);
+        if (gr) layers.at(-1).grad = gr;
+      }
+    }
+    return { W, H, layers, skipped };
+  } finally { host.remove(); }
+}
+// when the shapes cannot be read, say why (the SVG is then loaded as a picture)
+const svgFail = (e) => { ctx.notify(T("SVG を図形として読めなかったため、画像として読み込みます: {0}", e?.message || e), "info"); return null; };
+function svgNotice(vec) {
+  if (vec.skipped) ctx.notify(T("SVG の中の文字・画像など {0} 個は読み込めないため省きました", vec.skipped), "info");
+}
+// puts the shapes of an SVG over the picture (fitted to 60% of the canvas, in the middle)
+function placeVector(vec, name) {
+  endBg();
+  pushUndo(true);
+  const k = Math.min(1, (st.W * 0.6) / vec.W, (st.H * 0.6) / vec.H), ox = st.W / 2 - (vec.W * k) / 2, oy = st.H / 2 - (vec.H * k) / 2;
+  for (const l of vec.layers) {
+    Object.assign(l, { cx: ox + l.cx * k, cy: oy + l.cy * k, w: l.w * k, h: l.h * k, strokeW: l.strokeW * k });
+    st.layers.push(l);
+  }
+  if (st.tool !== "select") st.tool = "select";
+  st.dirty = true;
+  refresh();
+  ctx.notify(T("「{0}」をパスのレイヤー {1} 個として置きました(1 つずつ動かす・大きさや色を変えられます)", name, vec.layers.length), "info");
+  svgNotice(vec);
+}
+
 function loadImg(src) {
   return new Promise((resolve, reject) => {
     const im = new Image();
     im.crossOrigin = "anonymous";
-    im.onload = () => resolve(im);
+    // an SVG without width / height has no size of its own: draw it at 1024 px on its long side
+    im.onload = () => { if (!im.naturalWidth || !im.naturalHeight) { im.width = 1024; im.height = 1024; } resolve(im); };
     im.onerror = () => reject(new Error("画像を読み込めませんでした"));
     im.src = src;
   });
@@ -431,8 +740,18 @@ function replaceBlank(bl, cv, name, value = "") {
   refresh();
 }
 async function openValue(value) {
-  const im = await loadImg(ctx.imageUrl(value));
-  newDoc(toCanvas(im), displayName(value));
+  // an SVG opens as path layers (vector shapes) over a transparent canvas of its size
+  const vec = isSvgValue(value) ? await svgVector(ctx.imageUrl(value)).catch(svgFail) : null;
+  if (vec?.layers.length) {
+    newDoc(canvasOf(vec.W, vec.H), displayName(value));
+    st.layers.push(...vec.layers);
+    ctx.notify(T("SVG をパスのレイヤー {0} 個として開きました(1 つずつ動かす・大きさや色を変えられます)", vec.layers.length), "info");
+    svgNotice(vec);
+  } else {
+    if (vec?.tooMany) ctx.notify(T("SVG の図形が多すぎるため({0} 個)、画像として読み込みます", vec.tooMany), "info");
+    const im = await loadImg(ctx.imageUrl(value));
+    newDoc(toCanvas(im), displayName(value));
+  }
   st.source = value;
   st.name = displayName(value);
   st.undo = []; st.redo = []; st.bg = null; st.dirty = false; st.saved = null;
@@ -457,6 +776,11 @@ function placeCanvas(cv, name, value = "") {
   ctx.notify(T("「{0}」を置きました(枠で動かす・大きさを変えられます)", name), "info", null, { toast: true });
 }
 async function placeValue(value) {
+  if (isSvgValue(value)) {
+    const vec = await svgVector(ctx.imageUrl(value)).catch(svgFail);
+    if (vec?.layers.length && st.layers.length) { placeVector(vec, displayName(value)); return; }
+    if (vec?.tooMany) ctx.notify(T("SVG の図形が多すぎるため({0} 個)、画像として読み込みます", vec.tooMany), "info");
+  }
   const im = await loadImg(ctx.imageUrl(value));
   placeCanvas(toCanvas(im), displayName(value), value);
 }
@@ -499,19 +823,19 @@ async function askDiscard(why = "close") {
 async function askDiscardRun(why) {
   let keep = true;
   if (st.dirty) {
-    const a = await askClose(T(why === "close" ? "保存していない変更があります。どうしますか?" : "保存していない変更があります。別の画像を開く前に、どうしますか?"), T);
+    const a = await askClose(T("web版・ゲストでは保存がされません。終了しますか？"), T, { exit: true });
     if (a === "back") return false;
     keep = a === "keep";
   }
   const saved = keep ? await histSave(true) : null;
-  if (keep && saved === false && !confirm("一時保存できませんでした。それでも続けますか?")) return false;
+  if (keep && saved === false && !await confirm("web版・ゲストでは保存がされません。終了しますか？")) return false;
   if (saved && why === "close") ctx.notify(T("編集の内容を一時保存しました(🕘 履歴から開き直せます)"), "info");
   return true;
 }
 function fillPick() {
   const list = [...ctx.images()];
   if (st.source && !list.includes(st.source)) list.unshift(st.source);
-  $('[data-c="placepick"]').innerHTML = `<option value="">${esc(T("(挿入する画像を選ぶ)"))}</option>`
+  $('[data-c="placepick"]').innerHTML = `<option value="">${esc(T("(ライブラリから挿入)"))}</option>`
     + list.map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
 }
 
@@ -612,7 +936,72 @@ function refreshBg() {
     $(`[data-n="${k}"]`).disabled = !st.bg;
   }
 }
+// phone layout / PC layout: follows the width unless the user chose one with the button
+function setupViewMode() {
+  const LS = "cca_generator.imgedit.view", mq = matchMedia("(max-width:700px)"), phone = Math.min(screen.width, screen.height) <= 700;
+  const hd = $(".hd"), out = $('[data-c="mnout"]'), bar = $('[data-c="secbar"]');
+  const [dl, cp, cl, use] = ["download", "copyimg", "close", "use"].map((k) => $(`[data-c="${k}"]`));
+  const meta = document.querySelector('meta[name="viewport"]'), base = meta?.content || "";
+  const btn = document.createElement("button");
+  btn.type = "button";
+  let pref = "", wide = false, last = null;
+  try { pref = localStorage.getItem(LS) || ""; } catch { }
+  const apply = () => {
+    const mob = pref ? pref === "sp" : mq.matches;
+    // on a phone the PC layout needs a wider page
+    wide = phone && !mob && pref === "pc" && ui.classList.contains("open") && (wide || mq.matches);
+    const vp = wide ? "width=1100" : base;
+    if (meta && meta.content !== vp) meta.content = vp;
+    if (mob === last) return;
+    last = mob;
+    ui.classList.toggle("mob", mob);
+    if (mob) { out.append(dl, cp, cl); $('[data-c="mnfoot"]').append(btn); }
+    else { use.before(dl, cp); hd.append(cl); bar.append(btn); }
+    btn.textContent = mob ? `🖥 ${T("PC表示にする")}` : `📱 ${T("スマホ表示にする")}`;
+    requestAnimationFrame(() => { try { draw(); } catch { } });
+  };
+  btn.onclick = () => {
+    const mob = !last;
+    pref = mob ? (mq.matches ? "" : "sp") : (phone || mq.matches ? "pc" : "");
+    try { localStorage.setItem(LS, pref); } catch { }
+    apply();
+  };
+  apply();
+  mq.addEventListener("change", apply);
+  new MutationObserver(apply).observe(ui, { attributes: true, attributeFilter: ["class"] });
+}
 let brushPanel = null;
+function setBrushColor(hex) {
+  st.bcolor = hex;
+  for (const k of ["bcolor", "bcolor2"]) $(`[data-c="${k}"]`).value = hex;
+}
+function toBrush() {
+  st.tool = "paint";
+  setPaintMode("paint");
+  refreshTool();
+  draw();
+}
+const picking = () => $(".stage").classList.contains("cca-picking");
+function canvasPick(put) {
+  const cv = $(".stage > canvas"), g = cv.getContext("2d", { willReadFrequently: true });
+  const end = pickColor($(".stage"), (cx, cy, n) => {
+    const r = cv.getBoundingClientRect();
+    const x = Math.floor(((cx - r.left) / Math.max(1, r.width)) * cv.width), y = Math.floor(((cy - r.top) / Math.max(1, r.height)) * cv.height);
+    try { return g.getImageData(x - (n >> 1), y - (n >> 1), n, n).data; } catch { return null; }
+  }, put);
+  draw(); // without the brush ring
+  return end;
+}
+let altPick = null;
+function altPickOn() {
+  const end = canvasPick((hex) => { setBrushColor(hex); setTimeout(() => { if (altPick) altPickOn(); }, 0); });
+  altPick = end;
+}
+function altPickOff() {
+  if (!altPick) return;
+  altPick(); altPick = null;
+  draw();
+}
 function setPaintMode(m) {
   st.pErase = m === "erase";
   for (const b of $$("[data-pm]")) b.classList.toggle("on", b.dataset.pm === m);
@@ -638,7 +1027,7 @@ function refreshTool() {
     msell: "ドラッグで円形に範囲を選びます(Shift で正円)。下のボタンで、切り抜いて移動・コピー・削除・モザイク・塗りつぶしができます。Ctrl+C でコピー、Ctrl+X で切り取り(Ctrl+V で同じ位置に貼り付け)、Delete で内側を削除、Esc で選ぶのをやめます。 Shift を押しながらドラッグすると、ほかの場所にも範囲を足せます(足すときの正方形・正円は、ドラッグを始めてから Shift を押し直します)。",
   }[st.tool];
   const cv = $(".stage > canvas");
-  cv.style.cursor = st.tool === "pan" ? "grab" : st.tool === "select" ? "default" : st.tool === "shape" || SEL_TOOLS.includes(st.tool) ? "crosshair" : st.tool === "wand" ? "crosshair" : st.tool === "text" ? "text" : "none";
+  cv.style.cursor = st.tool === "pan" ? "grab" : st.tool === "select" ? "default" : st.tool === "shape" || st.tool === "clonesrc" || SEL_TOOLS.includes(st.tool) ? "crosshair" : st.tool === "wand" ? "crosshair" : st.tool === "text" ? "text" : "none";
   const ba = st.tool === "erase" || st.tool === "restore" || st.tool === "mosaic" || st.tool === "paint";
   $('[data-rg="balpha"]').classList.toggle("off", !ba);
   $('[data-rg="bhard"]').classList.toggle("off", !ba);
@@ -740,7 +1129,13 @@ function draw() {
   }
   drawEditCaret(g);
   drawPathGuide(g);
-  if (st.mouse && BRUSH_TOOLS.includes(st.tool) && !panning()) {
+  if (clone?.active() && A && !A.hidden && !panning()) {
+    g.save();
+    layerTransform(g, A);
+    clone.cursor(g, st.mouse && !picking() && toImg(st.mouse.x, st.mouse.y), cropOf(A).w / (k * A.w));
+    g.restore();
+  }
+  if (st.mouse && !picking() && BRUSH_TOOLS.includes(st.tool) && !panning()) {
     const rad = Math.max(1, ((st.tool === "paint" ? curBrush().size : st.brush) / 2) * k * (A ? A.w / cropOf(A).w : 1));
     g.save();
     g.strokeStyle = ovc("brush", "#fff");
@@ -837,6 +1232,19 @@ function blinkOn(on) {
   st.blink = true;
   if (on) blinkTimer = setInterval(() => { if (!editSource()) { clearInterval(blinkTimer); return; } st.blink = !st.blink; draw(); }, 530);
 }
+const tapEd = { last: null };
+function tapEdit(e, double) {
+  const x0 = e.clientX, y0 = e.clientY, t0 = performance.now();
+  const up = (u) => {
+    if (u.pointerId !== e.pointerId) return;
+    window.removeEventListener("pointerup", up, true);
+    if (Math.hypot(u.clientX - x0, u.clientY - y0) > 8 || performance.now() - t0 > 600) { tapEd.last = null; return; }
+    if (double) { const L = tapEd.last, now = performance.now(); tapEd.last = { x: u.clientX, y: u.clientY, t: now }; if (!L || now - L.t > 400 || Math.hypot(L.x - u.clientX, L.y - u.clientY) > 24) return; tapEd.last = null; }
+    const cx = u.clientX, cy = u.clientY;
+    setTimeout(() => { const t = selText(); if (!t || st.tedit != null) return; if (t.locked) { lockedNotify(); return; } const r = document.querySelector("#cca-imged .stage > canvas").getBoundingClientRect(); beginTextEdit(t, textIndexAt(t, cx - r.left, cy - r.top)); }, 0);
+  };
+  window.addEventListener("pointerup", up, true);
+}
 function beginTextEdit(t, at) {
   if (!t || st.busy) return;
   endBg();
@@ -868,7 +1276,7 @@ function onEditInput() {
   if (!t || st.tedit !== t.id) return;
   const ta = $('[data-c="tedit"]');
   if (!st.teditPushed) { pushUndo(true); st.teditPushed = true; }
-  t.text = ta.value;
+  keepTextEdge(t, () => { t.text = ta.value; });
   st.dirty = true;
   st.blink = true;
   draw();
@@ -1221,7 +1629,7 @@ function endLayerCrop(apply) {
       if (st.undo.length > MAX_UNDO) st.undo.shift();
       st.redo = [];
       st.dirty = true;
-      ctx.notify(T(L.crop ? "画像を切り取りました(元に戻せます)" : "切り取りを外しました"), "info");
+      ctx.notify(T(L.crop ? "レイヤーをトリミングしました(元に戻せます)" : "トリミングを外しました"), "info");
     }
   }
   delete $('[data-c="lyinsp"]').dataset.for;
@@ -1280,7 +1688,7 @@ function startLayerCropDrag(e) {
 function cropInspHtml(L) {
   const c = cropOf(L), on = st.lcrop?.id === L.id;
   const ratio = (v, n) => `<option value="${v}" ${(st.lcrop?.ratio || "free") === v ? "selected" : ""}>${esc(T(n))}</option>`;
-  return `<div class="lcrop"><div class="lch">${esc(T("切り取る(範囲・形)"))}</div>
+  return `<div class="lcrop"><div class="lch">${esc(T("レイヤーのトリミング(範囲・形)"))}</div>
     <label class="fl">${esc(T("形"))}<select data-lk="cshape">${CROP_SHAPES.map(([v, n]) => `<option value="${v}" ${v === c.shape ? "selected" : ""}>${esc(T(n))}</option>`).join("")}</select></label>
     ${c.shape === "rrect" ? lyNum("cradius", "角の丸み(%)", r1((c.radius ?? 0.25) * 100), 0, 100, 1) : ""}
     ${c.shape === "star" ? lyNum("cpoints", "星の角の数", clamp(Math.round(c.points ?? 5), 3, 12), 3, 12, 1) : ""}
@@ -1288,14 +1696,14 @@ function cropInspHtml(L) {
     ${lyNum("cfeather", "ぼかす幅(%)", r1((c.feather ?? 0) * 100), 0, 50, 1)}
     <label class="row" style="font-size:13px;margin-top:4px"><input type="checkbox" data-lk="cinvert" ${c.invert ? "checked" : ""}> <span>${esc(T("反転(形の外側を残す)"))}</span></label>
     <div class="row" style="margin-top:4px">${on
-    ? `<button class="pri" data-la="lcropok" title="Enter">${esc(T("✂ この範囲で切り取る"))}</button><button data-la="lcropno" title="Esc">${esc(T("やめる"))}</button>`
-    : `<button data-la="lcrop" title="${esc(T("画像の上の枠を動かして、切り取る範囲を決めます"))}">${esc(T("▭ 画面で範囲を指定"))}</button><button data-la="lcropoff" ${L.crop ? "" : "disabled"}>${esc(T("切り取りを外す"))}</button>`}</div>
+    ? `<button class="pri" data-la="lcropok" title="Enter">${esc(T("✂ この範囲でトリミング"))}</button><button data-la="lcropno" title="Esc">${esc(T("やめる"))}</button>`
+    : `<button data-la="lcrop" title="${esc(T("画像の上の枠を動かして、トリミングする範囲を決めます"))}">${esc(T("▭ 画面で範囲を指定"))}</button><button data-la="lcropcv" title="${esc(T("キャンバスからはみ出た所を隠します(隠した所も元の画像に残ります)"))}">${esc(T("キャンバスの外を隠す"))}</button><button data-la="lcropoff" ${L.crop ? "" : "disabled"}>${esc(T("トリミングを外す"))}</button>`}</div>
     ${on ? `<label class="fl">${esc(T("比率"))}<select data-lk="cratio">${ratio("free", "自由")}${ratio("orig", "元の画像と同じ")}${ratio("1:1", "1:1(正方形)")}${ratio("4:3", "4:3")}${ratio("3:4", "3:4")}${ratio("16:9", "16:9")}${ratio("9:16", "9:16")}</select></label>` : ""}
     <div class="note">${esc(T("ぼかす幅: 形のふちから内側へ、だんだん透明にします(範囲の短い辺に対しての %。タイル・水玉は 1 つの大きさに対しての %。0 でくっきり)。"))}</div>
     <div class="g2">${lyNum("crx", "左(px)", c.x, 0, L.cv.width - 1, 1)}${lyNum("cry", "上(px)", c.y, 0, L.cv.height - 1, 1)}
     ${lyNum("crw", "幅(px)", c.w, 4, L.cv.width, 1)}${lyNum("crh", "高さ(px)", c.h, 4, L.cv.height, 1)}</div>
-    <div class="note">${esc(T(on ? "枠の中をドラッグで範囲を動かし、角・辺で大きさを変えます(Shift で比率をそのまま)。「✂ この範囲で切り取る」(Enter)で決め、「やめる」(Esc)で前に戻ります。"
-    : "形を選ぶと、その形で切り取ります(範囲いっぱいの大きさ。星やハートを整った形にするときは、範囲を 1:1 に)。左・上・幅・高さは元の画像の画素です。元の画像は残るので、あとから範囲・形を変えたり外したりできます。"))}</div></div>`;
+    <div class="note">${esc(T(on ? "枠の中をドラッグで範囲を動かし、角・辺で大きさを変えます(Shift で比率をそのまま)。「✂ この範囲でトリミング」(Enter)で決め、「やめる」(Esc)で前に戻ります。"
+    : "形を選ぶと、その形でトリミングします(範囲いっぱいの大きさ。星やハートを整った形にするときは、範囲を 1:1 に)。左・上・幅・高さは元の画像の画素です。隠した所も元の画像に残るので、あとから範囲・形を変えたり外したりできます。"))}</div></div>`;
 }
 
 function patInspHtml(c) {
@@ -1372,8 +1780,8 @@ function olInspHtml(L) {
 
 const PATH_HIT = 8;
 const ptOf = (q) => (Array.isArray(q) ? { x: q[0], y: q[1] } : q);
-function tracePts(g, P0, closed, smooth = false) {
-  g.beginPath();
+function tracePts(g, P0, closed, smooth = false, fresh = true) {
+  if (fresh) g.beginPath();
   const P = P0.map(ptOf), n = P.length;
   if (!n) return;
   g.moveTo(P[0].x, P[0].y);
@@ -1783,8 +2191,8 @@ function pathShape(fill) {
   refresh();
   ctx.notify(T(fill ? "塗りつぶしを新しいレイヤーとして追加しました" : "線を新しいレイヤーとして追加しました"), "info");
 }
-function shapePathPts(l) {
-  return (l.pts || []).map((q) => {
+function shapePathPts(l, pts = l.pts) {
+  return (pts || []).map((q) => {
     const o = { x: (q[0] - 0.5) * l.w, y: (q[1] - 0.5) * l.h };
     if (q[2] != null) o.hi = [q[2] * l.w, q[3] * l.h];
     if (q[4] != null) o.ho = [q[4] * l.w, q[5] * l.h];
@@ -1862,9 +2270,11 @@ function drawShape(g, l, k, ox, oy) {
   g.scale(k, k);
   if (l.shape === "path") {
     tracePts(g, shapePathPts(l), !!l.closed, !!l.smooth);
-    if (l.closed && (l.fillA ?? 1) > 0) { g.fillStyle = hexA(l.fill || "#4f8bff", l.fillA ?? 1); g.fill(); }
+    // more sub paths of the same shape (holes of letters and so on, from SVG)
+    for (const sp of l.subs || []) tracePts(g, shapePathPts(l, sp.pts), !!sp.closed, false, false);
+    if (l.closed) fillShape(g, l, l.rule === "evenodd" ? "evenodd" : "nonzero");
     if (sw > 0 && l.closed && Number(l.strokeGap) > 0) shapeGapRing(g, l, (c) => tracePts(c, shapePathPts(l), true, !!l.smooth), sw);
-    else if (sw > 0) { g.strokeStyle = l.stroke || "#ffffff"; g.lineWidth = sw; g.stroke(); }
+    else if (sw > 0) { g.strokeStyle = hexA(l.stroke || "#ffffff", l.strokeA ?? 1); g.lineWidth = sw; g.stroke(); }
     g.restore();
     return;
   }
@@ -1886,9 +2296,9 @@ function drawShape(g, l, k, ox, oy) {
     return;
   }
   shapePath(g, l);
-  if ((l.fillA ?? 1) > 0) { g.fillStyle = hexA(l.fill || "#4f8bff", l.fillA ?? 1); g.fill(); }
+  fillShape(g, l);
   if (sw > 0 && Number(l.strokeGap) > 0) shapeGapRing(g, l, (c) => shapePath(c, l), sw);
-  else if (sw > 0) { g.strokeStyle = l.stroke || "#ffffff"; g.lineWidth = sw; g.stroke(); }
+  else if (sw > 0) { g.strokeStyle = hexA(l.stroke || "#ffffff", l.strokeA ?? 1); g.lineWidth = sw; g.stroke(); }
   g.restore();
 }
 function shapeGapRing(g, l, trace, sw) {
@@ -1900,7 +2310,7 @@ function shapeGapRing(g, l, trace, sw) {
   cv.width = Math.max(1, Math.ceil(bw * k)); cv.height = Math.max(1, Math.ceil(bh * k));
   const c = cv.getContext("2d");
   const fat = (x, r) => { x.setTransform(k, 0, 0, k, cv.width / 2, cv.height / 2); x.lineJoin = "round"; x.lineCap = "round"; x.beginPath(); trace(x); x.fill(); if (r > 0) { x.lineWidth = 2 * r; x.stroke(); } };
-  c.fillStyle = c.strokeStyle = l.stroke || "#ffffff";
+  c.fillStyle = c.strokeStyle = hexA(l.stroke || "#ffffff", l.strokeA ?? 1);
   fat(c, out);
   c.globalCompositeOperation = "destination-out";
   if (inn >= 0) fat(c, inn);
@@ -2234,25 +2644,193 @@ function renderLayerInsp() {
   box.innerHTML = `<label class="fl">${esc(T("名前"))}<input type="text" data-lk="name" value="${esc(L.name)}"></label>
     <div class="g2">${lyNum("x", "左(px)", r1(L.cx - L.w / 2), -100000, 100000, 1)}${lyNum("y", "上(px)", r1(L.cy - L.h / 2), -100000, 100000, 1)}
     ${lyNum("w", "幅(px)", r1(L.w), 1, 100000, 1)}${lyNum("h", "高さ(px)", r1(L.h), 1, 100000, 1)}
-    ${lyNum("rot", "回転(度)", r1(L.rot || 0), -3600, 3600, 1)}${lyNum("opacity", "不透明度(%)", r1((L.opacity ?? 1) * 100), 0, 100, 1)}</div>
+    ${lyNum("rot", "回転(度)", r1(L.rot || 0), -3600, 3600, 1)}${lyNum("opacity", "全体の不透明度(%)", r1((L.opacity ?? 1) * 100), 0, 100, 1)}</div>
     <label class="fl" title="${esc(T("下のレイヤーとの重ね方(乗算・スクリーンなど)"))}">${esc(T("合成"))}<select data-lk="blend">${blendOptions(blendOf(L))}</select></label>
     <label class="row" style="font-size:13px;margin-top:4px"><input type="checkbox" data-lk="keep" ${st.keepRatio !== false ? "checked" : ""}> <span>${esc(T("幅・高さを変えるとき、縦横比を保つ"))}</span></label>
     ${L.kind === "shape" ? shapeInspHtml(L) : `<div class="row" style="margin-top:4px"><button data-la="fit" title="${esc(T("縦横比を保って、キャンバスに収まる大きさで真ん中に"))}">${esc(T("キャンバスに収める"))}</button>
       <button data-la="cover" title="${esc(T("縦横比を保って、キャンバスをすき間なく覆う大きさで真ん中に"))}">${esc(T("キャンバスいっぱい"))}</button>
       <button data-la="one" title="${esc(T("画像の画素 1 つをキャンバスの 1px に"))}">${esc(T("元の大きさ"))}</button>${L.warp ? `<button data-la="bakewarp" title="${esc(T("ゆがんだ形を画像の画素にして、ふつうの四角いレイヤーに戻します(元に戻せます)"))}">${esc(T("変形を適用"))}</button><button data-la="unwarp">${esc(T("ゆがみを戻す"))}</button>` : ""}</div>
-    <div class="note">${esc(T("Ctrl を押しながら枠の辺をドラッグすると、その辺を自由に動かして画像をゆがめられます(Photoshop の「ゆがみ」と同じ)。"))}</div>
+    <div class="note">${esc(T("Ctrl を押しながら枠の辺をドラッグすると、その辺を自由に動かして画像をゆがめられます。"))}</div>
     <div class="note">${esc(T("元の画素の大きさ: {0} × {1}", L.cv.width, L.cv.height))}</div>${cropInspHtml(L)}${olInspHtml(L)}`}`;
+}
+// ---------------------------------------------------------------- gradient fill of shapes + swatches (saved colors and gradients)
+const SWATCH_KEY = "cca_generator.imgedit.swatches";
+let swOrg = false;  // スウォッチの整理中(1 つずつ消す・ドラッグで場所を移動する)
+const SWATCH_DEF = [
+  ...["#000000", "#ffffff", "#8e8e93", "#ff3b30", "#ff9500", "#ffcc00", "#34c759", "#00c7be", "#007aff", "#5856d6", "#af52de", "#ff2d55"].map((c) => ({ c, a: 1 })),
+  ...[["#ff7e5f", "#feb47b"], ["#2193b0", "#6dd5ed"], ["#8e2de2", "#4a00e0"], ["#56ab2f", "#a8e063"], ["#f12711", "#f5af19"], ["#000000", "#ffffff"]]
+    .map(([a, b]) => ({ g: { type: "linear", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: [{ p: 0, c: a, a: 1 }, { p: 1, c: b, a: 1 }] } })),
+  { g: { type: "linear", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: ["#ff0000", "#ffff00", "#00ff00", "#00ffff", "#0000ff", "#ff00ff"].map((c, i) => ({ p: i / 5, c, a: 1 })) } },
+  { g: { type: "radial", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: [{ p: 0, c: "#ffffff", a: 1 }, { p: 1, c: "#ffffff", a: 0 }] } },
+];
+function swatches() {
+  try { const v = JSON.parse(localStorage.getItem(SWATCH_KEY) || "null"); if (Array.isArray(v)) return v.filter((s) => s && (s.g?.stops?.length || /^#[0-9a-f]{6}$/i.test(s.c || ""))); } catch { }
+  return SWATCH_DEF.map((s) => JSON.parse(JSON.stringify(s)));
+}
+function saveSwatches(list) { try { localStorage.setItem(SWATCH_KEY, JSON.stringify(list.slice(-80))); } catch { } }
+const cloneGrad = (g) => JSON.parse(JSON.stringify(g));
+const defGrad = (L) => ({ on: true, type: "linear", angle: 0, x: 0, y: 0, scale: 100, aspect: 100, stops: [{ p: 0, c: L.fill || "#4f8bff", a: 1 }, { p: 1, c: "#ffffff", a: 1 }] });
+const mixHex = (a, b) => "#" + [1, 3, 5].map((i) => Math.round((parseInt(a.slice(i, i + 2), 16) + parseInt(b.slice(i, i + 2), 16)) / 2).toString(16).padStart(2, "0")).join("");
+function gradCss(g) {
+  const s = [...(g.stops || [])].map((q) => ({ ...q, p: g.reverse ? 1 - q.p : q.p })).sort((a, b) => a.p - b.p).map((q) => `${hexA(q.c, q.a ?? 1)} ${r1(q.p * 100)}%`);
+  if (s.length === 1) s.push(s[0]);
+  return g.type === "radial" ? `radial-gradient(circle, ${s.join(",")})` : `linear-gradient(${90 + (+g.angle || 0)}deg, ${s.join(",")})`;
+}
+// the swatch picture shows the gradient the way it is painted: size, center and aspect included
+function gradIcon(g) {
+  const sc = clamp(+g.scale || 100, 1, 1000) / 100, t = ((+g.angle || 0) * Math.PI) / 180, X = (+g.x || 0) / 100, Y = (+g.y || 0) / 100;
+  const base = [...(g.stops || [])].map((q) => ({ c: q.c, a: q.a ?? 1, p: g.reverse ? 1 - q.p : q.p })).sort((a, b) => a.p - b.p);
+  if (!base.length) return "none";
+  if (base.length === 1) base.push(base[0]);
+  const list = (f) => base.map((q) => `${hexA(q.c, q.a)} ${r1(f(q.p) * 100)}%`).join(",");
+  if (g.type === "radial") {
+    const R = 14.14 * sc, ry = R * (clamp(+g.aspect || 100, 1, 1000) / 100);
+    return `radial-gradient(${r1(R)}px ${r1(ry)}px at ${r1(50 + X * 100)}% ${r1(50 + Y * 100)}%,${list((p) => p)})`;
+  }
+  const d = (X * Math.cos(t) + Y * Math.sin(t)) / (Math.abs(Math.cos(t)) + Math.abs(Math.sin(t)));
+  return `linear-gradient(${90 + (+g.angle || 0)}deg,${list((p) => 0.5 + sc * (p - 0.5) + d)})`;
+}
+// fills the current path of a shape (drawn around 0,0 in the shape's own units) with its color or gradient
+function fillShape(g, l, rule = "nonzero") {
+  const a = clamp(l.fillA ?? 1, 0, 1), gr = l.grad;
+  if (a <= 0) return;
+  if (!gr?.on || !(gr.stops || []).length) { g.fillStyle = hexA(l.fill || "#4f8bff", a); g.fill(rule); return; }
+  const w = l.w, h = l.h, s = clamp(+gr.scale || 100, 1, 1000) / 100, t = ((+gr.angle || 0) * Math.PI) / 180;
+  if (gr.svg) {
+    g.save();
+    g.translate(-w / 2, -h / 2);
+    g.scale(w, h);
+    g.transform(...gr.svg.m);
+    const c = gr.svg.c;
+    const G2 = gr.type === "radial" ? g.createRadialGradient(c[0], c[1], 0, c[2], c[3], Math.max(1e-6, c[4])) : g.createLinearGradient(c[0], c[1], c[2], c[3]);
+    for (const q of gr.stops) G2.addColorStop(clamp(gr.reverse ? 1 - q.p : q.p, 0, 1), hexA(q.c, clamp(q.a ?? 1, 0, 1) * a));
+    g.fillStyle = G2;
+    g.fill(rule);
+    g.restore();
+    return;
+  }
+  g.save();
+  // the gradient follows the transform at the time of fill (the path stays as it was drawn)
+  g.translate(((+gr.x || 0) / 100) * w, ((+gr.y || 0) / 100) * h);
+  g.rotate(t);
+  let G;
+  if (gr.type === "radial") {
+    g.scale(1, clamp(+gr.aspect || 100, 1, 1000) / 100);
+    G = g.createRadialGradient(0, 0, 0, 0, 0, Math.max(1e-3, (Math.hypot(w, h) / 2) * s));
+  } else {
+    const half = Math.max(1e-3, ((Math.abs(w * Math.cos(t)) + Math.abs(h * Math.sin(t))) / 2) * s);
+    G = g.createLinearGradient(-half, 0, half, 0);
+  }
+  for (const q of gr.stops) G.addColorStop(clamp(gr.reverse ? 1 - q.p : q.p, 0, 1), hexA(q.c, clamp(q.a ?? 1, 0, 1) * a));
+  g.fillStyle = G;
+  g.fill(rule);
+  g.restore();
+}
+function gradHtml(L) {
+  const g = L.grad, on = !!g?.on;
+  let h = `<label class="row" style="font-size:13px;margin-top:4px"><input type="checkbox" data-lk="gon" ${on ? "checked" : ""}> <span>${esc(T("塗りをグラデーションにする"))}</span></label>`;
+  if (on) {
+    h += `<label class="fl">${esc(T("グラデーションの種類"))}<select data-lk="gtype"><option value="linear" ${g.type !== "radial" ? "selected" : ""}>${esc(T("線形"))}</option><option value="radial" ${g.type === "radial" ? "selected" : ""}>${esc(T("円形"))}</option></select></label>
+      <div class="g2">${lyNum("gangle", "角度(度)", r1(+g.angle || 0), -360, 360, 1)}${lyNum("gscale", "大きさ(%)", r1(+g.scale || 100), 1, 1000, 1)}
+      ${g.type === "radial" ? lyNum("gaspect", "縦横比(%)", r1(+g.aspect || 100), 1, 1000, 1) : ""}
+      ${lyNum("gx", "中心の横の位置(%)", r1(+g.x || 0), -100, 100, 1)}${lyNum("gy", "中心の縦の位置(%)", r1(+g.y || 0), -100, 100, 1)}</div>
+      <div data-c="gprev" data-no-theme style="height:18px;border:1px solid #8888;border-radius:4px;margin:6px 0;background:${gradCss(g)}"></div>
+      ${g.stops.map((q, i) => `<div class="g2" style="margin-bottom:6px"><label class="fl">${esc(T("色 {0}", i + 1))}<input type="color" data-lk="gs_c_${i}" value="${esc(q.c)}"></label>
+        ${lyNum(`gs_p_${i}`, "位置(%)", r1(q.p * 100), 0, 100, 1)}${lyNum(`gs_a_${i}`, "不透明度(%)", r1((q.a ?? 1) * 100), 0, 100, 1)}
+        <div class="row"><button data-ga="gdel" data-i="${i}" title="${esc(T("この色を消す"))}" ${g.stops.length <= 2 ? "disabled" : ""}>✕ ${esc(T("この色を消す"))}</button></div></div>`).join("")}
+      <div class="row" style="gap:6px"><button data-ga="gadd">${esc(T("＋ 色を追加"))}</button><button data-ga="grev">${esc(T("向きを反転"))}</button></div>`;
+  }
+  const sw = swatches();
+  h += `<div class="fl" style="margin-top:8px">${esc(T("スウォッチ"))}</div>
+    <div style="display:flex;flex-wrap:wrap;gap:4px">${swOrg
+    ? sw.map((s, i) => `<span data-swi="${i}" draggable="true" title="${esc(T("ドラッグで場所を移動します"))}" style="display:inline-flex;flex-direction:column;align-items:center;gap:2px;cursor:grab"><span data-no-theme style="display:block;width:20px;height:20px;border-radius:3px;margin:2px;background:${s.g ? gradIcon(s.g) : hexA(s.c, s.a ?? 1)}"></span><button data-ga="swdel" data-i="${i}" title="${esc(T("このスウォッチを消す"))}" style="padding:0 4px;font-size:11px;line-height:1.4">✕</button></span>`).join("")
+    : sw.map((s, i) => `<button data-ga="swuse" data-i="${i}" title="${esc(T("押すと塗りに使います。Shift を押しながら押すと消します"))}" style="padding:2px"><span data-no-theme style="display:block;width:20px;height:20px;border-radius:3px;background:${s.g ? gradIcon(s.g) : hexA(s.c, s.a ?? 1)}"></span></button>`).join("")}</div>
+    ${swOrg ? `<div class="note">${esc(T("整理中: スウォッチをドラッグして場所を移動し、✕ で 1 つずつ消します。終わったら「整理を終える」を押します。"))}</div>` : ""}
+    <div class="row" style="margin-top:4px;gap:6px">${swOrg ? "" : `<button data-ga="swsave">${esc(T("＋ 今の塗りをスウォッチに保存"))}</button>`}<button data-ga="sworg" class="${swOrg ? "on" : ""}" title="${esc(T("スウォッチを 1 つずつ消したり、場所を移動したりします"))}">${esc(T(swOrg ? "整理を終える" : "整理"))}</button><button data-ga="swreset" title="${esc(T("スウォッチを最初の色とグラデーションに戻します"))}">${esc(T("初期のスウォッチに戻す"))}</button></div>`;
+  return h;
+}
+const reInsp = () => { $('[data-c="lyinsp"]').dataset.for = ""; renderLayerInsp(); };
+function gradInput(L, el, k) {
+  const g = L.grad = cloneGrad(L.grad || defGrad(L));  // a new object each time, so undo keeps the old one
+  if (k === "gon") g.on = el.checked;
+  else if (k === "gtype") { g.type = el.value === "radial" ? "radial" : "linear"; delete g.svg; }
+  else if (k.startsWith("gs_")) {
+    // one key per field and color stop (gs_c_0, gs_p_0, gs_a_0 ...), so the inputs of other stops are not touched
+    const [, f, n0] = k.split("_"), q = g.stops[+n0];
+    if (!q) return;
+    if (f === "c") q.c = el.value;
+    else { const n = Number(el.value); if (el.value === "" || Number.isNaN(n)) return; q[f] = clamp(n, 0, 100) / 100; }
+  } else {
+    const n = Number(el.value);
+    if (el.value === "" || Number.isNaN(n)) return;
+    const lim = { angle: [-360, 360], x: [-100, 100], y: [-100, 100], scale: [1, 1000], aspect: [1, 1000] }[k.slice(1)];
+    if (!lim) return;
+    g[k.slice(1)] = clamp(n, lim[0], lim[1]);
+    delete g.svg;  // a gradient from an SVG becomes a normal one when its shape settings are changed
+  }
+  st.dirty = true;
+  draw();
+  renderLayers();
+  if (k === "gon" || k === "gtype") reInsp();
+  else { const p = $('[data-c="gprev"]'); if (p) p.style.background = gradCss(g); }
+}
+function gradAction(a, i, e) {
+  const L = selObj();
+  if (!L || L.kind !== "shape") return;
+  if (a === "swreset") {
+    confirm("スウォッチを初期の色とグラデーションに戻します。今のスウォッチ(保存したもの・並べ替え)はなくなります。よろしいですか?").then((ok) => { if (!ok) return; try { localStorage.removeItem(SWATCH_KEY); } catch { } reInsp(); });
+    return;
+  }
+  if (a === "sworg") { swOrg = !swOrg; reInsp(); return; }
+  if (a === "swdel") { const sw = swatches(); sw.splice(i, 1); saveSwatches(sw); reInsp(); return; }
+  if (a === "swuse" && e.shiftKey) { const sw = swatches(); sw.splice(i, 1); saveSwatches(sw); reInsp(); return; }
+  if (a === "swsave") {
+    const sw = swatches();
+    sw.push(L.grad?.on ? { g: { ...cloneGrad(L.grad), on: undefined, svg: undefined } } : { c: L.fill || "#4f8bff", a: L.fillA ?? 1 });
+    saveSwatches(sw);
+    reInsp();
+    ctx.notify(T("スウォッチに保存しました"), "info", null, { toast: true });
+    return;
+  }
+  if (L.locked) { lockedNotify(); return; }
+  pushUndo(true);
+  if (a === "swapfs") {
+    const c = L.fill || "#4f8bff", ca = L.fillA ?? 1;
+    L.fill = L.stroke || "#ffffff"; L.fillA = L.strokeA ?? 1;
+    L.stroke = c; L.strokeA = ca;
+  } else if (a === "swuse") {
+    const s = swatches()[i];
+    if (!s) return;
+    if (s.g) { L.grad = { ...cloneGrad(s.g), on: true }; if (!((L.fillA ?? 1) > 0)) L.fillA = 1; }
+    else { L.fill = s.c; L.fillA = s.a ?? 1; if (L.grad) L.grad = { ...cloneGrad(L.grad), on: false }; }
+  } else {
+    const g = L.grad = cloneGrad(L.grad || defGrad(L));
+    if (a === "gadd") {
+      const s = [...g.stops].sort((p, q) => p.p - q.p);
+      let bi = 0, gap = -1;
+      for (let j = 0; j + 1 < s.length; j++) if (s[j + 1].p - s[j].p > gap) { gap = s[j + 1].p - s[j].p; bi = j; }
+      const A = s[bi], B = s[bi + 1] || A;
+      g.stops.push({ p: r3((A.p + B.p) / 2), c: mixHex(A.c, B.c), a: ((A.a ?? 1) + (B.a ?? 1)) / 2 });
+    } else if (a === "gdel") { if (g.stops.length > 2) g.stops.splice(i, 1); }
+    else if (a === "grev") g.stops = g.stops.map((q) => ({ ...q, p: r3(1 - q.p) }));
+  }
+  st.dirty = true;
+  draw();
+  renderLayers();
+  reInsp();
 }
 function shapeInspHtml(L) {
   const line = isLineShape(L.shape) || (L.shape === "path" && !L.closed);
   return `<div class="g2">${line ? "" : `<label class="fl">${esc(T("塗りの色"))}<input type="color" data-lk="fill" value="${esc(L.fill || "#4f8bff")}"></label>
-      ${lyNum("fillA", "塗りの濃さ(%)", r1((L.fillA ?? 1) * 100), 0, 100, 1)}`}
+      ${lyNum("fillA", "塗りの不透明度(%)", r1((L.fillA ?? 1) * 100), 0, 100, 1)}`}
+    ${line ? "" : `</div>${gradHtml(L)}<div class="g2">`}
     <label class="fl">${esc(T(line ? "線の色" : "縁の色"))}<input type="color" data-lk="stroke" value="${esc(L.stroke || "#ffffff")}"></label>
     ${lyNum("strokeW", line ? "線の太さ(px)" : "縁の太さ(px)", r1(L.strokeW || 0), 0, 1000, 0.5)}
+    ${line ? "" : `${lyNum("strokeA", "縁の不透明度(%)", r1((L.strokeA ?? 1) * 100), 0, 100, 1)}<button data-ga="swapfs" title="${esc(T("色と不透明度を、塗りと縁で入れ替えます"))}">${esc(T("塗りと縁の色を入れ替える"))}</button>`}
     ${line ? "" : lyNum("strokeGap", "縁を離す(px)", r1(L.strokeGap || 0), 0, 1000, 0.5)}
     ${L.shape === "rrect" ? lyNum("radius", "角の丸み(%)", r1((L.radius ?? 0.25) * 100), 0, 100, 1) : ""}
     ${L.shape === "arrow" ? `<label class="fl">${esc(T("矢印"))}<select data-lk="arrow"><option value="end" ${L.arrow !== "both" ? "selected" : ""}>${esc(T("片方"))}</option><option value="both" ${L.arrow === "both" ? "selected" : ""}>${esc(T("両方"))}</option></select></label>` : ""}</div>
-    <div class="note">${esc(T(line ? "線の太さを 0 にはできません(細くしたいときは 1 など)。" : "塗りの濃さ 0% で枠だけ、縁の太さ 0 で縁なし。"))}</div>`;
+    <div class="note">${esc(T(line ? "線の太さを 0 にはできません(細くしたいときは 1 など)。" : "塗りの不透明度 0% で枠だけ、縁の太さ 0 で縁なし。"))}</div>`;
 }
 function syncLayerInsp() {
   const L = selObj();
@@ -2335,6 +2913,7 @@ function onLayerInput(e) {
   }
   if (k === "name") { L.name = el.value.slice(0, 80); renderLayers(); st.dirty = true; return; }
   if (k === "blend") { L.blend = el.value || undefined; st.dirty = true; draw(); renderLayers(); return; }
+  if (/^g(on|type|angle|x|y|scale|aspect)$|^gs_[cpa]_\d+$/.test(k)) { if (L.kind === "shape") gradInput(L, el, k); return; }
   if (k === "fill" || k === "stroke" || k === "arrow") { L[k] = el.value; rememberShapeStyle(L); st.dirty = true; draw(); renderLayers(); return; }
   if (k === "strokeGap") {
     const n2 = Number(el.value);
@@ -2342,7 +2921,7 @@ function onLayerInput(e) {
     L.strokeGap = Math.max(0, n2) || undefined;
     st.dirty = true; draw(); renderLayers(); return;
   }
-  if (k === "fillA" || k === "strokeW" || k === "radius") {
+  if (k === "fillA" || k === "strokeA" || k === "strokeW" || k === "radius") {
     const n2 = Number(el.value);
     if (el.value === "" || Number.isNaN(n2)) return;
     L[k] = k === "strokeW" ? Math.max(isLineShape(L.shape) || (L.shape === "path" && !L.closed) ? 0.5 : 0, n2) : clamp(n2, 0, 100) / 100;
@@ -2378,6 +2957,24 @@ function layerAction(a) {
     delete $('[data-c="lyinsp"]').dataset.for;
     renderLayerInsp();
     draw();
+    return;
+  }
+  if (a === "lcropcv") {
+    // キャンバスからはみ出た所を、レイヤーのトリミングで隠す(元の画像は残す)
+    if (st.lcrop) endLayerCrop(true);
+    if (Math.round(((L.rot || 0) % 360 + 360) % 360) !== 0) { ctx.notify(T("回転したレイヤーには使えません。「▭ 画面で範囲を指定」で決めてください"), "info"); return; }
+    const c = cropOf(L), kx = c.w / L.w, ky = c.h / L.h, left = L.cx - L.w / 2, top = L.cy - L.h / 2;
+    const x0 = Math.max(c.x, c.x + (0 - left) * kx), x1 = Math.min(c.x + c.w, c.x + (st.W - left) * kx);
+    const y0 = Math.max(c.y, c.y + (0 - top) * ky), y1 = Math.min(c.y + c.h, c.y + (st.H - top) * ky);
+    if (x1 - x0 < 1 || y1 - y0 < 1) { ctx.notify(T("キャンバスからはみ出た所はありません"), "info"); return; }
+    const nx = Math.ceil(x0 - 1e-6), ny = Math.ceil(y0 - 1e-6), nw = Math.floor(x1 + 1e-6) - nx, nh = Math.floor(y1 + 1e-6) - ny;
+    if (nx === c.x && ny === c.y && nw === c.w && nh === c.h) { ctx.notify(T("キャンバスからはみ出た所はありません"), "info"); return; }
+    pushUndo(true);
+    setLayerCrop(L, { x: nx, y: ny, w: nw, h: nh });
+    st.dirty = true;
+    delete $('[data-c="lyinsp"]').dataset.for;
+    refresh();
+    ctx.notify(T("レイヤーをトリミングしました(元に戻せます)"), "info");
     return;
   }
   if (a === "lcropoff") {
@@ -2683,7 +3280,7 @@ function startImageDrag(e) {
   const box0 = objScreenBounds(L), lines = snapTargets(L);
   let pushed = false;
   bboxDrag(e, {
-    cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: box.offsetWidth, h: box.offsetHeight, rot: L.rot || 0, handle: e.target.dataset?.h || "move",
+    cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: box.offsetWidth, h: box.offsetHeight, rot: L.rot || 0, rotSnap: () => st.snap, handle: e.target.dataset?.h || "move",
     onMove: (res, ev) => {
       if (!pushed) { pushUndo(true); pushed = true; }
       res = snapRes(res, ev, box0, lines, L0.rot);
@@ -2711,7 +3308,7 @@ const r1 = (v) => Math.round(v * 10) / 10;
 const OUT_LS = "cca_generator.imgedit.out";
 function loadOut() {
   try { const o = JSON.parse(localStorage.getItem(OUT_LS) || "{}"); if (o && typeof o === "object") Object.assign(st.out, { fmt: o.fmt, q: o.q, bg: o.bg, color: o.color }); } catch { }
-  if (!["png", "jpeg", "webp", "pdf"].includes(st.out.fmt)) st.out.fmt = "png";
+  if (!["png", "jpeg", "webp", "pdf", "svg"].includes(st.out.fmt)) st.out.fmt = "png";
   if (!["transparent", "white", "black", "color"].includes(st.out.bg)) st.out.bg = "transparent";
   st.out.q = clamp(Number(st.out.q) || 92, 1, 100);
   if (!/^#[0-9a-f]{6}$/i.test(st.out.color || "")) st.out.color = "#ffffff";
@@ -2734,6 +3331,7 @@ function refreshOut() {
   $('[data-orow="color"]').hidden = st.out.bg !== "color";
   const notes = [];
   if (st.out.fmt === "jpeg" && st.out.bg === "transparent") notes.push(T("JPEG は透明にできないので、透明な所は白になります。"));
+  if (st.out.fmt === "svg") notes.push(T("SVG: 図形(四角・丸・三角・パス)はベクターのまま保存し、画像・文字・線などは画像として中に入れます。保存した SVG は入力画像には使えません。"));
   if (st.out.fmt === "pdf") notes.push(T("PDF: 画像を 1 ページに入れます(96 dpi の大きさ)。画質 100 で劣化なし、それより下は JPEG で小さく。「入力画像1に使う」は PNG で保存します。"));
   notes.push(T("保存先: 生成パネルの「画像の保存先」のフォルダ。ファイル名: {0}.{1}(同じ名前があれば _1、_2 …)", outName(), outExt()));
   $('[data-c="outnote"]').textContent = notes.join(" ");
@@ -2748,7 +3346,97 @@ function onOutInput(e) {
   refreshOut();
   draw();
 }
+// ---------------------------------------------------------------- save as SVG: shapes stay vector, the other layers become embedded pictures
+const fx = (v) => +(+v || 0).toFixed(3);
+const xmlEsc = (s) => String(s).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+// a stand-in for a canvas context that writes the path as SVG path data
+function svgRecorder() {
+  let d = [];
+  const p = (...v) => v.map(fx).join(" ");
+  const arc = (cx, cy, rx, ry, a0, a1) => {
+    const full = Math.abs(a1 - a0) >= Math.PI * 2 - 1e-6;
+    const pt = (a) => [cx + rx * Math.cos(a), cy + ry * Math.sin(a)];
+    if (full) { const [x0, y0] = pt(a0), [xm, ym] = pt(a0 + Math.PI); d.push(`M${p(x0, y0)}A${p(rx, ry)} 0 1 1 ${p(xm, ym)}A${p(rx, ry)} 0 1 1 ${p(x0, y0)}`); return; }
+    const [x0, y0] = pt(a0), [x1, y1] = pt(a1);
+    d.push(`${d.length ? "L" : "M"}${p(x0, y0)}A${p(rx, ry)} 0 ${Math.abs(a1 - a0) > Math.PI ? 1 : 0} ${a1 > a0 ? 1 : 0} ${p(x1, y1)}`);
+  };
+  return {
+    beginPath() { d = []; }, closePath() { d.push("Z"); },
+    moveTo(x, y) { d.push(`M${p(x, y)}`); }, lineTo(x, y) { d.push(`L${p(x, y)}`); },
+    bezierCurveTo(a, b, c, e, x, y) { d.push(`C${p(a, b, c, e, x, y)}`); },
+    quadraticCurveTo(a, b, x, y) { d.push(`Q${p(a, b, x, y)}`); },
+    rect(x, y, w, h) { d.push(`M${p(x, y)}H${fx(x + w)}V${fx(y + h)}H${fx(x)}Z`); },
+    roundRect(x, y, w, h, r) {
+      r = Math.min(+r || 0, w / 2, h / 2);
+      d.push(`M${p(x + r, y)}H${fx(x + w - r)}A${p(r, r)} 0 0 1 ${p(x + w, y + r)}V${fx(y + h - r)}A${p(r, r)} 0 0 1 ${p(x + w - r, y + h)}H${fx(x + r)}A${p(r, r)} 0 0 1 ${p(x, y + h - r)}V${fx(y + r)}A${p(r, r)} 0 0 1 ${p(x + r, y)}Z`);
+    },
+    ellipse(cx, cy, rx, ry, rot, a0, a1) { arc(cx, cy, rx, ry, a0, a1); },
+    arc(cx, cy, r, a0, a1) { arc(cx, cy, r, r, a0, a1); },
+    d: () => d.join(""),
+  };
+}
+const SVG_VEC_SHAPES = ["rect", "rrect", "ellipse", "tri", "path"];
+function svgGradDef(l, id, fa) {
+  const gr = l.grad, w = l.w, h = l.h;
+  const stops = gr.stops.map((q) => ({ ...q, p: clamp(gr.reverse ? 1 - q.p : q.p, 0, 1) })).sort((a, b) => a.p - b.p)
+    .map((q) => `<stop offset="${fx(q.p)}" stop-color="${xmlEsc(q.c)}" stop-opacity="${fx(clamp(q.a ?? 1, 0, 1) * fa)}"/>`).join("");
+  if (gr.svg) {
+    const c = gr.svg.c, tf = `translate(${fx(-w / 2)} ${fx(-h / 2)}) scale(${fx(w)} ${fx(h)}) matrix(${gr.svg.m.map((v) => +(+v).toPrecision(8)).join(" ")})`;
+    return gr.type === "radial"
+      ? `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf}" fx="${c[0]}" fy="${c[1]}" cx="${c[2]}" cy="${c[3]}" r="${c[4]}">${stops}</radialGradient>`
+      : `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf}" x1="${c[0]}" y1="${c[1]}" x2="${c[2]}" y2="${c[3]}">${stops}</linearGradient>`;
+  }
+  const s = clamp(+gr.scale || 100, 1, 1000) / 100, t = ((+gr.angle || 0) * Math.PI) / 180;
+  const tf = `translate(${fx(((+gr.x || 0) / 100) * w)} ${fx(((+gr.y || 0) / 100) * h)}) rotate(${fx(+gr.angle || 0)})`;
+  if (gr.type === "radial") {
+    return `<radialGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf} scale(1 ${fx(clamp(+gr.aspect || 100, 1, 1000) / 100)})" cx="0" cy="0" r="${fx(Math.max(1e-3, (Math.hypot(w, h) / 2) * s))}">${stops}</radialGradient>`;
+  }
+  const half = Math.max(1e-3, ((Math.abs(w * Math.cos(t)) + Math.abs(h * Math.sin(t))) / 2) * s);
+  return `<linearGradient id="${id}" gradientUnits="userSpaceOnUse" gradientTransform="${tf}" x1="${fx(-half)}" y1="0" x2="${fx(half)}" y2="0">${stops}</linearGradient>`;
+}
+function shapeSvg(l, defs) {
+  const rec = svgRecorder();
+  if (l.shape === "path") {
+    tracePts(rec, shapePathPts(l), !!l.closed, !!l.smooth);
+    for (const sp of l.subs || []) tracePts(rec, shapePathPts(l, sp.pts), !!sp.closed, false, false);
+  } else shapePath(rec, l);
+  const d = rec.d();
+  if (!d) return "";
+  const fa = clamp(l.fillA ?? 1, 0, 1), filled = l.shape !== "path" || l.closed;
+  let fill = ' fill="none"';
+  if (filled && fa > 0) {
+    if (l.grad?.on && (l.grad.stops || []).length) { const id = `cg${defs.length}`; defs.push(svgGradDef(l, id, fa)); fill = ` fill="url(#${id})"`; }
+    else fill = ` fill="${xmlEsc(l.fill || "#4f8bff")}"${fa < 1 ? ` fill-opacity="${fx(fa)}"` : ""}`;
+  }
+  const sw = Math.max(0, Number(l.strokeW) || 0), sa = clamp(l.strokeA ?? 1, 0, 1);
+  const stroke = sw > 0 ? ` stroke="${xmlEsc(l.stroke || "#ffffff")}" stroke-width="${fx(sw)}" stroke-linejoin="round" stroke-linecap="round"${sa < 1 ? ` stroke-opacity="${fx(sa)}"` : ""}` : "";
+  const op = clamp(l.opacity ?? 1, 0, 1);
+  return `<path transform="translate(${fx(l.cx)} ${fx(l.cy)}) rotate(${fx(l.rot || 0)})" d="${d}"${fill}${l.rule === "evenodd" ? ' fill-rule="evenodd"' : ""}${stroke}${op < 1 ? ` opacity="${fx(op)}"` : ""}/>`;
+}
+// a shape is written as a vector when nothing in it needs the canvas (blend modes, clipping, a ring away from the edge)
+const svgVectorOk = (l, i) => l.kind === "shape" && SVG_VEC_SHAPES.includes(l.shape) && !blendOf(l) && !clipOf(l) && !clipGroup(i).length && !(Number(l.strokeGap) > 0);
+function exportSvg() {
+  const W = st.W, H = st.H, defs = [], body = [], bgc = outBg();
+  if (bgc) body.push(`<rect width="${W}" height="${H}" fill="${xmlEsc(bgc)}"/>`);
+  let bucket = [];
+  const flush = () => {
+    if (!bucket.some((l) => !l.hidden)) { bucket = []; return; }
+    const c = canvasOf(W, H), g = c.getContext("2d"), keep = st.layers;
+    st.layers = bucket;  // the layers between shapes are drawn together (clipping inside them still works)
+    try { drawLayers(g, 1, 0, 0, false); } finally { st.layers = keep; }
+    body.push(`<image width="${W}" height="${H}" href="${c.toDataURL("image/png")}"/>`);
+    bucket = [];
+  };
+  st.layers.forEach((l, i) => {
+    if (svgVectorOk(l, i)) { flush(); if (!l.hidden) body.push(shapeSvg(l, defs)); }
+    else bucket.push(l);
+  });
+  flush();
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">`
+    + (defs.length ? `<defs>${defs.join("")}</defs>` : "") + body.join("\n") + "</svg>\n";
+}
 async function exportBlob(fmt = st.out.fmt) {
+  if (fmt === "svg") return { blob: new Blob([exportSvg()], { type: "image/svg+xml" }), ext: "svg", name: outName() };
   const c = renderComposite();
   if (fmt === "pdf") return { blob: await canvasToPdf(c, clamp(st.out.q, 1, 100)), ext: "pdf", name: outName() };
   const type = fmt === "jpeg" ? "image/jpeg" : fmt === "webp" ? "image/webp" : "image/png";
@@ -2835,16 +3523,13 @@ function endCrop(apply) {
   if (apply && c) {
     const x = Math.round(c.x), y = Math.round(c.y), w = Math.max(1, Math.round(c.w)), h = Math.max(1, Math.round(c.h));
     if (x !== 0 || y !== 0 || w !== st.W || h !== st.H) {
+      // レイヤーはまとめずに、キャンバスの範囲だけを変える(はみ出した所も消さずに残す)
+      endBg();
       pushUndo(true);
-      const cut = canvasOf(w, h);
-      drawLayers(cut.getContext("2d"), 1, -x, -y, false);
-      const nm = `${stem(st.name)}_crop`;
-      newDoc(cut, nm);
-      st.source = ""; st.name = nm; st.bg = null; st.saved = null; st.dirty = true;
+      setCanvasRect(x, y, w, h);
+      st.saved = null; st.dirty = true;
       st.view.z = 1; st.view.px = 0; st.view.py = 0;
-      histNew();
-      fillPick();
-      ctx.notify(T("選んだ範囲を切り抜いて、新しい画像にしました({0} × {1})(元に戻せます)", w, h), "info");
+      ctx.notify(T("キャンバスの大きさを {0} × {1} にしました。レイヤーは切らずに残しています(元に戻せます)", w, h), "info");
     }
   }
   refresh();
@@ -2882,6 +3567,21 @@ function startCropDrag(e) {
           if (w / hh > r) { const nw = hh * r; if (h.includes("w")) x += w - nw; w = nw; }
           else { const nh = w / r; if (h.includes("n")) y += hh - nh; hh = nh; }
         }
+      }
+    }
+    // snap to the canvas edges / middle and to the layers' edges / middles (Alt: no snapping, like moving layers)
+    const ratioOn = h !== "move" && !!(cropRatio() || ev.shiftKey);
+    if (st.snap && !ev.altKey && !ratioOn) {
+      const T0 = 8 / k, xs = [0, st.W, st.W / 2], ys = [0, st.H, st.H / 2];
+      for (const l of st.layers) if (!l.hidden && l.w && l.h) { xs.push(l.cx - l.w / 2, l.cx + l.w / 2, l.cx); ys.push(l.cy - l.h / 2, l.cy + l.h / 2, l.cy); }
+      const near = (v, arr) => { let b = null; for (const a of arr) if (Math.abs(a - v) <= T0 && (b == null || Math.abs(a - v) < Math.abs(b - v))) b = a; return b; };
+      const shift = (vals, arr) => { let best = null; for (const v of vals) { const s = near(v, arr); if (s != null && (best == null || Math.abs(s - v) < Math.abs(best))) best = s - v; } return best || 0; };
+      if (h === "move") { x += shift([x, x + w, x + w / 2], xs); y += shift([y, y + hh, y + hh / 2], ys); }
+      else {
+        if (h.includes("w")) { const s = near(x, xs); if (s != null && s < x + w - 1) { w += x - s; x = s; } }
+        if (h.includes("e")) { const s = near(x + w, xs); if (s != null && s > x + 1) w = s - x; }
+        if (h.includes("n")) { const s = near(y, ys); if (s != null && s < y + hh - 1) { hh += y - s; y = s; } }
+        if (h.includes("s")) { const s = near(y + hh, ys); if (s != null && s > y + 1) hh = s - y; }
       }
     }
     st.crop = { x, y, w, h: hh };
@@ -2953,16 +3653,24 @@ const selText = () => st.texts.find((t) => t.id === st.tsel) || null;
 function newText(x = 0.5, y = 0.5) {
   const last = st.texts.at(-1);
   const style = last ? Object.fromEntries(STYLE_KEYS.filter((k) => last[k] != null).map((k) => [k, last[k]])) : {};
-  return { id: tuid++, kind: "text", text: T("テキスト"), size: 0.08, color: "#ffffff", stroke: "#000000", strokeWidth: 0.08, bg: "#000000", bgAlpha: 0, rot: 0, opacity: 1, wrap: 0, ...style, x, y };
+  return { id: tuid++, kind: "text", text: T("テキスト"), size: 0.08, color: "#ffffff", stroke: "#000000", strokeWidth: 0.08, bg: "#000000", bgAlpha: 0, rot: 0, opacity: 1, wrap: 0, align: "left", ...style, x, y };
+}
+// 文字や大きさを変える(fn)前と後で、左上(中央寄せは中央、右寄せは右)の場所を変えない
+function keepTextEdge(t, fn) {
+  const a = layoutOf(t), r = fn(), b = layoutOf(t), [dx, dy] = holdShift(t, a.w, a.h, b.w, b.h);
+  if (dx) t.x = r6(t.x + dx / st.W);
+  if (dy) t.y = r6(t.y + dy / st.H);
+  return r;
 }
 function fitTextToCanvas(t) {
   const lim = 0.9, minSize = 0.012;
   t.wrap = 0;
   let L = layoutOf(t);
-  if (L.w > st.W * lim) { t.wrap = lim; L = layoutOf(t); }
+  const wide = L.w > st.W * lim, fit = () => { if (wide) { t.wrap = 0; const q = layoutOf(t); t.wrap = r6(Math.max(0.05, lim - (q.w - Math.max(...q.widths)) / st.W)); } return layoutOf(t); };
+  L = fit();
   for (let i = 0; i < 40 && (L.h > st.H * lim || L.w > st.W * lim * 1.001) && t.size > minSize; i++) {
     t.size = r3(Math.max(minSize, t.size * 0.9));
-    L = layoutOf(t);
+    L = fit();
   }
 }
 function pasteTextLayer(text) {
@@ -3079,18 +3787,22 @@ function startTextDrag(e) {
   if (!t || st.busy || t.locked) return;
   const box = $('[data-c="tbox"]'), br = box.getBoundingClientRect();
   const k = st.view.k, W = st.W, H = st.H;
-  const t0 = { ...t };
+  const t0 = { ...t }, L0 = layoutOf(t);
   const box0 = objScreenBounds(t), lines = snapTargets(t);
   let pushed = false;
   bboxDrag(e, {
-    cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: box.offsetWidth, h: box.offsetHeight, rot: t.rot || 0, handle: e.target.dataset?.h || "move",
+    cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: box.offsetWidth, h: box.offsetHeight, rot: t.rot || 0, rotSnap: () => st.snap, handle: e.target.dataset?.h || "move",
     onMove: (res, ev) => {
       if (!pushed) { pushUndo(true); pushed = true; st.dirty = true; }
       if (res.w == null) res = snapRes(res, ev, box0, lines, t0.rot);
       if (res.dx != null) { t.x = r3(clamp(t0.x + res.dx / (W * k), -0.5, 1.5)); t.y = r3(clamp(t0.y + res.dy / (H * k), -0.5, 1.5)); }
       else if (res.rot != null) t.rot = res.rot;
       else if (res.k != null) { t.size = r3(clamp(t0.size * res.k, 0.005, 1)); t.x = r3(t0.x + (res.dcx || 0) / (W * k)); t.y = r3(t0.y + (res.dcy || 0) / (H * k)); }
-      else if (res.w != null) { t.wrap = r3(clamp(res.w / (W * k), 0.05, 2)); t.x = r3(t0.x + (res.dcx || 0) / (W * k)); t.y = r3(t0.y + (res.dcy || 0) / (H * k)); }
+      else if (res.w != null) {
+        // 箱の外側の幅から、ふちや背景の分を引いた残りが折り返しの幅。つかんでいない側の辺と、上の辺は動かさない
+        t.wrap = r6(clamp((res.w / k - (L0.w - Math.max(L0.tw - 2 * L0.ow, 1))) / W, 0.02, 2)); const L1 = layoutOf(t), a = ((t0.rot || 0) * Math.PI) / 180, sx = res.c ? 0 : res.handle === "w" ? -1 : 1, dx = (sx * (L1.w - L0.w)) / 2, dy = (L1.h - L0.h) / 2;
+        t.x = r6(t0.x + (dx * Math.cos(a) - dy * Math.sin(a)) / W); t.y = r6(t0.y + (dx * Math.sin(a) + dy * Math.cos(a)) / H);
+      }
       draw();
       syncTextInsp();
     },
@@ -3111,7 +3823,7 @@ function renderTextInsp() {
   box.dataset.for = String(t.id);
   const open = (c) => st.secOpen[c] ?? true;
   box.innerHTML = textSectionsHtml(t, {
-    fontOptions: (cur) => fontApi.options(cur), tplHtml: tplHtml(), size: t.size, open, sizeLabel: "文字の大きさ(%)",
+    fontOptions: (cur) => fontApi.options(cur), tplHtml: tplHtml(), size: t.size, open, sizeLabel: "文字の大きさ(%)", swap: true,
     fontButtons: `<div class="row" style="margin-top:4px"><button data-ta="gfont">${esc(T("＋ Google Fonts から追加"))}</button><button data-ta="fontre" title="${esc(T("フォントの一覧を読み直す"))}">🔄</button></div>`,
   }) + tsec("pos", T("位置・回転・不透明度"), `${tnum("x", "位置 横(%)", r3(t.x * 100), -100, 200, 0.5)}${tnum("y", "位置 縦(%)", r3(t.y * 100), -100, 200, 0.5)}
       ${tnum("rot", "回転(度)", r3(t.rot || 0), -3600, 3600, 1)}${tnum("opacity", "不透明度(%)", r3((t.opacity ?? 1) * 100), 0, 100, 1)}
@@ -3162,20 +3874,31 @@ async function textAction(a, btn) {
     if (!t) return;
     if (a === "dup") { pushUndo(true); const c = { ...JSON.parse(JSON.stringify(t)), id: tuid++ }; st.layers.splice(st.layers.indexOf(t) + 1, 0, c); st.tsel = c.id; }
     else if (a === "del") { if (t.locked) { lockedNotify(); return; } pushUndo(true); st.layers = st.layers.filter((x) => x !== t); st.tsel = null; }
+    else if (a === "swapcol") {
+      // the text color and the outline color trade places, with their opacity (RGBA)
+      if (t.locked) { lockedNotify(); return; }
+      pushUndo(true);
+      const c = t.color || "#ffffff", ca = t.colorA ?? 1;
+      t.color = t.stroke || "#000000"; t.colorA = t.strokeAlpha ?? 1;
+      t.stroke = c; t.strokeAlpha = ca;
+      st.dirty = true;
+      delete $('[data-c="txinsp"]').dataset.for;
+    }
     else if (a === "tplsave") {
-      const name = (prompt("テンプレートの名前", "") || "").trim();
+      const name = (await prompt("テンプレートの名前", "") || "").trim();
       if (!name) return;
-      if (st.styles?.user.some((x) => x.name === name) && !confirm(T("「{0}」はもうあります。上書きしますか?", name))) return;
+      if (st.styles?.user.some((x) => x.name === name) && !await confirm(T("「{0}」はもうあります。上書きしますか?", name))) return;
       const style = {};
       for (const k of STYLE_KEYS) if (t[k] != null && t[k] !== "") style[k] = t[k];
+      style.font = t.font || "";  // フォントは「(標準)」(空)も入れる。当てはめたときに、そのフォントにする
       await postStyles({ action: "save", name, style });
       st.tplSel = `u:${name}`;
       ctx.notify(T("テンプレート「{0}」を保存しました", name), "info", btn);
     } else if (a === "tpldel") {
       const it = findTpl(st.tplSel);
       if (!it) return;
-      if (it.user) { if (!confirm(T("テンプレート「{0}」を消しますか?", it.name))) return; await postStyles({ action: "delete", name: it.name }); }
-      else { if (!confirm(T("おすすめ「{0}」を一覧から隠しますか? (「おすすめを戻す」で戻せます)", T(it.name)))) return; await postStyles({ action: "hide", name: it.name }); }
+      if (it.user) { if (!await confirm(T("テンプレート「{0}」を消しますか?", it.name))) return; await postStyles({ action: "delete", name: it.name }); }
+      else { if (!await confirm(T("おすすめ「{0}」を一覧から隠しますか? (「おすすめを戻す」で戻せます)", T(it.name)))) return; await postStyles({ action: "hide", name: it.name }); }
       st.tplSel = "";
     } else if (a === "tplunhide") { for (const n of [...(st.styles?.hidden || [])]) await postStyles({ action: "unhide", name: n }); }
   } catch (e) { ctx.notify(`${T("テンプレートを変えられませんでした")}: ${e.message}`, "error", btn); }
@@ -3190,7 +3913,7 @@ function onTextInput(e) {
   if (el.dataset.tc === "tpl") {
     st.tplSel = el.value || "";
     const it = findTpl(el.value);
-    if (it) { pushUndo(true); Object.assign(t, STYLE_RESET, it.style); ctx.notify(T("テンプレート「{0}」を当てはめました", T(it.name)), "info"); }
+    if (it) { pushUndo(true); Object.assign(t, STYLE_RESET, it.style); if (it.style?.font === "") delete t.font; ctx.notify(T("テンプレート「{0}」を当てはめました", T(it.name)), "info"); }
     delete $('[data-c="txinsp"]').dataset.for;
     refresh();
     return;
@@ -3199,7 +3922,7 @@ function onTextInput(e) {
   if (!k) return;
   if (st.tEditEl !== el) { pushUndo(true); st.tEditEl = el; }
   if (k === "rot") { const n = Number(el.value); if (el.value === "" || Number.isNaN(n)) return; t.rot = clamp(n, -3600, 3600); }
-  else if (!applyTextField(t, k, el)) return;
+  else if (!(k === "align" ? applyTextField(t, k, el) : keepTextEdge(t, () => applyTextField(t, k, el)))) return;
   st.dirty = true;
   draw();
   renderTextList();
@@ -3211,8 +3934,9 @@ function strokePoints(a, b, r, fn, pa = 1, pb = 1) {
   const n = Math.max(1, Math.ceil(d / Math.max(1, (r * Math.min(pa, pb)) / 4)));
   for (let i = 1; i <= n; i++) fn(a.x + ((b.x - a.x) * i) / n, a.y + ((b.y - a.y) * i) / n, pa + ((pb - pa) * i) / n);
 }
+let clone = null;
 const BRUSH_TOOLS = ["erase", "restore", "remove", "rmerase", "mosaic", "paint"];
-const penP = (e) => (st.pen && e?.pointerType === "pen" ? clamp(Number(e.pressure) || 0, 0.05, 1) : 1);
+const penP = (e) => { if (!st.pen || !e) return 1; const p = Number(e.pressure) || 0; if (e.pointerType === "pen") return clamp(p, 0.05, 1); return p > 0 && p !== 0.5 && p !== 1 ? clamp(p, 0.05, 1) : 1; };
 function mosaicData(img, mode, size) {
   const w = img.width, h = img.height;
   const n = Math.max(2, Math.round(size));
@@ -3699,13 +4423,7 @@ function fillRm() {
   autoRmMethod();
 }
 function autoRmMethod() {
-  let saved = null;
-  try { saved = localStorage.getItem("cca_generator.imgedit.rmmethod"); } catch { saved = null; }
-  if (saved === "lama" || saved === "flux") st.rmMethod = saved;
-  else if (!st.rmChosen) {
-    const fl = rmLists();
-    st.rmMethod = lamaList().length ? "lama" : Object.keys(RM).every((k) => fl[k].length) ? "flux" : "lama";
-  }
+  st.rmMethod = "basic";
   refreshRmMethod();
 }
 function rmDefaults() {
@@ -3746,14 +4464,17 @@ function fillLama() {
   else sel.dataset.user = "";
 }
 function refreshRmMethod() {
-  const lama = st.rmMethod === "lama";
+  const lama = st.rmMethod === "lama", basic = st.rmMethod === "basic";
   $('[data-c="rmmethod"]').value = st.rmMethod;
   $('[data-c="rmlama"]').hidden = !lama;
-  $('[data-c="rmoncebox"]').hidden = !lama;
-  $('[data-c="rmset"]').hidden = lama;
-  $('[data-c="rmnote"]').textContent = lama
-    ? "「オブジェクト除去(AI)」の「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。LaMa で、塗った所をまわりに合わせて埋めます(軽くて速い。CPU でも数秒)。塗った所の外は元のままです。"
-    : "「オブジェクト除去(AI)」の「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。FLUX.2 Klein 4B とオブジェクト除去 LoRA で、まわりに合わせて埋めます(塗った所のまわりを作り直し、塗った所だけを入れ替えます。色は周りに合わせます。重い代わりに、複雑な所もきれいに埋まります)。";
+  $('[data-c="rmfillbox"]').hidden = !basic;
+  $('[data-c="rmoncebox"]').hidden = !lama && !basic;
+  $('[data-c="rmset"]').hidden = lama || basic;
+  $('[data-c="rmnote"]').textContent = basic
+    ? T("「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。モデルを使わず、塗った所をまわりの色と模様の流れで埋めます(小さな傷・ゴミ・文字などを消す修正ブラシ向き。広い所は、ぼやけることがあります)。")
+    : lama
+    ? "「修正ブラシ」の「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。LaMa で、塗った所をまわりに合わせて埋めます(軽くて速い。CPU でも数秒)。塗った所の外は元のままです。"
+    : "「修正ブラシ」の「🖌 塗る」で消したい部分を塗り、「塗った所を消す」を押します。FLUX.2 Klein 4B とオブジェクト除去 LoRA で、まわりに合わせて埋めます(塗った所のまわりを作り直し、塗った所だけを入れ替えます。色は周りに合わせます。重い代わりに、複雑な所もきれいに埋まります)。";
 }
 function paintMaskCanvas() {
   const w = st.paint.width, h = st.paint.height;
@@ -3779,11 +4500,180 @@ async function applyRemoved(url, btn) {
   refresh();
   ctx.notify("塗った範囲のオブジェクトを除去しました", "info", btn, { toast: false });
 }
+function teleaInpaint(px, w, h, mask, r) {
+  const N = w * h, KNOWN = 0, BAND = 1, INSIDE = 2, INF = 1e6, f = new Uint8Array(N), T = new Float32Array(N);
+  for (let i = 0; i < N; i++) { if (mask[i]) { f[i] = INSIDE; T[i] = INF; } }
+  const hv = [], hi = [], push = (v, i) => { hv.push(v); hi.push(i); let k = hv.length - 1; while (k > 0) { const p = (k - 1) >> 1; if (hv[p] <= hv[k]) break; [hv[p], hv[k]] = [hv[k], hv[p]]; [hi[p], hi[k]] = [hi[k], hi[p]]; k = p; } };
+  const pop = () => { const i = hi[0], L = hv.length - 1; hv[0] = hv[L]; hi[0] = hi[L]; hv.pop(); hi.pop(); let k = 0; for (;;) { const a = 2 * k + 1, b = a + 1; let m = k; if (a < hv.length && hv[a] < hv[m]) m = a; if (b < hv.length && hv[b] < hv[m]) m = b; if (m === k) break; [hv[m], hv[k]] = [hv[k], hv[m]]; [hi[m], hi[k]] = [hi[k], hi[m]]; k = m; } return i; };
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (f[i] !== KNOWN) continue; if ((x > 0 && f[i - 1] === INSIDE) || (x < w - 1 && f[i + 1] === INSIDE) || (y > 0 && f[i - w] === INSIDE) || (y < h - 1 && f[i + w] === INSIDE)) { f[i] = BAND; T[i] = 0; push(0, i); } }
+  const solve = (i1, i2) => { let sol = INF; const a = f[i1] === KNOWN, b = f[i2] === KNOWN; if (a && b) { const t1 = T[i1], t2 = T[i2], d = 2 - (t1 - t2) * (t1 - t2); if (d > 0) { const rr = Math.sqrt(d); let s = (t1 + t2 - rr) / 2; if (s >= t1 && s >= t2) sol = s; else { s += rr; if (s >= t1 && s >= t2) sol = s; } } else sol = 1 + Math.min(t1, t2); } else if (a) sol = 1 + T[i1]; else if (b) sol = 1 + T[i2]; return sol; };
+  const ok = (x, y) => x >= 0 && y >= 0 && x < w && y < h;
+  const gradT = (x, y) => { const i = y * w + x; let gx = 0, gy = 0;
+    const L = x > 0 && f[i - 1] !== INSIDE, R = x < w - 1 && f[i + 1] !== INSIDE, U = y > 0 && f[i - w] !== INSIDE, D = y < h - 1 && f[i + w] !== INSIDE;
+    if (L && R) gx = (T[i + 1] - T[i - 1]) * 0.5; else if (R) gx = T[i + 1] - T[i]; else if (L) gx = T[i] - T[i - 1];
+    if (U && D) gy = (T[i + w] - T[i - w]) * 0.5; else if (D) gy = T[i + w] - T[i]; else if (U) gy = T[i] - T[i - w];
+    return [gx, gy]; };
+  const r2 = r * r;
+  const fill = (x, y) => {
+    const i = y * w + x, [tx, ty] = gradT(x, y), acc = [0, 0, 0, 0]; let sw = 0;
+    for (let dy = -r; dy <= r; dy++) for (let dx = -r; dx <= r; dx++) {
+      const qx = x + dx, qy = y + dy; if (!ok(qx, qy) || dx * dx + dy * dy > r2) continue;
+      const q = qy * w + qx; if (f[q] === INSIDE || q === i) continue;
+      const rx = -dx, ry = -dy, l2 = rx * rx + ry * ry, l = Math.sqrt(l2);
+      const dir = Math.abs((rx * tx + ry * ty) / l) + 1e-6, dst = 1 / (l2 * l), lev = 1 / (1 + Math.abs(T[q] - T[i])), wq = dir * dst * lev;
+      const kn = (j) => !mask[j], qK = kn(q), qL = qK && qx > 0 && kn(q - 1), qR = qK && qx < w - 1 && kn(q + 1), qU = qK && qy > 0 && kn(q - w), qD = qK && qy < h - 1 && kn(q + w);
+      for (let c = 0; c < 4; c++) {
+        const v = px[q * 4 + c];
+        const gx = qL && qR ? (px[(q + 1) * 4 + c] - px[(q - 1) * 4 + c]) * 0.5 : qR ? px[(q + 1) * 4 + c] - v : qL ? v - px[(q - 1) * 4 + c] : 0;
+        const gy = qU && qD ? (px[(q + w) * 4 + c] - px[(q - w) * 4 + c]) * 0.5 : qD ? px[(q + w) * 4 + c] - v : qU ? v - px[(q - w) * 4 + c] : 0;
+        acc[c] += wq * (v + gx * rx + gy * ry);
+      }
+      sw += wq;
+    }
+    if (sw > 0) for (let c = 0; c < 4; c++) px[i * 4 + c] = Math.max(0, Math.min(255, Math.round(acc[c] / sw)));
+  };
+  while (hv.length) {
+    const i = pop(); if (f[i] === KNOWN) continue; f[i] = KNOWN;
+    const x = i % w, y = (i - x) / w;
+    for (const [nx, ny] of [[x - 1, y], [x, y - 1], [x + 1, y], [x, y + 1]]) {
+      if (!ok(nx, ny)) continue; const j = ny * w + nx; if (f[j] === KNOWN) continue;
+      if (f[j] === INSIDE) { f[j] = BAND; fill(nx, ny); }
+      const t = Math.min(solve(ok(nx, ny - 1) ? j - w : j, ok(nx - 1, ny) ? j - 1 : j), solve(ok(nx + 1, ny) ? j + 1 : j, ok(nx, ny - 1) ? j - w : j), solve(ok(nx - 1, ny) ? j - 1 : j, ok(nx, ny + 1) ? j + w : j), solve(ok(nx + 1, ny) ? j + 1 : j, ok(nx, ny + 1) ? j + w : j));
+      T[j] = t; push(t, j);
+    }
+  }
+}
+function patchInpaint(px, w, h, mask, range) {
+  const P = 3, shrink = (L) => {
+    const nw = (L.w + 1) >> 1, nh = (L.h + 1) >> 1, c = new Float32Array(nw * nh * 3), m = new Uint8Array(nw * nh);
+    for (let y = 0; y < nh; y++) for (let x = 0; x < nw; x++) {
+      const acc = [0, 0, 0]; let n = 0;
+      for (let k = 0; k < 4; k++) {
+        const q = Math.min(L.h - 1, y * 2 + (k >> 1)) * L.w + Math.min(L.w - 1, x * 2 + (k & 1));
+        if (L.m[q]) { m[y * nw + x] = 1; continue; }
+        for (let j = 0; j < 3; j++) acc[j] += L.c[q * 3 + j];
+        n++;
+      }
+      if (n) for (let j = 0; j < 3; j++) c[(y * nw + x) * 3 + j] = acc[j] / n;
+    }
+    return { w: nw, h: nh, c, m, r: L.r / 2 };
+  };
+  const base = { w, h, c: new Float32Array(w * h * 3), m: mask, r: range };
+  for (let i = 0; i < w * h; i++) for (let j = 0; j < 3; j++) base.c[i * 3 + j] = px[i * 4 + j];
+  const pyr = [base];
+  for (let L = base; Math.min(L.w, L.h) > 32 && L.m.some((v) => v); ) { L = shrink(L); pyr.push(L); }
+  let seed = 12345, prev = null;
+  const rnd = (n) => { seed = (Math.imul(seed, 1103515245) + 12345) >>> 0; return (seed >>> 8) % n; };
+  for (let lv = pyr.length - 1; lv >= 0; lv--) {
+    const { w: W, h: H, c, m, r } = pyr[lv], N = W * H;
+    const dist = new Float32Array(N).map((_, i) => (m[i] ? 0 : 1e9));
+    const relax = (i, x, y, dx, dy, d) => { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < W && b < H) dist[i] = Math.min(dist[i], dist[b * W + a] + d); };
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) { const i = y * W + x; relax(i, x, y, -1, 0, 1); relax(i, x, y, 0, -1, 1); relax(i, x, y, -1, -1, 1.414); relax(i, x, y, 1, -1, 1.414); }
+    for (let y = H - 1; y >= 0; y--) for (let x = W - 1; x >= 0; x--) { const i = y * W + x; relax(i, x, y, 1, 0, 1); relax(i, x, y, 0, 1, 1); relax(i, x, y, 1, 1, 1.414); relax(i, x, y, -1, 1, 1.414); }
+    const ok = new Uint8Array(N), targets = [];
+    let src = [];
+    for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) {
+      let hit = false;
+      for (let dy = -P; dy <= P && !hit; dy++) for (let dx = -P; dx <= P; dx++) { const a = x + dx, b = y + dy; if (a >= 0 && b >= 0 && a < W && b < H && m[b * W + a]) { hit = true; break; } }
+      if (hit) targets.push(y * W + x);
+      else if (x >= P && y >= P && x < W - P && y < H - P) src.push(y * W + x);
+    }
+    const near = src.filter((i) => dist[i] <= Math.max(r, P + 2));
+    if (near.length) src = near;
+    if (!src.length) continue;
+    for (const i of src) ok[i] = 1;
+    if (prev) {
+      for (let i = 0; i < N; i++) if (m[i]) {
+        const x = i % W, y = (i - x) / W, q = Math.min(prev.h - 1, y >> 1) * prev.w + Math.min(prev.w - 1, x >> 1);
+        for (let j = 0; j < 3; j++) c[i * 3 + j] = prev.c[q * 3 + j];
+      }
+    } else {
+      const tmp = new Uint8ClampedArray(N * 4);
+      for (let i = 0; i < N; i++) { for (let j = 0; j < 3; j++) tmp[i * 4 + j] = c[i * 3 + j]; tmp[i * 4 + 3] = 255; }
+      teleaInpaint(tmp, W, H, m, 5);
+      for (let i = 0; i < N; i++) if (m[i]) for (let j = 0; j < 3; j++) c[i * 3 + j] = tmp[i * 4 + j];
+    }
+    const nnf = new Int32Array(N).fill(-1), cost = new Float32Array(N);
+    const diff = (t, s0, best) => {
+      const tx = t % W, ty = (t - tx) / W;
+      let sum = 0, n = 0;
+      for (let dy = -P; dy <= P; dy++) {
+        if (ty + dy < 0 || ty + dy >= H) continue;
+        for (let dx = -P; dx <= P; dx++) {
+          if (tx + dx < 0 || tx + dx >= W) continue;
+          const a = (t + dy * W + dx) * 3, b = (s0 + dy * W + dx) * 3;
+          const d0 = c[a] - c[b], d1 = c[a + 1] - c[b + 1], d2 = c[a + 2] - c[b + 2];
+          sum += d0 * d0 + d1 * d1 + d2 * d2; n++;
+        }
+        if (sum > best * 49) return Infinity;
+      }
+      return sum / n;
+    };
+    const attempt = (t, s0) => {
+      if (s0 < 0 || s0 >= N || !ok[s0]) return;
+      const d = diff(t, s0, cost[t]);
+      if (d < cost[t]) { cost[t] = d; nnf[t] = s0; }
+    };
+    for (const t of targets) {
+      const x = t % W, y = (t - x) / W;
+      let s0 = prev ? prev.nnf[Math.min(prev.h - 1, y >> 1) * prev.w + Math.min(prev.w - 1, x >> 1)] : -1;
+      if (s0 >= 0) s0 = Math.floor(s0 / prev.w) * 2 * W + (s0 % prev.w) * 2 + (y & 1) * W + (x & 1);
+      nnf[t] = s0 >= 0 && s0 < N && ok[s0] ? s0 : src[rnd(src.length)];
+    }
+    const rounds = lv === 0 ? 3 : 6;
+    for (let em = 0; em < rounds; em++) {
+      for (const t of targets) cost[t] = diff(t, nnf[t], Infinity);
+      for (let it = 0; it < 3; it++) {
+        const step = it % 2 ? -1 : 1;
+        for (let k = 0; k < targets.length; k++) {
+          const t = targets[step > 0 ? k : targets.length - 1 - k];
+          if (nnf[t - step] >= 0) attempt(t, nnf[t - step] + step);
+          if (nnf[t - step * W] >= 0) attempt(t, nnf[t - step * W] + step * W);
+          for (let rad = Math.max(W, H); rad >= 1; rad >>= 1) attempt(t, nnf[t] + (rnd(rad * 2 + 1) - rad) * W + rnd(rad * 2 + 1) - rad);
+          attempt(t, src[rnd(src.length)]);
+        }
+      }
+      const acc = new Float32Array(N * 3), sw = new Float32Array(N);
+      for (const t of targets) {
+        const tx = t % W, ty = (t - tx) / W, wt = Math.exp(-cost[t] / 600) + 1e-6;
+        for (let dy = -P; dy <= P; dy++) for (let dx = -P; dx <= P; dx++) {
+          const a = tx + dx, b = ty + dy, q = b * W + a;
+          if (a < 0 || b < 0 || a >= W || b >= H || !m[q]) continue;
+          const from = (nnf[t] + dy * W + dx) * 3;
+          for (let j = 0; j < 3; j++) acc[q * 3 + j] += wt * c[from + j];
+          sw[q] += wt;
+        }
+      }
+      for (let i = 0; i < N; i++) if (m[i] && sw[i]) for (let j = 0; j < 3; j++) c[i * 3 + j] = acc[i * 3 + j] / sw[i];
+    }
+    prev = { w: W, h: H, c, nnf };
+  }
+  for (let i = 0; i < w * h; i++) if (mask[i]) for (let j = 0; j < 3; j++) px[i * 4 + j] = Math.round(base.c[i * 3 + j]);
+}
+async function runBasicRemove(btn) {
+  const box = paintBox(); if (!box) return;
+  const W = st.img.width, H = st.img.height, r = 5, grow = 2, patch = $('[data-c="rmfill"]').value === "patch", range = num("rmrange"), m0 = grow + (patch ? range + 8 : r + 2);
+  const x0 = Math.max(0, box.x0 - m0), y0 = Math.max(0, box.y0 - m0), x1 = Math.min(W, box.x1 + m0), y1 = Math.min(H, box.y1 + m0), w = x1 - x0, h = y1 - y0;
+  if (w <= 0 || h <= 0) return;
+  busy(T("塗った所を埋めています…")); await new Promise((res) => setTimeout(res, 30));
+  try {
+    const img = st.img.getContext("2d").getImageData(x0, y0, w, h), pm = st.paint.getContext("2d").getImageData(x0, y0, w, h).data, mask = new Uint8Array(w * h);
+    for (let i = 0; i < w * h; i++) if (pm[i * 4 + 3] > 8) mask[i] = 1;
+    for (let g = 0; g < grow; g++) { const m2 = mask.slice(); for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) { const i = y * w + x; if (mask[i]) continue; if ((x > 0 && mask[i - 1]) || (x < w - 1 && mask[i + 1]) || (y > 0 && mask[i - w]) || (y < h - 1 && mask[i + w])) m2[i] = 1; } mask.set(m2); }
+    if (patch) patchInpaint(img.data, w, h, mask, range);
+    else teleaInpaint(img.data, w, h, mask, r);
+    pushUndo(); endBg();
+    const c = canvasOf(W, H), g = c.getContext("2d"); g.drawImage(st.img, 0, 0); g.putImageData(img, x0, y0); st.img = c;
+    clearPaint(); refresh();
+    ctx.notify(T("塗った所を、まわりに合わせて埋めました"), "info", btn, { toast: false });
+  } finally { busy(""); refresh(); }
+}
 async function runRemove(btn) {
   if (!st.img || st.busy) return;
   if (activeImg()?.locked) { ctx.notify(T("この画像はロック中です(ロック解除すると使えます)"), "error"); return; }
   const box = paintBox();
-  if (!box) { ctx.notify("先に、消したい部分を「オブジェクト除去(AI)」の「🖌 塗る」で塗ってください。", "error", btn); return; }
+  if (!box) { ctx.notify("先に、消したい部分を「修正ブラシ」の「🖌 塗る」で塗ってください。", "error", btn); return; }
+  if (st.rmMethod === "basic") return runBasicRemove(btn);
   if (st.rmMethod === "lama") return runLama(btn);
   const lists = rmLists();
   const guide = $('[data-c="rmguide"]');
@@ -3892,10 +4782,10 @@ async function save(btn, fmt) {
   const r = await api.fetchApi("/cca_generator/imgedit/save", { method: "POST", body });
   const j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
-  st.saved = ext === "pdf" ? null : j;
+  st.saved = ext === "pdf" || ext === "svg" ? null : j;
   st.dirty = false;
   refresh();
-  if (ext !== "pdf") ctx.onSaved?.(j);
+  if (ext !== "pdf" && ext !== "svg") ctx.onSaved?.(j);
   ctx.notify(`保存しました: ${j.path}`, "info", btn, { sticky: true, file: { filename: j.filename, subfolder: j.subfolder || "", type: j.type || "output" } });
   return j;
 }
@@ -3936,11 +4826,25 @@ function bind() {
     try { await copyToClipboard(); ctx.notify(T("クリップボードにコピーしました"), "info", b); }
     catch (err) { ctx.notify(`${T("クリップボードにコピーできませんでした")}: ${err.message}`, "error", b); }
   };
+  $('[data-c="apply"]').onclick = async (e) => {
+    const b = e.currentTarget;
+    try {
+      busy("適用しています…");
+      const { blob } = await exportBlob("png");
+      // the layers are kept in the history too, so that the picture can be edited again with its layers
+      const item = await histSave(false, null, st.applyHist);
+      if (item?.id) st.applyHist = item.id;
+      await ctx.applyImage(blob, st.applyHist || "");
+      st.dirty = false;
+      busy("");
+      close(true);
+    } catch (err) { ctx.notify(`適用できませんでした: ${err.message}`, "error", b); } finally { busy(""); }
+  };
   $('[data-c="use"]').onclick = async (e) => {
     const b = e.currentTarget;
     try {
       busy("保存しています…");
-      const j = st.saved && !st.dirty ? st.saved : await save(b, st.out.fmt === "pdf" ? "png" : undefined);
+      const j = st.saved && !st.dirty ? st.saved : await save(b, st.out.fmt === "pdf" || st.out.fmt === "svg" ? "png" : undefined);
       await ctx.useAsImage1(j.value);
       ctx.notify("編集した画像を入力画像1にしました", "info");
       busy("");
@@ -3948,13 +4852,7 @@ function bind() {
     } catch (err) { ctx.notify(`入力画像1にできませんでした: ${err.message}`, "error", b); } finally { busy(""); }
   };
   attachDroppers(ui, (put) => {
-    ctx.notify(T("キャンバスの色を取りたい所を押してください(Esc でやめる)"), "info");
-    const cv = $(".stage > canvas"), g = cv.getContext("2d", { willReadFrequently: true });
-    pickColor($(".stage"), (cx, cy, n) => {
-      const r = cv.getBoundingClientRect();
-      const x = Math.floor(((cx - r.left) / Math.max(1, r.width)) * cv.width), y = Math.floor(((cy - r.top) / Math.max(1, r.height)) * cv.height);
-      try { return g.getImageData(x - (n >> 1), y - (n >> 1), n, n).data; } catch { return null; }
-    }, put);
+    canvasPick(put);
   });
   {
     const box = $('[data-c="adjbox"]');
@@ -4064,6 +4962,19 @@ function bind() {
   li.addEventListener("focusin", () => { st.lyEditEl = null; });
   $('[data-c="lyclip"]').addEventListener("change", onClipInput);
   li.addEventListener("click", (e) => { const b = e.target.closest("[data-la]"); if (b) { b.focus(); layerAction(b.dataset.la); } });
+  li.addEventListener("click", (e) => { const b = e.target.closest("[data-ga]"); if (b && !b.disabled) gradAction(b.dataset.ga, Number(b.dataset.i), e); });
+  // スウォッチの整理: ドラッグで場所を移動する
+  li.addEventListener("dragstart", (e) => { const t = e.target.closest?.("[data-swi]"); if (!t) return; e.dataTransfer.setData("text/x-cca-swatch", t.dataset.swi); e.dataTransfer.effectAllowed = "move"; });
+  li.addEventListener("dragover", (e) => { if (e.target.closest?.("[data-swi]") && e.dataTransfer.types.includes("text/x-cca-swatch")) { e.preventDefault(); e.dataTransfer.dropEffect = "move"; } });
+  li.addEventListener("drop", (e) => {
+    const t = e.target.closest?.("[data-swi]"), from = Number(e.dataTransfer.getData("text/x-cca-swatch"));
+    if (!t || !Number.isInteger(from)) return;
+    e.preventDefault();
+    const r = t.getBoundingClientRect(), to0 = Number(t.dataset.swi) + (e.clientX > r.left + r.width / 2 ? 1 : 0);
+    const sw = swatches(), [it] = sw.splice(from, 1), to = to0 > from ? to0 - 1 : to0;
+    if (!it || to === from) return;
+    sw.splice(to, 0, it); saveSwatches(sw); reInsp();
+  });
   $('[data-c="ibox"]').addEventListener("pointerdown", (e) => {
     if (!e.target.dataset?.h) {
       const r = $(".stage > canvas").getBoundingClientRect();
@@ -4082,6 +4993,7 @@ function bind() {
   };
   const pair = (k, fn) => {
     const r = $(`[data-c="${k}"]`), n = $(`[data-n="${k}"]`);
+    if (!r || !n) return; // この版の画面に無いつまみは飛ばす(ここで止まると、後ろの準備が全部飛ぶ)
     r.oninput = () => { n.value = r.value; fn(Number(r.value)); };
     n.oninput = () => { if (n.value === "" || Number.isNaN(Number(n.value))) return; r.value = n.value; fn(Number(n.value)); };
   };
@@ -4097,7 +5009,7 @@ function bind() {
   pair("bhard", (v) => { st.bhard = clamp(v, 0, 100); });
   brushPanel = setupBrushPanel($('[data-c="bpanel"]'), { onChange: () => draw() });
   for (const b of $$("[data-pm]")) b.onclick = () => setPaintMode(b.dataset.pm);
-  $('[data-c="bcolor"]').oninput = (e) => { st.bcolor = e.target.value; };
+  for (const k of ["bcolor", "bcolor2"]) $(`[data-c="${k}"]`).oninput = (e) => { setBrushColor(e.target.value); toBrush(); };
   try { const o = JSON.parse(localStorage.getItem("cca_generator.imgedit.pen") || "null"); if (o) { st.pen = !!o.pen; st.penWhat = ["both", "size", "alpha"].includes(o.what) ? o.what : "both"; } } catch { }
   const penSave = () => { try { localStorage.setItem("cca_generator.imgedit.pen", JSON.stringify({ pen: st.pen, what: st.penWhat })); } catch { } };
   $('[data-c="pen"]').checked = st.pen;
@@ -4115,6 +5027,7 @@ function bind() {
     refresh();
     ctx.notify(T("透明なレイヤーを追加しました(ここに描きます)"), "info");
   };
+  pair("rmrange", () => {});
   pair("mzsize", (v) => { st.mzsize = clamp(v, 2, 200); mzRefresh(); });
   pair("palpha", (v) => { st.popt.alpha = clamp(v, 1, 100) / 100; });
   pair("pwidth", (v) => { st.popt.width = clamp(v, 1, 200); });
@@ -4155,7 +5068,39 @@ function bind() {
   $('[data-c="wm"]').onclick = (e) => addWatermark(e.currentTarget);
   $('[data-c="snap"]').onclick = () => setSnap(!st.snap);
   sideSplitter($(".main"), "imgedit", $(".side"));
+    { const main = $(".main"), mb = $('[data-c="mnbtn"]'), tb = $('[data-c="mntabs"]');
+      if (main && mb && tb) {
+        // phone layout: drag the bar above the menu to give it any height
+        const sp = document.createElement("div"), side = $(".side"), LSH = "cca_generator.sideh.imgedit";
+        sp.className = "mnsplit";
+        main.insertBefore(sp, side);
+        const setH = (h) => main.style.setProperty("--sideh", `${Math.round(h)}px`);
+        try { const h = Number(localStorage.getItem(LSH)); if (h > 0) setH(h); } catch { }
+        sp.onpointerdown = (e) => {
+          e.preventDefault();
+          sp.setPointerCapture(e.pointerId);
+          const y0 = e.clientY, h0 = side.getBoundingClientRect().height;
+          sp.onpointermove = (ev) => {
+            setH(Math.max(0, Math.min(h0 + y0 - ev.clientY, main.clientHeight - sp.offsetHeight)));
+            try { draw(); } catch { }
+          };
+          sp.onpointerup = sp.onpointercancel = () => {
+            sp.onpointermove = sp.onpointerup = sp.onpointercancel = null;
+            try { localStorage.setItem(LSH, String(Math.round(side.getBoundingClientRect().height))); } catch { }
+          };
+        };
+        const seen = {}, seenBox = $(".side"), keepSeen = () => { if (seenBox?.clientHeight) seen[main.dataset.tab] = seenBox.scrollTop; }, showSeen = () => { if (seenBox?.clientHeight) seenBox.scrollTop = seen[main.dataset.tab] || 0; }; // 閉じて開き直しても、前に見ていた所を出す
+        const setTab = (t) => { keepSeen(); main.dataset.tab = t; for (const b of tb.children) b.classList.toggle("on", b.dataset.tab === t); showSeen(); };
+        tb.onclick = (e) => { const b = e.target.closest("button[data-tab]"); if (b) setTab(b.dataset.tab); };
+        const ma = $('[data-c="mnadd"]');
+        for (const ev of ["pointerdown", "mousedown", "touchstart"]) for (const b of [mb, ma]) b.addEventListener(ev, (e) => e.stopPropagation());
+        ma.onclick = (e) => { e.stopPropagation(); $('[data-c="placeup"]').click(); };
+        $('[data-c="bcolor2"]').addEventListener("click", toBrush);
+        mb.onclick = () => { keepSeen(); main.classList.toggle("mnopen"); showSeen(); mb.classList.toggle("on", main.classList.contains("mnopen")); requestAnimationFrame(() => { try { draw(); } catch { } }); };
+        setTab("tools");
+      } }
   sectionEditBar($('[data-c="secbar"]'), [setupSections($(".side"), { name: "imgedit" })]);
+  setupViewMode();
   setSnap(loadSnap());
   bindFrameHl($('[data-c="cvsec"]'), "cca_generator.imgedit.frame", (v) => { st.fhl = v; draw(); });
   $('[data-c="txadd"]').onclick = () => addText(0.5, 0.5);
@@ -4174,6 +5119,7 @@ function bind() {
       return;
     }
     startTextDrag(e);
+    if (st.tool === "text") tapEdit(e, false); else if (e.pointerType !== "mouse") tapEdit(e, true);
   });
   $('[data-c="tbox"]').addEventListener("dblclick", (e) => {
     const t = selText();
@@ -4202,7 +5148,7 @@ function bind() {
   });
   $('[data-c="rm"]').onclick = (e) => runRemove(e.currentTarget);
   $('[data-c="rmmethod"]').onchange = (e) => {
-    st.rmMethod = e.target.value === "flux" ? "flux" : "lama";
+    st.rmMethod = ["flux", "basic"].includes(e.target.value) ? e.target.value : "lama";
     st.rmChosen = true;
     try { localStorage.setItem("cca_generator.imgedit.rmmethod", st.rmMethod); } catch { }
     $('[data-c="rmguide"]').hidden = true;
@@ -4225,6 +5171,7 @@ function bind() {
 
   const pos = (e) => { const r = cv.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
   cv.addEventListener("contextmenu", (e) => e.preventDefault());
+  clone = initClone({ st, $, cv, draw, refreshTool, pushUndo, endBg, activeImg, notify: (m) => ctx.notify(T(m), "info") });
   cv.addEventListener("pointerdown", (e) => {
     if (document.activeElement && ui.contains(document.activeElement) && document.activeElement !== ui) document.activeElement.blur();
     ui.focus({ preventScroll: true });
@@ -4260,12 +5207,12 @@ function bind() {
       selectLayer(hit);
       refresh();
       if (isMulti()) startMultiDrag(e);
-      else if (hit?.kind === "text") startTextDrag(e); else if (hit) startImageDrag(e);
+      else if (hit?.kind === "text") { startTextDrag(e); if (e.pointerType !== "mouse") tapEdit(e, true); } else if (hit) startImageDrag(e);
       return;
     }
     if (st.tool === "text") {
       const hit = textAt(p.x, p.y), d = toDoc(p.x, p.y);
-      if (hit) { st.tsel = hit.id; st.isel = null; refresh(); startTextDrag(e); }
+      if (hit) { st.tsel = hit.id; st.isel = null; refresh(); startTextDrag(e); tapEdit(e, false); }
       else if (d.x >= 0 && d.y >= 0 && d.x <= st.W && d.y <= st.H) addText(r3(d.x / st.W), r3(d.y / st.H));
       else { st.tsel = null; refresh(); }
       return;
@@ -4274,6 +5221,7 @@ function bind() {
     if (A?.locked) { ctx.notify(T("この画像はロック中です(ロック解除すると使えます)"), "error"); return; }
     if (!A || A.hidden) { ctx.notify(T(A ? "作業中の画像が隠れています(一覧の 👁 で見せてください)" : "作業する画像を選んでください(「↖ 選択」で画像を押すか、「レイヤー」の一覧で選びます)"), "info"); return; }
     const q = toImg(p.x, p.y);
+    if (clone.down(q, e)) return;
     if (st.tool === "wand") {
       endBg();
       if (wandAt(q.x, q.y)) refresh();
@@ -4290,8 +5238,10 @@ function bind() {
     const p = pos(e);
     st.mouse = p;
     updZoomv();
-    if (!st.drag) { if (BRUSH_TOOLS.includes(st.tool) || (st.tool === "path" && st.path)) draw(); return; }
-    if (st.drag.mode === "pan") {
+    if (!st.drag) { if (BRUSH_TOOLS.includes(st.tool) || clone.active() || (st.tool === "path" && st.path)) draw(); return; }
+    if (st.drag.mode === "clone") {
+      for (const ce of (e.getCoalescedEvents?.().length ? e.getCoalescedEvents() : [e])) { const cp = ce === e ? p : pos(ce); clone.move(toImg(cp.x, cp.y)); }
+    } else if (st.drag.mode === "pan") {
       st.view.px += p.x - st.drag.last.x; st.view.py += p.y - st.drag.last.y;
       st.drag.last = p;
     } else if (st.drag.mode === "shape") {
@@ -4333,7 +5283,7 @@ function bind() {
     draw();
   });
   const end = () => {
-    const once = st.drag?.mode === "brush" && st.tool === "remove" && st.rmMethod === "lama" && st.rmOnce;
+    const once = st.drag?.mode === "brush" && st.tool === "remove" && (st.rmMethod === "lama" || st.rmMethod === "basic") && st.rmOnce;
     if (st.drag?.mode === "brush") {
       if (st.drag.raw && st.stroke?.eng) strokeTo(st.stroke.eng, st.drag.last, st.drag.ctrl || st.drag.last, st.drag.raw, st.drag.lp ?? 1, st.drag.rawP ?? 1);
       if (st.tool === "paint" && st.stroke?.eng && !st.stroke.erase) finishStroke(st.stroke.eng);
@@ -4342,6 +5292,7 @@ function bind() {
       if (st.tool === "mosaic" && S?.eng?.buf && st.pxv !== S.pxv0) st.lastMz = { img: st.img, w: st.img.width, h: st.img.height, base: S.base, cov: S.eng.buf, pxv: st.pxv };
       st.stroke = null; refresh();
     }
+    if (st.drag?.mode === "clone") { clone.end(); refresh(); }
     if (st.drag?.mode === "shape") endShapeDraw();
     if (st.drag?.mode === "marq" && st.path && st.path.pts.every((q) => Math.abs(q.x - st.path.pts[0].x) < 2 && Math.abs(q.y - st.path.pts[0].y) < 2)) st.path = null;
     st.drag = null;
@@ -4355,6 +5306,64 @@ function bind() {
   });
   cv.addEventListener("pointercancel", end);
   cv.addEventListener("pointerleave", () => { st.mouse = null; draw(); });
+  // タッチ: 2 本指でつまんで拡大・縮小し、指の真ん中の動きで画面を動かす(Pointer Events で 2 本の指を追う)。
+  // 2 本目の指が触れたら、1 本目の指で始めていた操作は終える。マウス・ペンは今までどおり
+  {
+    const stage = $(".stage"), tp = new Map();
+    let pinch = null;
+    const mid = () => { const [a, b] = [...tp.values()], r = cv.getBoundingClientRect(); return { x: (a.x + b.x) / 2 - r.left, y: (a.y + b.y) / 2 - r.top, d: Math.hypot(a.x - b.x, a.y - b.y) || 1 }; };
+    const stopFirst = (id) => {
+      if (st.drag) { cv.dispatchEvent(new PointerEvent("pointercancel", { pointerId: id, pointerType: "mouse", bubbles: false })); }
+      window.dispatchEvent(new PointerEvent("pointerup", { pointerId: id, pointerType: "mouse" }));
+    };
+    let t1 = null, tap = null;
+    stage.addEventListener("pointerdown", (e) => {
+      if (e.pointerType !== "touch") return;
+      tp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (tp.size === 1) t1 = { id: e.pointerId, t: performance.now(), x: e.clientX, y: e.clientY, moved: false, undo: st.undo.slice(), redo: st.redo.slice() };
+      // a short tap with 2 fingers = undo, with 3 fingers = redo
+      if (tp.size === 1) tap = { t: performance.now(), n: 1, ok: true, at: new Map(), view: { z: st.view.z, px: st.view.px, py: st.view.py } };
+      if (tap) { tap.n = Math.max(tap.n, tp.size); tap.at.set(e.pointerId, { x: e.clientX, y: e.clientY }); }
+      if (tp.size === 2 && st.layers.length) {
+        e.stopPropagation(); e.preventDefault();
+        const first = [...tp.keys()].find((k) => k !== e.pointerId), c = t1?.id === first ? t1 : null;
+        stopFirst(first);
+        if (c && (performance.now() - c.t < 400 || !c.moved)) { const u = st.undo.find((x) => !c.undo.includes(x)); if (u) { st.undo = c.undo; st.redo = c.redo; undoRestore(u); } }
+        t1 = null;
+        const m = mid(); pinch = { d0: m.d, z0: st.view.z, doc: toDoc(m.x, m.y) };
+      } else if (tp.size > 2) { e.stopPropagation(); }
+    }, true);
+    stage.addEventListener("pointermove", (e) => {
+      if (e.pointerType !== "touch" || !tp.has(e.pointerId)) return;
+      tp.set(e.pointerId, { x: e.clientX, y: e.clientY });
+      if (t1?.id === e.pointerId && Math.hypot(e.clientX - t1.x, e.clientY - t1.y) > 12) t1.moved = true;
+      { const a = tap?.at.get(e.pointerId); if (a && Math.hypot(e.clientX - a.x, e.clientY - a.y) > 12) tap.ok = false; }
+      if (!pinch || tp.size < 2) return;
+      e.stopPropagation(); e.preventDefault();
+      const m = mid();
+      st.view.z = Math.max(0.1, Math.min(40, pinch.z0 * (m.d / pinch.d0)));
+      layout();
+      st.view.px += m.x - (pinch.doc.x * st.view.k + st.view.ox);
+      st.view.py += m.y - (pinch.doc.y * st.view.k + st.view.oy);
+      draw();
+    }, true);
+    const up = (e) => {
+      if (e.pointerType !== "touch" || !tp.has(e.pointerId)) return;
+      tp.delete(e.pointerId);
+      if (pinch) { e.stopPropagation(); if (tp.size < 2) pinch = null; }  // 指が 1 本になったら終わり(残った指では描かない)
+      if (e.type !== "pointerup" && tap) tap.ok = false;
+      if (!tp.size && tap) {
+        const q = tap; tap = null;
+        if (q.ok && (q.n === 2 || q.n === 3) && performance.now() - q.t < 450 && st.layers.length) {
+          Object.assign(st.view, q.view);
+          if (q.n === 2) undo(); else redo();
+          draw();
+        }
+      }
+    };
+    stage.addEventListener("pointerup", up, true);
+    stage.addEventListener("pointercancel", up, true);
+  }
   cv.addEventListener("wheel", (e) => {
     if (!st.layers.length) return;
     e.preventDefault();
@@ -4411,6 +5420,11 @@ function bind() {
     const inField = t && ui.contains(t) && isField(t);
     const mod = e.ctrlKey || e.metaKey;
     const k = e.key.toLowerCase();
+    if (e.key === "Alt" && !mod && st.tool === "paint" && st.tedit == null) {
+      e.preventDefault();
+      if (!altPick && !e.repeat && !st.drag && !st.busy && st.layers.length) altPickOn();
+      return;
+    }
     if (mod && k === "s" && !e.shiftKey && !e.altKey) { e.preventDefault(); histSave(false, $('[data-c="hsave"]')); return; }
     if (st.tedit != null && e.key === "Escape") { e.preventDefault(); endTextEdit(); return; }
     const typed = inField && isTextField(t) && t.value !== (t._ccaStart ?? t.value);
@@ -4467,10 +5481,12 @@ function bind() {
     else if (e.key === " " && !st.space) { st.space = true; e.preventDefault(); refreshTool(); $(".stage > canvas").style.cursor = "grab"; }
   }, true);
   window.addEventListener("keyup", (e) => {
+    if (e.key === "Alt" && altPick) { e.preventDefault(); altPickOff(); }
     if (!ui?.classList.contains("open")) return;
     e.stopPropagation();
     if (e.key === " ") { st.space = false; refreshTool(); }
   }, true);
+  window.addEventListener("blur", altPickOff);
   ui.addEventListener("mousedown", (e) => { if (e.target === ui) close(); });
   window.addEventListener("resize", () => { if (ui?.classList.contains("open")) draw(); });
 }
@@ -4501,7 +5517,7 @@ function histThumb() {
     drawLayers(g, w / W, 0, 0, false);
   }, true);
 }
-function histSave(auto = false, btn = null) {
+function histSave(auto = false, btn = null, keep = "") {
   const run = async () => {
     if (!st.layers.length) { if (!auto) ctx.notify(T("まだ画像を開いていません"), "info", btn); return null; }
     if (st.layers.every((l) => l.blank)) { if (!auto) ctx.notify(T("まだ何も置いていません"), "info", btn); return null; }
@@ -4520,7 +5536,7 @@ function histSave(auto = false, btn = null) {
         : JSON.parse(JSON.stringify(l))));
       const item = await saveEntry("image", {
         data: { v: 2, source: st.source, name: st.name, W: st.W, H: st.H, aimg: st.aimg, out: st.out, layers },
-        auto, id: auto ? st.hist.sid : "", title: st.name,
+        auto, id: auto ? st.hist.sid : keep, title: st.name,
         info: { w: st.W, h: st.H, texts: st.texts.length, images: imageLayers().length, shapes: st.layers.filter((l) => l.kind === "shape").length },
         files, thumb: await histThumb(),
       });
@@ -4552,7 +5568,7 @@ async function histOpen(entry) {
   const files = entry?.files || [];
   const v2 = d.v === 2 && Array.isArray(d.layers);
   if (!v2 && !files.includes("img.png")) throw new Error(T("一時保存の中身を読めませんでした"));
-  if (entry.id !== st.hist.sid && (await histSave(true)) === false && !confirm("今の編集を自動保存できませんでした。それでも開きますか?")) return false;
+  if (entry.id !== st.hist.sid && (await histSave(true)) === false && !await confirm("今の編集を自動保存できませんでした。それでも開きますか?")) return false;
   busy("読み込み中…");
   try {
     const url = (f) => fileUrl("image", entry.id, f, entry.updated);
@@ -4615,6 +5631,9 @@ export async function openImageEditor(opts) {
   ui.focus();
   $('[data-c="bgguide"]').hidden = true;
   $('[data-c="rmguide"]').hidden = true;
+  $('[data-c="apply"]').hidden = !opts.applyImage;
+  $('[data-c="close"]').textContent = T(opts.applyImage ? "キャンセル" : "閉じる"); // 「〜に適用」があるときは、押しても元の画面には入らない
+  $('[data-c="use"]').hidden = !!opts.applyImage;
   st.layers = []; st.W = 0; st.H = 0; st.aimg = null; st.isel = null; st.source = ""; st.name = ""; st.crop = null; st.out.name = "";
   st.tsel = null; st.msel = [];
   st.tool = "select";
@@ -4625,11 +5644,14 @@ export async function openImageEditor(opts) {
   fillRm();
   fillPick();
   refresh();
-  if (opts.value) {
+  st.applyHist = opts.histId || "";
+  let restored = false;
+  if (opts.histId) { try { const e = await getEntry("image", opts.histId); if (e) restored = await histOpen(e); } catch { } }
+  if (!restored && opts.value) {
     busy("読み込み中…");
     try { await openValue(opts.value); } catch (e) { ctx.notify(e.message, "error"); } finally { busy(""); refresh(); }
   }
-  if (opts.file) { try { await openFile(opts.file); } catch (e) { ctx.notify(e.message, "error"); } finally { refresh(); } }
+  if (opts.file && !restored) { try { await openFile(opts.file); } catch (e) { ctx.notify(e.message, "error"); } finally { refresh(); } }
   if (!st.layers.length) startBlank();
   histTimer(true);
 }

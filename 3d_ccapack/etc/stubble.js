@@ -1,0 +1,1 @@
+export default () => ["stubble", "face", "無精ひげ", "head", "#3b2a24", (k, d, m) => { m.transparent = true; m.opacity = 0.35; const g = new k.THREE.SphereGeometry(1, 32, 16, Math.PI / 2 - 1.2, 2.4, Math.PI / 2 + 0.35, 0.9); const o = k.mesh(g, m); o.scale.set(d.ha * 0.97, d.hb * 1.01, d.hd * 1.02); o.position.set(...d.hc); return o; }];

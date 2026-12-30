@@ -22,8 +22,8 @@ const CSS = `
 #cca-lorax .hd{display:flex;align-items:center;gap:12px;flex-wrap:wrap}
 #cca-lorax .tabs{display:flex;gap:4px}
 #cca-lorax .tabs button.on{background:#2b8f84;border-color:#3db4a6}
-#cca-lorax .cnt{color:#c9d1da}
-#cca-lorax .sz{display:flex;align-items:center;gap:6px;color:#959eab;font-size:12px}
+#cca-lorax .cnt{color:inherit}
+#cca-lorax .sz{display:flex;align-items:center;gap:6px;color:inherit;font-size:12px}
 #cca-lorax .sz input{width:110px;padding:0}
 #cca-lorax .pane{flex:1;min-height:0;display:flex;flex-direction:column;gap:10px}
 #cca-lorax .hide{display:none !important}
@@ -32,7 +32,7 @@ const CSS = `
 #cca-lorax .dirs{display:flex;gap:6px;flex-wrap:wrap;max-height:84px;overflow:auto}
 #cca-lorax .dirs button{border-radius:14px;padding:3px 12px}
 #cca-lorax .dirs button.on{background:#2b8f84;border-color:#3db4a6}
-#cca-lorax .hint{color:#959eab;font-size:12px}
+#cca-lorax .hint{color:inherit;font-size:12px}
 #cca-lorax .warn{color:#f0b35a;padding:6px 0}
 #cca-lorax input,#cca-lorax select{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:6px 8px;font:inherit}
 #cca-lorax button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 12px;cursor:pointer;font:inherit}
@@ -72,7 +72,7 @@ const CSS = `
 #cca-lorax .info .im .none{min-height:280px;display:flex;align-items:center;justify-content:center;color:#6b7482;background:#14181e;border-radius:8px}
 #cca-lorax .info .tx{flex:1;min-width:0;display:flex;flex-direction:column;gap:10px}
 #cca-lorax .info .kv{display:grid;grid-template-columns:max-content 1fr;gap:3px 14px}
-#cca-lorax .info .kv span:nth-child(odd){color:#959eab}
+#cca-lorax .info .kv span:nth-child(odd){color:inherit}
 #cca-lorax .info .kv span:nth-child(even){word-break:break-all}
 #cca-lorax .info .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 #cca-lorax .info .box2{background:#0e1115;border:1px solid #303744;border-radius:6px;padding:6px 8px;white-space:pre-wrap;word-break:break-word;max-height:160px;overflow:auto}
@@ -96,7 +96,7 @@ const template = () => `<div class="box">
     <button type="button" data-a="reload" title="${esc(T("一覧を読み直す"))}">🔄</button>
     <button type="button" data-a="close">${esc(T("閉じる"))}</button></div>
   <div class="pane" data-pane="local">
-    <div class="bar"><input type="search" data-k="lq" placeholder="${esc(T("名前で検索(スペース区切りで、すべてを含むもの)"))}"></div>
+    <div class="bar"><input type="search" data-k="lq" placeholder="${esc(T("ファイル名で検索(スペース区切りで、すべてを含むもの)"))}"></div>
     <div class="dirs" data-k="dirs"></div>
     <div class="hint">${esc(T("カードを押すと、その LoRA を使います。右上の i で詳細を見られます。カードの画像は、LoRA と同じ名前の .png / .jpg / .webp / .preview.png が同じフォルダにあれば出ます。"))}</div>
     <div class="grid" data-k="lgrid"></div>
@@ -191,6 +191,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
   let items = [], folder = mem.folder;
   const byName = (a, b) => split(a.name)[1].localeCompare(split(b.name)[1], "ja", { numeric: true, sensitivity: "base" });
   const split = (name) => { const i = Math.max(name.lastIndexOf("/"), name.lastIndexOf("\\")); return i < 0 ? ["", name] : [name.slice(0, i), name.slice(i + 1)]; };
+  const fileOf = (it) => split(it.name)[1].toLowerCase(); // 絞り込みはファイル名だけで行う(フォルダの名前は見ない。フォルダは上のボタンで選ぶ)
   const previewUrl = (name) => api.apiURL("/cca_generator/lora_preview?name=" + encodeURIComponent(name));
   const drawDirs = () => {
     const dirs = [...new Set(items.map((it) => split(it.name)[0]))].sort();
@@ -199,7 +200,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
   };
   const drawLocal = () => {
     const words = lq.value.toLowerCase().split(/\s+/).filter(Boolean);
-    const shown = items.filter((it) => (folder === "*" || split(it.name)[0] === folder) && words.every((w) => it.name.toLowerCase().includes(w)));
+    const shown = items.filter((it) => (folder === "*" || split(it.name)[0] === folder) && words.every((w) => fileOf(it).includes(w)));
     if (!$('[data-pane="local"]').classList.contains("hide")) cnt.textContent = T("{0} / {1} 件", shown.length, items.length);
     const clr = `<div class="lx clr" data-clear="1" title="${esc(T("LoRA を外します"))}"><div class="none"><span style="font-size:28px">✕</span><span>${esc(T("LoRA を外す"))}</span></div></div>`;
     lgrid.innerHTML = clr + (shown.length ? shown.map((it) => {
@@ -229,7 +230,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
       tx.querySelector(".tg")?.addEventListener("click", (e) => { const s = e.target.closest("[data-t]"); if (s) copy(s.dataset.t); });
       tx.querySelector('[data-a="use"]').onclick = () => { x(); pick(name); };
       tx.querySelector('[data-a="del"]').onclick = async () => {
-        if (!confirm(T("次の LoRA のファイルを削除します。元に戻せません。よろしいですか?\n{0}", d.path || name))) return;
+        if (!await confirm(T("次の LoRA のファイルを削除します。元に戻せません。よろしいですか?\n{0}", d.path || name))) return;
         try {
           await call("/cca_generator/lora_delete", { name });
           x();
@@ -256,7 +257,7 @@ export async function openLoraExplorer({ api, current = "", used = new Set(), on
       return;
     }
     if (folder !== "*" && !items.some((it) => split(it.name)[0] === folder)) folder = mem.folder = "*";
-    if (!mem.touched && lq.value && !items.some((it) => lq.value.toLowerCase().split(/\s+/).filter(Boolean).every((w) => it.name.toLowerCase().includes(w)))) { lq.value = mem.lq = ""; }
+    if (!mem.touched && lq.value && !items.some((it) => lq.value.toLowerCase().split(/\s+/).filter(Boolean).every((w) => fileOf(it).includes(w)))) { lq.value = mem.lq = ""; }
     mem.touched = true;
     drawDirs();
     drawLocal();

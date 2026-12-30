@@ -7,6 +7,8 @@ import { enhanceNotes, fieldInfo, sectionCss, viewBg, setViewBg } from "./cca_te
 import { mountShelf, shelfHtml, shelfCurrent } from "./cca_shelf.js";
 import { saveEntry, openHistory, newSid, fmtTime, HIST_EVERY } from "./cca_history.js";
 import { sideSplitter, askYesNo, askText, askNotice } from "./cca_shapes.js";
+import { HL, createWordEditor, wordCss, wordPaperCss, fromText, toNotation, cleanHtml, bindShift, bindTake, defWf, defMargins, WPAGES, pageMm } from "./cca_word.js";
+import { docxParts, readDocx, office, plainText } from "./cca_docx.js";
 
 const PAGES = { A4: [210, 297], A5: [148, 210], B5: [182, 257], B6: [128, 182], "文庫(A6)": [105, 148], 新書: [103, 182], 四六判: [127, 188] };
 const KEY = "cca_ms_prefs";
@@ -41,8 +43,11 @@ function migFmt(f) {
 }
 const fmtPrefs = () => { const f = SRV.prefs.fmt; return f && typeof f === "object" ? migFmt(f) : {}; };
 const fmtRemember = () => { const { headText, ...f } = M.fmt; prefSet("fmt", f); };
+// 太字の太さ(文字の大きさに対する倍)。縁取りの太さとして使う
+const bwv = (v) => { const n = +v; return (Number.isFinite(n) ? Math.min(0.3, Math.max(0, n)) : 0.08) + "em"; };
+const bwApply = () => { try { document.documentElement.style.setProperty("--cca-bw", bwv(M.word ? M.wf?.bold : M.fmt?.bold)); } catch { } };
 const defFmt = () => ({ ...baseFmt(), ...fmtPrefs() });
-const baseFmt = () => ({ vertical: true, genko: false, cols: 1, gap: 2, cpl: 40, lines: 17, size: 9, pitch: 1.75, page: "文庫(A6)", mt: 14, mb: 14, ml: 12, mr: 12, bleed: false, font: "", fontKey: "", useSpecial: false, pdfMode: "300", pdfStyle: true, pdfSpread: false, imgFmt: "png", imgDpi: "300", head: "title", headPages: "", headText: "", headSep: " - ", headV: "top", headH: "center", headPy: 4, headPx: 50, headSize: 8, headFont: "", headUseSpecial: false, headFontKey: "", headSame: true, headColor: "#000000", foot: true, footFrom: 1, footStart: 1, footV: "bottom", footH: "center", footPy: 96, footPx: 50, footSize: 8, footFont: "", footUseSpecial: false, footFontKey: "", footSame: true, footColor: "#000000", headMirror: true, footMirror: true, indent: true, chapterNewPage: true, titlePage: true, auto: true, lineNo: false, pageBg: "#ffffff", pageFg: "#000000", pageClear: false });
+const baseFmt = () => ({ mdDir: "assets", vertical: true, genko: false, cols: 1, gap: 2, cpl: 40, lines: 17, size: 9, pitch: 1.75, bold: 0.08, page: "文庫(A6)", mt: 15, mb: 12, ml: 15, mr: 15, bind: 0, bindSide: "left", bindWrap: true, bleed: false, font: "", fontKey: "", useSpecial: false, pdfMode: "300", pdfStyle: true, pdfSpread: false, imgFmt: "png", imgDpi: "300", head: "title", headPages: "", headText: "", headSep: " - ", headV: "top", headH: "center", headPy: 4, headPx: 50, headSize: 8, headFont: "", headUseSpecial: false, headFontKey: "", headSame: true, headColor: "#000000", foot: true, footFrom: 1, footStart: 1, footV: "bottom", footH: "center", footPy: 96, footPx: 50, footSize: 8, footFont: "", footUseSpecial: false, footFontKey: "", footSame: true, footColor: "#000000", headMirror: true, footMirror: true, indent: true, chapterNewPage: true, titlePage: true, auto: true, lineNo: false, pageBg: "#ffffff", pageFg: "#000000", pageClear: false });
 const EDGE_CUSTOM = { headV: "headPy", headH: "headPx", footV: "footPy", footH: "footPx" };
 const PRESET_PCT = { top: 4, mid: 50, bottom: 96, left: 4, center: 50, right: 96 };
 const defCover = () => ({ posY: 50, on: false, img: "", mode: "full", sub: "", size: 2.4, color: "#ffffff", pos: "mid", shade: true, gray: false, back: false, backText: "", backImg: "", backMode: "text" });
@@ -52,9 +57,9 @@ const defTp = () => ({ title: "", sub: "", author: "", pos: "mid", py: 50, hpos:
 const TOC_MARK = /^\[\[(?:目次|toc)\]\][ \t]*$/m;
 const lastAuthor = () => String(SRV.prefs.author || "");
 // page background image (frames, patterns): drawn under the text of each page
-const defPbg = () => ({ on: false, img: "", w: 0, h: 0, opacity: 100, fit: "fill", scale: 100, x: 50, y: 50, inset: 0, pages: "all", mirror: false, gray: false });
-const blank = () => ({ title: "無題の原稿", author: lastAuthor(), text: "", images: {}, imgOpts: {}, free: {}, cover: defCover(), fmt: defFmt(), tp: defTp(), colo: defColo(), toc: defToc(), pbg: defPbg() });
-const withDefaults = (d) => ({ ...blank(), ...d, author: d.author || lastAuthor(), imgOpts: d.imgOpts || {}, free: d.free || {}, fmt: { ...defFmt(), useSpecial: !!d.fmt?.fontKey, ...migFmt(d.fmt || {}) }, cover: { ...defCover(), ...(d.cover || {}) }, tp: { title: "", sub: "", author: "", ...(d.tp || {}) }, colo: { ...defColo(), ...(d.colo || {}) }, pbg: { ...defPbg(), ...(d.pbg || {}) }, toc: { ...defToc(), ...(d.toc || (TOC_MARK.test(String(d.text || "")) ? { on: true, pos: "custom" } : {})) } });
+const defPbg = () => ({ on: false, img: "", w: 0, h: 0, opacity: 100, fit: "fill", scale: 100, x: 50, y: 50, inset: 0, pages: "all", list: "", mirror: false, gray: false });
+const blank = () => ({ word: true, md: false, html: "", comments: {}, alt: null, wf: defWf(), title: "無題の原稿", author: lastAuthor(), text: "", images: {}, mdImg: {}, imgOpts: {}, free: {}, cover: defCover(), fmt: defFmt(), tp: defTp(), colo: defColo(), toc: defToc(), pbg: defPbg() });
+const withDefaults = (d) => ({ ...blank(), ...d, word: "word" in d ? !!d.word : !String(d.text || "").trim() && !d.md, wf: { ...defWf(), ...(d.wf || {}) }, author: d.author || lastAuthor(), imgOpts: d.imgOpts || {}, mdImg: d.mdImg || {}, free: d.free || {}, fmt: { ...defFmt(), useSpecial: !!d.fmt?.fontKey, ...migFmt(d.fmt || {}) }, cover: { ...defCover(), ...(d.cover || {}) }, tp: { title: "", sub: "", author: "", ...(d.tp || {}) }, colo: { ...defColo(), ...(d.colo || {}) }, pbg: { ...defPbg(), ...(d.pbg || {}) }, toc: { ...defToc(), ...(d.toc || (TOC_MARK.test(String(d.text || "")) ? { on: true, pos: "custom" } : {})) } });
 const NORMAL_FONTS = [["", "標準(明朝)"], ["Yu Mincho", "游明朝"], ["Hiragino Mincho ProN", "ヒラギノ明朝"], ["MS Mincho", "MS 明朝"], ["Noto Serif JP", "Noto Serif JP(明朝)"],
   ["Yu Gothic", "游ゴシック"], ["Meiryo", "メイリオ"], ["Hiragino Kaku Gothic ProN", "ヒラギノ角ゴ"], ["Noto Sans JP", "Noto Sans JP(ゴシック)"]];
 const BASE_STACK = '"Yu Mincho","Hiragino Mincho ProN","MS Mincho",serif';
@@ -79,8 +84,12 @@ function css() {
   baseCss("cca-ms");
   if (document.getElementById("cca-ms-style2")) return;
   const s = document.createElement("style");
+  const paper = document.createElement("style");
+  paper.id = "cca-word-paper";
+  paper.textContent = wordPaperCss;
+  document.head.appendChild(paper);
   s.id = "cca-ms-style2";
-  s.textContent = sectionCss("#cca-ms") + `
+  s.textContent = sectionCss("#cca-ms") + wordCss + `
 #cca-ms .aist{font-size:13px;line-height:1.6;color:var(--text);background:color-mix(in srgb,var(--warn,#d4a017) 16%,var(--card,#161a20));border:1px solid color-mix(in srgb,var(--warn,#d4a017) 60%,transparent);border-radius:6px;padding:6px 10px;margin:4px 0 6px}
 #cca-ms .aist.ok{background:color-mix(in srgb,var(--ok,#3db4a6) 14%,var(--card,#161a20));border-color:color-mix(in srgb,var(--ok,#3db4a6) 55%,transparent)}
 #cca-ms .aist:empty{display:none}
@@ -108,11 +117,25 @@ function css() {
 #cca-ms mark.cur{outline:2px solid var(--accent,#3db4a6)}
 #cca-ms .pv{overflow:auto;background:color-mix(in srgb,var(--bg,#1a1e25) 85%,#000);padding:10px;display:flex;flex-wrap:wrap;gap:14px;align-content:flex-start;flex:1}
 #cca-ms .pv.rtl{flex-direction:row-reverse}
+#cca-ms .pv{-webkit-text-size-adjust:100%;text-size-adjust:100%}
 #cca-ms .tabs{display:flex;gap:4px;flex-wrap:wrap}#cca-ms .tabs button{flex:1 1 auto}
 #cca-ms .main.pve{grid-template-columns:var(--lw,330px) minmax(0,1fr)}#cca-ms .main.pve .col.m{display:none}
 #cca-ms .pv.edit .ln[contenteditable]{cursor:text;outline:1px dashed color-mix(in srgb,var(--accent,#3db4a6) 35%,transparent)}
 #cca-ms .pv.edit .ln[contenteditable]:focus{outline:2px solid var(--accent,#3db4a6);background:color-mix(in srgb,var(--accent,#3db4a6) 22%,transparent)}
 #cca-ms .imgrow{display:flex;gap:8px;border-top:1px solid var(--border,#303744);margin-top:8px;padding-top:6px}
+#cca-ms .mdpv{background:#fff;color:#222;max-width:820px;margin:16px auto;padding:28px 36px;border-radius:6px;box-shadow:0 2px 10px #0004;font:15px/1.8 system-ui,"Yu Gothic UI",Meiryo,sans-serif;writing-mode:horizontal-tb;direction:ltr;text-align:left;overflow-wrap:anywhere}
+#cca-ms .mdpv h1,#cca-ms .mdpv h2{border-bottom:1px solid color-mix(in srgb,currentColor 25%,transparent);padding-bottom:4px}
+#cca-ms .mdpv code{background:color-mix(in srgb,currentColor 10%,transparent);padding:1px 4px;border-radius:3px;font-family:Consolas,monospace}
+#cca-ms .mdpv pre{background:color-mix(in srgb,currentColor 8%,transparent);padding:10px;border-radius:4px;overflow:auto}#cca-ms .mdpv pre code{background:none;padding:0}
+#cca-ms .mdpv blockquote{margin:8px 0;padding:2px 12px;border-left:4px solid color-mix(in srgb,currentColor 30%,transparent);color:color-mix(in srgb,currentColor 75%,transparent)}
+#cca-ms .mdpv table{border-collapse:collapse}#cca-ms .mdpv th,#cca-ms .mdpv td{border:1px solid color-mix(in srgb,currentColor 30%,transparent);padding:4px 8px}#cca-ms .mdpv th{background:color-mix(in srgb,currentColor 8%,transparent)}
+#cca-ms .mdpv hr{border:0;border-top:1px solid color-mix(in srgb,currentColor 30%,transparent)}
+#cca-ms .mdpv.mdpv.mdpv :not(blockquote){color:inherit!important}
+#cca-ms .mdpv img{max-width:100%}#cca-ms .mdpv a{color:inherit;text-decoration:underline}
+#cca-ms.md [data-t="fmt"],#cca-ms.md [data-t="cover"],#cca-ms.md [data-t="ill"],#cca-ms.md [data-tab="fmt"],#cca-ms.md [data-tab="cover"],#cca-ms.md [data-tab="ill"]{display:none!important}
+#cca-ms.md [data-tab="out"]:not([data-mdok]){display:none!important}
+#cca-ms.md [data-x]:not([data-x="md"]){display:none!important}#cca-ms:not(.md) [data-mdonly]{display:none!important}
+#cca-ms.md [data-k="pcount"],#cca-ms.md [data-k="pvlbl"]{display:none!important}
 #cca-ms .imgrow>img{width:64px;height:64px;object-fit:contain;background:#fff;border-radius:4px;flex:none}
 #cca-ms .imgrow .grow{flex:1;min-width:0}#cca-ms .imgrow input[type=range]{width:100%}
 #cca-ms .pdfwork{position:fixed;left:-30000px;top:0;pointer-events:none}
@@ -179,7 +202,7 @@ function css() {
 .msp .pg.genko .ln{background-image:repeating-linear-gradient(to right,#c66 0 1px,transparent 1px 1em);outline:1px solid #c66}
 .msp .pg.genko.v .ln{background-image:repeating-linear-gradient(to bottom,#c66 0 1px,transparent 1px 1em)}
 .msp .hw{display:inline-block;width:1em;text-align:center;text-orientation:upright}
-.msp ruby{ruby-position:over;ruby-align:center}.msp ruby rt{font-size:.5em}
+.msp :is(b,strong,span:not(.ln)[style*="font-weight: bold"],span:not(.ln)[style*="font-weight:bold"]){-webkit-text-stroke:var(--cca-bw,.08em) currentColor}.msp ruby{ruby-position:over;ruby-align:center}.msp ruby rt{font-size:.5em}
 .msp em.sesame{font-style:normal;text-emphasis:filled sesame;-webkit-text-emphasis:filled sesame}
 .msp .pg.v em.sesame{text-emphasis-position:over right}
 .msp .ph{position:absolute;font-size:8pt;color:#000;white-space:nowrap}
@@ -293,14 +316,15 @@ function wrap(toks, cpl, indent, hang = true) {
 }
 
 const imgCache = new Map(), pending = new Set();
-async function procImage(src, tone, bright, contrast, thr) {
+async function procImage(src, tone, bright, contrast, thr, keep = false) {
   const img = new Image();
   await new Promise((ok, ng) => { img.onload = ok; img.onerror = () => ng(new Error("img")); img.src = src; });
-  const k = Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight, 1));
+  const k = keep ? 1 : Math.min(1, 3000 / Math.max(img.naturalWidth, img.naturalHeight, 1));
   const w = Math.max(1, Math.round(img.naturalWidth * k)), h = Math.max(1, Math.round(img.naturalHeight * k));
   const cv = document.createElement("canvas"); cv.width = w; cv.height = h;
   const g = cv.getContext("2d", { willReadFrequently: true });
-  g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); g.drawImage(img, 0, 0, w, h);
+  if (!keep) { g.fillStyle = "#fff"; g.fillRect(0, 0, w, h); }
+  g.drawImage(img, 0, 0, w, h);
   const d = g.getImageData(0, 0, w, h), a = d.data, c = contrast * 2.55, f = (259 * (c + 255)) / (255 * (259 - c)), b = bright * 2.55;
   for (let i = 0; i < a.length; i += 4) {
     let r = a[i], gg = a[i + 1], bb = a[i + 2];
@@ -310,15 +334,15 @@ async function procImage(src, tone, bright, contrast, thr) {
     a[i] = r; a[i + 1] = gg; a[i + 2] = bb;
   }
   g.putImageData(d, 0, 0);
-  return cv.toDataURL(tone === "bw" ? "image/png" : "image/jpeg", 0.92);
+  return cv.toDataURL(keep || tone === "bw" ? "image/png" : "image/jpeg", 0.92);
 }
 function imgSrc(id, src, o = {}) {
-  const tone = o.tone || "", b = +o.bright || 0, c = +o.contrast || 0, th = +o.thr || 128;
+  const tone = o.tone || "", b = +o.bright || 0, c = +o.contrast || 0, th = +o.thr || 128, keep = !!o.keep;
   if (!tone && !b && !c) return src;
-  const key = `${id}|${tone}|${b}|${c}|${th}|${src.length}`, hit = imgCache.get(key);
+  const key = `${id}|${tone}|${b}|${c}|${th}|${keep}|${src.length}`, hit = imgCache.get(key);
   if (typeof hit === "string") return hit;
   if (!hit) {
-    const job = procImage(src, tone, b, c, th).then((u) => imgCache.set(key, u)).catch(() => imgCache.set(key, src)).finally(() => { pending.delete(job); later(); });
+    const job = procImage(src, tone, b, c, th, keep).then((u) => imgCache.set(key, u)).catch(() => imgCache.set(key, src)).finally(() => { pending.delete(job); later(); });
     imgCache.set(key, job); pending.add(job);
   }
   return src;
@@ -330,11 +354,16 @@ function geometry(f) {
   const [pw, ph] = PAGES[f.page] || PAGES.A4, pt = 25.4 / 72;
   const cell = f.size * pt, pitch = cell * f.pitch;
   if (f.auto) {
-    const inW = pw - f.ml - f.mr, inH = ph - f.mt - f.mb, gap = gapOf(f, cell);
+    const inW = pw - f.ml - f.mr - bindTake(f), inH = ph - f.mt - f.mb, gap = gapOf(f, cell);
     const along = (f.vertical ? inH : inW), across = f.vertical ? inW : inH;
     return { cpl: Math.max(5, Math.floor((along - gap * (f.cols - 1)) / f.cols / cell)), L: Math.max(3, Math.floor(across / pitch)), pw, ph, cell, pitch, gap };
   }
-  return { cpl: f.cpl, L: f.lines, pw, ph, cell, pitch, gap: gapOf(f, cell) };
+  // 字数・行数を指定していても、とじしろで入らなくなる分は減らして改行する
+  let cpl = f.cpl, L = f.lines;
+  const gap = gapOf(f, cell), bind = bindTake(f), inW = pw - f.ml - f.mr - bind, n = f.vertical ? 1 : f.cols;
+  if (bind && f.vertical) L = Math.min(L, Math.max(3, Math.floor(inW / pitch)));
+  else if (bind) cpl = Math.min(cpl, Math.max(5, Math.floor((inW - gap * (n - 1)) / n / cell)));
+  return { cpl, L, pw, ph, cell, pitch, gap };
 }
 const unitsOf = (toks, pitch) => Math.max(1, Math.ceil(Math.max(1, ...toks.map((k) => (k.z || 1) * (k.r ? 1.5 : k.em ? 1.3 : 1))) / Math.max(1, pitch) - 0.001));
 const HID_RE = /^\[\[(?:章\(非表示\)|hidden):(.*)\]\]$/;
@@ -389,9 +418,9 @@ function layout(f, doc, edit) {
     let m;
     if (/^\[\[(改ページ|pb)\]\]$/.test(t)) { page = null; continue; }
     if (/^\[\[(目次|toc)\]\]$/.test(t)) { if (tocPos === "custom") tocPages(); continue; }
-    if ((m = /^!\[\[img:([^|\]]+)(?:\|(\d+))?\]\]$/.exec(t))) { special({ kind: "img", img: { id: m[1], w: +(m[2] || 100) } }); continue; }
-    if ((m = /^［挿絵[:：](.*)］$/.exec(t))) { special({ kind: "mark", mark: m[1] }); continue; }
-    if ((m = FREE_RE.exec(t))) { special({ kind: "free", free: m[1] }); continue; }
+    if ((m = /^!\[\[img:([^|\]]+)(?:\|(\d+))?\]\]$/.exec(t))) { special({ kind: "img", img: { id: m[1], w: +(m[2] || 100) }, si }); continue; }
+    if ((m = /^［挿絵[:：](.*)］$/.exec(t))) { special({ kind: "mark", mark: m[1], si }); continue; }
+    if ((m = FREE_RE.exec(t))) { special({ kind: "free", free: m[1], si }); continue; }
     if ((m = HID_RE.exec(t))) { heads.push({ lv: 1, text: m[1].trim(), hidden: true, page: page ? pages.length - 1 : pages.length }); continue; }
     if ((m = /^(#{1,2})\s*(.*)$/.exec(t))) {
       const lv = m[1].length, fac = lv === 1 ? 1.8 : 1.3, cost = Math.ceil(fac);
@@ -404,7 +433,8 @@ function layout(f, doc, edit) {
       add({ toks: [], pad: 0, blank: true, auto: true });
       continue;
     }
-    if (!t) { if (page && page.used) add({ toks: [], pad: 0, blank: true, p: si }); continue; }
+    // a line with only spaces is kept even at the top of a page (a truly empty line is dropped there)
+    if (!t) { if (srcLines[si].replace(/\r/g, "") || (page && page.used)) add({ toks: [], pad: 0, blank: true, p: si }); continue; }
     for (const l of wrap(tokens(t, edit), g.cpl, f.indent, f.cols < 2)) { const u = unitsOf(l.toks, f.pitch); add({ ...l, p: si, units: u }, u); }
   }
   if (tocPos === "end") tocPages();
@@ -427,7 +457,7 @@ function edgeStyle(o, g, bleed, odd = true) {
   const left = h === "custom" ? [bleed + g.pw * px / 100, px] : h === "right" ? [bleed + g.pw - 8, 100] : h === "left" ? [bleed + 8, 0] : [bleed + g.pw / 2, 50];
   return `position:absolute;white-space:nowrap;max-width:${Math.max(10, g.pw - 16)}mm;overflow:hidden;text-overflow:ellipsis;left:${left[0]}mm;top:${top[0]}mm;transform:translate(-${left[1]}%,-${top[1]}%);font-size:${Math.max(3, +o.size || 8)}pt;${edgeFamily(o)}${o.same ? "" : `color:${okColor(o.color, "#000000")}!important;`}`;
 }
-const pbgUse = (pb, p) => !!(pb?.on && pb.img) && (pb.pages === "text" ? p.kind === "text" : pb.pages === "nocover" ? !["cover", "back"].includes(p.kind) : true);
+const pbgUse = (pb, p, odd, n) => !!(pb?.on && pb.img) && (pb.pages === "odd" ? odd : pb.pages === "even" ? !odd : pb.pages === "list" ? (String(pb.list || "").match(/\d+/g) || []).map(Number).includes(n) : pb.pages === "text" ? p.kind === "text" : pb.pages === "textodd" ? p.kind === "text" && odd : pb.pages === "texteven" ? p.kind === "text" && !odd : pb.pages === "nocover" ? !["cover", "back"].includes(p.kind) : true);
 function pbgSize(pb, aw, ah) {
   const sc = Math.max(1, +pb.scale || 100), wide = (pb.w || 1) / (pb.h || 1) > aw / Math.max(ah, 0.01);
   if (pb.fit === "tile") return `${sc}% auto`;
@@ -435,8 +465,8 @@ function pbgSize(pb, aw, ah) {
   if (pb.fit === "contain") return wide ? `${sc}% auto` : `auto ${sc}%`;
   return "100% 100%";
 }
-function pbgHtml(pb, p, odd, W, H, bleed) {
-  if (!pbgUse(pb, p)) return "";
+function pbgHtml(pb, p, odd, W, H, bleed, n) {
+  if (!pbgUse(pb, p, odd, n)) return "";
   const ins = Math.max(0, +pb.inset || 0), e = ins ? bleed + ins : 0, aw = W - 2 * e, ah = H - 2 * e;
   const op = Math.min(100, Math.max(0, Number.isFinite(+pb.opacity) ? +pb.opacity : 100)) / 100, x = Number.isFinite(+pb.x) ? +pb.x : 50, y = Number.isFinite(+pb.y) ? +pb.y : 50;
   return `<div class="pgbg" style="left:${e}mm;top:${e}mm;width:${aw}mm;height:${ah}mm;opacity:${op};background-size:${pbgSize(pb, aw, ah)};background-position:${x}% ${y}%;background-repeat:${pb.fit === "tile" ? "repeat" : "no-repeat"}${pb.gray ? ";filter:grayscale(1)" : ""}${pb.mirror && !odd ? ";transform:scaleX(-1)" : ""}"></div>`;
@@ -451,7 +481,7 @@ function pagesHtml(f, doc, lay, out, edit) {
   const totW = v ? cw : cw * f.cols + g.gap * (f.cols - 1), totH = v ? ch * f.cols + g.gap * (f.cols - 1) : ch;
   const W = g.pw + 2 * bleed, H = g.ph + 2 * bleed;
   const top = bleed + f.mt + (g.ph - f.mt - f.mb - totH) / 2;
-  const x0 = bleed + f.ml + (g.pw - f.ml - f.mr - totW) / 2;
+  const bind = +f.bind || 0;
   const n0 = Math.max(1, Math.floor(+f.footFrom) || 1), s0 = Math.max(1, Math.floor(+f.footStart) || 1);
   // the page n0 gets the number s0 (a story in the middle of a magazine can start at 37); pages before it get none (0)
   const nom = (i) => (i + 1 >= n0 ? i + 1 - n0 + s0 : 0);
@@ -462,6 +492,10 @@ function pagesHtml(f, doc, lay, out, edit) {
   const fontCss = `font-family:${esc(fontStack(f))};font-size:${f.size}pt;line-height:${f.pitch}`;
   const cov = doc.cover || {}, covImg = cov.img ? imgSrc("cover", cov.img, { tone: cov.gray ? "gray" : "" }) : "";
   return lay.pages.map((p, i) => {
+    // とじしろ: 奇数ページはとじる側、偶数ページは反対側。見開き出力は中央(のど)側
+    const pair = lay.groups?.find((gr) => gr.length > 1 && gr.includes(i));
+    const bindLeft = pair ? odd(i) : (i % 2 === 0) === (f.bindSide !== "right");
+    const bL = bindLeft ? bind : 0, bR = bind - bL, x0 = bleed + f.ml + bL + (f.bindWrap === false ? -bR : 0) + (g.pw - f.ml - f.mr - bindTake(f) - totW) / 2;
     let inner = "";
     if (p.kind === "title") {
       const t = { ...defTp(), ...(doc.tp || {}) }, num = (x, d) => (x === "" || x == null || !Number.isFinite(+x) ? d : +x), tv = t.dir === "v" || (t.dir !== "h" && v);
@@ -506,12 +540,12 @@ function pagesHtml(f, doc, lay, out, edit) {
     }
     else if (p.kind === "mark") inner = `<div class="imgp" style="inset:0"><span class="ph mk" style="position:static">${esc(T("挿絵(未設定): "))}${esc(p.mark)}</span></div>`;
     else if (p.kind === "free" && (doc.free || {})[p.free]?.kind === "img") {
-      const src = (doc.free || {})[p.free].src || "";
-      inner = `<div class="cov">${src ? `<img src="${src}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:cover">` : ""}</div>`;
+      const fr = (doc.free || {})[p.free], src = fr.src ? imgSrc(`free:${p.free}`, fr.src, { ...fr, keep: true }) : "";
+      inner = `<div class="cov">${src ? `<img src="${src}" alt="" style="position:absolute;left:0;top:0;width:100%;height:100%;object-fit:fill">` : ""}</div>`;
     }
     else if (p.kind === "free") {
       const fr = (doc.free || {})[p.free] || {}, fv = fr.dir ? fr.dir === "v" : v;
-      inner = `<div class="imgp" style="inset:0;display:block;box-sizing:border-box;padding:${f.mt}mm ${f.mr}mm ${f.mb}mm ${f.ml}mm;${fv ? "writing-mode:vertical-rl;" : ""}${fontCss.replace(/line-height:[^;]*/, "line-height:1.7")};white-space:normal;overflow:hidden;color:inherit">${freeClean(fr.html)}</div>`;
+      inner = `<div class="imgp" style="inset:0;display:block;box-sizing:border-box;padding:${f.mt}mm ${+f.mr + bR}mm ${f.mb}mm ${+f.ml + bL}mm;${fv ? "writing-mode:vertical-rl;" : ""}${fontCss.replace(/line-height:[^;]*/, "line-height:1.7")};white-space:normal;overflow:hidden;color:inherit">${freeClean(fr.html)}</div>`;
     }
     else if (p.kind === "toc") {
       const to = tocOpt(doc.toc, f), per = Math.max(1, Math.floor((g.L - to.lead) / to.gap)), tc = to.cols;
@@ -547,7 +581,7 @@ function pagesHtml(f, doc, lay, out, edit) {
     const imNum = imo?.pnum && f.foot && nom(i) >= 1 ? `<div class="ph" style="${edgeStyle(eo("foot"), g, bleed, odd(i))};z-index:2${imCol ? `;color:${imCol}!important` : ""}">${nom(i)}</div>` : "";
     const edge = logos + edge0;
     const marks = bleed ? [[bleed, bleed], [W - bleed, bleed], [bleed, H - bleed], [W - bleed, H - bleed]].map(([x, y]) => `<i style="position:absolute;left:${x - 3}mm;top:${y}mm;width:6mm;border-top:.1mm solid #000"></i><i style="position:absolute;left:${x}mm;top:${y - 3}mm;height:6mm;border-left:.1mm solid #000"></i>`).join("") : "";
-    return `<div class="pg ${v ? "v" : "h"} ${f.genko ? "genko" : ""}${out ? "" : " pvc"}" data-i="${i}" style="width:${W}mm;height:${H}mm;background:${okBg(f.pageBg)}!important;color:${okColor(f.pageFg, "#000000")}${out ? "" : "!important"};${fontCss};contain-intrinsic-size:${W}mm ${H}mm">${pbgHtml(doc.pbg, p, odd(i), W, H, bleed)}${edge}${inner}${imNum}${marks}</div>`;
+    return `<div class="pg ${v ? "v" : "h"} ${f.genko ? "genko" : ""}${out ? "" : " pvc"}" data-i="${i}" style="width:${W}mm;height:${H}mm;background:${okBg(f.pageBg)}!important;color:${okColor(f.pageFg, "#000000")}${out ? "" : "!important"};${fontCss};contain-intrinsic-size:${W}mm ${H}mm">${pbgHtml(doc.pbg, p, odd(i), W, H, bleed, i + 1)}${edge}${inner}${imNum}${marks}</div>`;
   }).join("");
 }
 
@@ -564,11 +598,24 @@ function build() {
     <button data-c="new">新規</button>
     <button data-c="hsave" title="今の編集を一時保存します(Ctrl+S)。🕘 履歴から開き直せます">📌 一時保存</button>
     <button data-c="hist" title="一時保存・自動保存した編集を開き直します">🕘 履歴</button>
-    <button data-c="file">ファイルを読み込む</button><input type="file" hidden data-k="fileIn" accept=".txt,.md,.markdown,.docx,.pdf">
+    <button data-c="file">ファイルを読み込む</button><input type="file" hidden data-k="fileIn" accept=".txt,.md,.markdown,.doc,.docx,.pdf">
+    <select data-k="emode" title="文章: 画像・表・マーカー・コメントを使って書きます。原稿: 縦書き・ルビなどの原稿の記法で組みます。Markdown: Markdown で書き、プレビューも Markdown で表示します"><option value="word">文章</option><option value="">原稿</option><option value="md">Markdown</option></select>
     <span style="flex:1"></span><span class="note" data-k="count"></span><button data-c="usage">使い方</button><button data-c="close">閉じる</button></div>
   <div class="main">
    <div class="col l">
     <div class="tabs"><button data-t="shelf">本棚</button><button data-t="fmt" class="on">組み方</button><button data-t="cover">表紙</button><button data-t="ill">挿絵</button><button data-t="edit">編集</button><button data-t="proof">校正</button><button data-t="out">書き出し</button></div>
+    <section class="card" data-tab="fmt" data-word><h4>ページ設定</h4>
+      <div class="row"><label class="f">用紙<select data-wf="page">${Object.keys(WPAGES).map((k) => `<option>${k}</option>`).join("")}</select></label><label class="f">段組み<select data-wf="cols"><option value="1">1 段</option><option value="2">2 段</option><option value="3">3 段</option></select></label></div>
+      <label class="f"><input type="checkbox" data-wf="land"> 横向き</label>
+      <label class="f"><input type="checkbox" data-wf="vertical"> 縦書き</label>
+      <div class="row"><label class="f">上の余白(mm)<input type="number" data-wf="mt" min="0" step="1"></label><label class="f">下の余白(mm)<input type="number" data-wf="mb" min="0" step="1"></label></div>
+      <div class="row"><label class="f">左の余白(mm)<input type="number" data-wf="ml" min="0" step="1"></label><label class="f">右の余白(mm)<input type="number" data-wf="mr" min="0" step="1"></label></div>
+      <div class="row"><label class="f">とじしろ(mm)<input type="number" data-wf="bind" min="0" step="1"></label><label class="f">とじる側<select data-wf="bindSide"><option value="left">左</option><option value="right">右</option></select></label></div>
+      <div class="row"><button data-mdef="wf">余白をデフォルトに戻す</button></div>
+      <div class="row"><label class="f">文字の大きさ(pt)<input type="number" data-wf="size" min="4" step=".5"></label><label class="f">行の高さ(倍)<input type="number" data-wf="pitch" min="1" step=".05"></label></div>
+      <label class="f">フォント<select data-wf="font"></select></label>
+      <label class="f">ヘッダーの文字<input type="text" data-wf="header"></label>
+      <label class="f"><input type="checkbox" data-wf="pageNo"> ページ番号を出す</label></section>
     <section class="card" data-tab="shelf" hidden><h4>本棚(シリーズ・話)</h4>${shelfHtml()}
       <div class="row" style="margin-top:10px"><button data-c="ms-latest" class="grow">最新に更新する</button></div>
       <div class="note">開いている話の本文ファイル(.txt)を、別のところで書き換えたときに使います。違いがあれば、プレビューの枠に旧(いまの内容)、編集の枠に新(ファイルの内容)を並べて表示します。</div></section>
@@ -584,6 +631,9 @@ function build() {
       <div class="row"><label class="f">文字(pt)<input type="number" data-f="size" step=".5" min="5" style="width:100%"></label><label class="f">行間(倍)<input type="number" data-f="pitch" step=".05" min="1" style="width:100%"></label></div>
       <div class="row"><label class="f">余白 上(mm)<input type="number" data-f="mt" style="width:100%"></label><label class="f">下(mm)<input type="number" data-f="mb" style="width:100%"></label></div>
       <div class="row"><label class="f">左(mm)<input type="number" data-f="ml" style="width:100%"></label><label class="f">右(mm)<input type="number" data-f="mr" style="width:100%"></label></div>
+      <div class="row"><label class="f">とじしろ(mm)<input type="number" data-f="bind" min="0" style="width:100%"></label><label class="f">とじる側<select data-f="bindSide"><option value="left">左</option><option value="right">右</option></select></label></div>
+      <label class="f"><input type="checkbox" data-f="bindWrap"> とじしろの分で改行する</label>
+      <div class="row"><button data-mdef="f">余白をデフォルトに戻す</button></div>
       <label class="f">フォント<select data-f="font" data-font-preview="family"></select></label>
       <label class="f"><input type="checkbox" data-f="useSpecial"> 特殊フォントを使う</label>
       <label class="f" data-k="spbox"><select data-f="fontKey" data-font-preview></select></label>
@@ -620,7 +670,7 @@ function build() {
     </section>
     <section class="card" data-tab="fmt"><h4>背景画像</h4>
       <label class="f"><input type="checkbox" data-pb="on"> 背景画像を使う</label>
-      <label class="f">画像<select data-k="pbPick" style="width:100%"></select></label><input type="file" hidden accept="image/*" data-k="pbFile">
+      <label class="f">画像<select data-k="pbPick" style="width:100%"></select></label><div class="row"><button data-up="pbFile" title="パソコンの画像を選んで使います">＋ 画像をアップロード</button></div><input type="file" hidden accept="image/*" data-k="pbFile">
       <div class="row"><button data-c="pb-clear">画像を外す</button></div>
       <div class="row"><label class="f">不透明度(%)<input type="number" data-pb="opacity" min="0" max="100" step="5" style="width:70px"></label>
         <label class="f">置き方<select data-pb="fit"><option value="fill">ページいっぱいに伸ばす</option><option value="cover">ページを埋める(はみ出しは切る)</option><option value="contain">全体が入るように</option><option value="tile">並べる</option></select></label></div>
@@ -628,7 +678,8 @@ function build() {
         <label class="f">横の位置(%)<input type="number" data-pb="x" min="0" max="100" step="5" style="width:70px"></label>
         <label class="f">縦の位置(%)<input type="number" data-pb="y" min="0" max="100" step="5" style="width:70px"></label></div>
       <div class="row"><label class="f">端からの余白(mm)<input type="number" data-pb="inset" min="0" step="1" style="width:70px"></label>
-        <label class="f">使うページ<select data-pb="pages"><option value="all">すべてのページ</option><option value="nocover">表紙・裏表紙のほか</option><option value="text">本文のページだけ</option></select></label></div>
+        <label class="f">使うページ<select data-pb="pages"><option value="all">すべてのページ</option><option value="nocover">表紙・裏表紙のほか</option><option value="text">本文のページだけ</option><option value="odd">奇数ページだけ</option><option value="even">偶数ページだけ</option><option value="textodd">本文のみの奇数ページ</option><option value="texteven">本文のみの偶数ページ</option><option value="list">番号で指定</option></select></label></div>
+      <label class="f">ページ番号(「番号で指定」のとき)<input type="text" data-pb="list" placeholder="[1,2,4]"></label>
       <label class="f"><input type="checkbox" data-pb="mirror"> 偶数ページは左右反転する(見開きで左右対称)</label>
       <label class="f"><input type="checkbox" data-pb="gray"> 白黒にする</label>
       <div class="note">枠や模様の画像を、ページの文字の下に敷きます。透明な部分がある PNG を使うと、枠だけを重ねられます。大きさは「ページいっぱいに伸ばす」のときは使いません。プレビュー・PDF・画像・HTML に入ります(EPUB には入りません)。</div>
@@ -673,32 +724,32 @@ function build() {
       <label class="f">連絡先<input type="text" data-co="contact" placeholder="メールアドレスやサイトなど"></label>
       <label class="f">ISBN<input type="text" data-co="isbn"></label>
       <label class="f">そのほか<textarea data-co="extra" rows="2" placeholder="例: 無断転載を禁じます"></textarea></label>
-      <label class="f">ロゴや画像を足す<select data-k="logoPick" style="width:100%"></select></label><input type="file" hidden accept="image/*" data-k="logoFile">
+      <label class="f">ロゴや画像を足す<select data-k="logoPick" style="width:100%"></select></label><div class="row"><button data-up="logoFile" title="パソコンの画像を選んで使います">＋ 画像をアップロード</button></div><input type="file" hidden accept="image/*" data-k="logoFile">
       <div data-k="logos"></div></section>
     <section class="card" data-tab="cover" hidden><h4>表紙</h4>
       <label class="f"><input type="checkbox" data-cv="on"> 表紙を付ける(最初のページ)</label>
       <label class="f">見せ方<select data-cv="mode"><option value="image">画像だけ(文字は入れない)</option><option value="full">画像を全面に敷いて、題名を重ねる</option><option value="top">上に画像、下に題名</option><option value="plain">題名だけ</option></select></label>
       <label class="f">画像の合わせ方<select data-cv="fit"><option value="">ページいっぱいに広げる(はみ出す所は切る)</option><option value="width">横幅に合わせる(縦は真ん中)</option><option value="height">縦幅に合わせる(横は真ん中)</option></select></label>
-      <label class="f">表紙の画像<select data-k="cvPick" style="width:100%"></select></label><input type="file" hidden accept="image/*" data-k="cvFile">
+      <label class="f">表紙の画像<select data-k="cvPick" style="width:100%"></select></label><div class="row"><button data-up="cvFile" title="パソコンの画像を選んで使います">＋ 画像をアップロード</button></div><input type="file" hidden accept="image/*" data-k="cvFile">
       <div class="row"><button data-c="cv-clear">画像を外す</button><label class="f" style="margin:0"><input type="checkbox" data-cv="gray"> 白黒にする</label></div>
       <label class="f">サブタイトル(任意)<input type="text" data-cv="sub"></label>
       <div class="row"><label class="f">題名の大きさ(倍)<input type="number" data-cv="size" step=".2" min="1" style="width:70px"></label><label class="f">文字の色<input type="color" data-cv="color"></label></div>
       <div class="row"><label class="f">題名の位置<select data-cv="pos"><option value="top">上</option><option value="mid">中央</option><option value="bottom">下</option><option value="custom">任意</option></select></label><label class="f" data-show="cv:pos">上から(%)<input type="number" data-cv="posY" min="0" max="100" step="1" style="width:100%"></label><label class="f" style="margin-top:20px"><input type="checkbox" data-cv="shade"> 文字の後ろをうす暗くする</label></div>
       <label class="f"><input type="checkbox" data-cv="back"> 裏表紙を付ける(最後のページ)</label>
       <label class="f">裏表紙の見せ方<select data-cv="backMode"><option value="text">文章だけ</option><option value="image">画像だけ(文字は入れない)</option><option value="both">画像に文章を重ねる</option></select></label>
-      <label class="f">裏表紙の画像<select data-k="bcPick" style="width:100%"></select></label><input type="file" hidden accept="image/*" data-k="bcFile">
+      <label class="f">裏表紙の画像<select data-k="bcPick" style="width:100%"></select></label><div class="row"><button data-up="bcFile" title="パソコンの画像を選んで使います">＋ 画像をアップロード</button></div><input type="file" hidden accept="image/*" data-k="bcFile">
       <div class="row"><button data-c="bc-clear">裏表紙の画像を外す</button></div>
       <textarea data-cv="backText" rows="3" placeholder="裏表紙の文章(あらすじなど)"></textarea>
       <div class="note">題名と著者は、上の欄に入れたものを使います。表紙の画像は、画像生成のページで作った絵からも選べます。</div></section>
     <section class="card" data-tab="ill" hidden><h4>挿絵</h4>
-      <select data-k="imgPick" style="width:100%"></select><input type="file" hidden accept="image/*" data-k="imgFile">
+      <select data-k="imgPick" style="width:100%"></select><div class="row"><button data-up="imgFile" title="パソコンの画像を選んで使います">＋ 画像をアップロード</button></div><input type="file" hidden accept="image/*" data-k="imgFile">
       <div class="row"><button data-i="img" class="pri">本文の今の位置に入れる</button></div>
       <div class="note">入れた挿絵は、下の一覧で横幅・高さ・白黒を調整できます。</div>
       <div data-k="imgs"></div></section>
     <section class="card" data-tab="ill" hidden><h4>フリーページ</h4>
-      <div class="note">本文の升目に関係なく、文字の大きさ・太さ・色・そろえ方を自由に決めて書けるページです。1 つが 1 ページになります。</div>
-      <div class="row"><button class="pri" data-c="free-new">本文の今の位置に新しく入れる</button><button class="pri" data-c="free-img">画像編集で作る</button></div>
-      <div class="note">「画像編集で作る」は、ページの大きさの白い画像を画像編集で開きます。画像編集で保存すると、その画像がページ全体に入ります。</div>
+      <div class="note">画像編集で作る、本のページと同じ大きさのページです。1 つが 1 ページになります。</div>
+      <div class="row"><button class="pri" data-c="free-img">画像編集で作る</button></div>
+      <div class="note">「画像編集で作る」は、ページと同じ大きさ・解像度(画像の書き出しの解像度)の透明な画像を画像編集で開きます。保存すると、その画像がページ全体にぴったり入ります。</div>
       <div data-k="frees"></div></section>
     <section class="card" data-tab="out" hidden><h4>PDF</h4>
       <label class="f">方式<select data-f="pdfMode"><option value="text">文字を文字のまま入れる</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></label>
@@ -707,6 +758,16 @@ function build() {
       <div class="row"><button class="pri" data-c="savepdf">PDF を保存</button></div>
       <div class="note" data-k="outstat"></div>
 </section>
+    <section class="card" data-tab="out" data-word hidden><h4>Word・PDF</h4>
+      <div class="row"><button class="pri" data-wx="docx">Word(.docx)</button><button data-wx="doc" data-office>Word 97-2003(.doc)</button><button class="pri" data-wx="pdf">PDF</button><button data-wx="pdftext" data-office>PDF(文字のまま)</button></div>
+      <label class="f">解像度<select data-f="imgDpi"><option value="150">150 dpi</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></label></section>
+    <section class="card" data-tab="out" data-word hidden><h4>画像(PNG / JPG / WebP)</h4>
+      <label class="f">形式<select data-f="imgFmt"><option value="png">PNG</option><option value="jpg">JPG</option><option value="webp">WebP</option></select></label>
+      <label class="f">解像度<select data-f="imgDpi"><option value="150">150 dpi</option><option value="300">300 dpi</option><option value="600">600 dpi</option></select></label>
+      <div class="row"><button class="pri" data-wx="img">画像で保存</button></div></section>
+    <section class="card" data-tab="out" data-word hidden><h4>ほかの形式</h4>
+      <div class="row"><button data-wx="epub">電子書籍(EPUB)</button><button data-wx="txt">テキスト(.txt)</button><button data-wx="md">Markdown(.md)</button><button data-wx="html">HTML</button></div>
+      <div class="note" data-k="wstat"></div></section>
     <section class="card" data-tab="out" hidden><h4>ページの色(画像・HTML)</h4>
       <div class="aist" data-k="pgwarn" hidden></div>
       <div class="note">背景と文字の色は、プレビューの上で選びます。プレビューと同じ色で、画像と HTML に書き出します。PDF は、「文字のまま」のときはいつも白地・黒字です。300dpi・600dpi では、PDF の「フォントと配色を適用する」を入れると、プレビューと同じ色で保存します。</div></section>
@@ -716,12 +777,16 @@ function build() {
       <label class="f ck"><input type="checkbox" data-f="pageClear"><span>背景を透明にする(PNG・WebP の画像のみ)</span></label>
       <div class="row"><button class="pri" data-c="saveimg">画像で保存</button></div>
       <div class="note">ページごとの画像にします。2 ページ以上のときは、まとめて 1 つの ZIP にします。</div></section>
-    <section class="card" data-tab="out" hidden><h4>ほかの形式</h4>
-      <div class="row"><button data-x="epub">電子書籍(EPUB)</button><button data-x="txt">テキスト(.txt)</button><button data-x="md">Markdown(.md)</button><button data-x="html">HTML</button></div></section>
-    <section class="card" data-tab="edit" hidden><h4>記法・挿入</h4>
-      <div class="row"><button data-i="ruby">ルビ</button><button data-i="sesame">傍点</button><button data-i="big">文字を大きく</button><button data-i="small">文字を小さく</button><button data-i="bold"><b>太字</b></button><button data-i="italic"><i>斜体</i></button><button data-i="under"><u>下線</u></button><button data-i="strike"><s>取り消し線</s></button><button data-i="h1"># 章</button><button data-i="h2">## 節</button><button data-i="hid">章(非表示)</button><button data-i="pb">改ページ</button><button data-i="toc">目次</button></div>
+    <section class="card" data-tab="out" data-mdok hidden><h4>ほかの形式</h4>
+      <div class="row"><button data-x="epub">電子書籍(EPUB)</button><button data-x="txt">テキスト(.txt)</button><button data-x="md">Markdown(.md)</button><button data-x="html">HTML</button></div>
+      <label class="f" data-mdonly>画像のフォルダ<input data-f="mdDir" placeholder="assets"></label>
+      <div class="note" data-mdonly>Markdown(.md)で書き出すとき、画像はこのフォルダに入れ、文中の画像の場所もこのフォルダに合わせます。画像があるときは、.md と画像をまとめて 1 つの ZIP にします。</div></section>
+    <section class="card" data-tab="edit" data-k="msdoc" hidden><h4>記法・挿入</h4>
+      <div data-k="mdins" hidden><div class="row"><button data-i="md-b"><b>太字</b></button><input type="number" data-f="bold" min="0" max="0.3" step=".01" title="太字の太さ" style="width:5.5em"><button data-i="md-i"><i>斜体</i></button><button data-i="md-s"><s>取り消し線</s></button><button data-i="md-code">コード</button><button data-i="md-link">リンク</button><button data-i="md-h1"># 見出し1</button><button data-i="md-h2">## 見出し2</button><button data-i="md-h3">### 見出し3</button><button data-i="md-ul">- 箇条書き</button><button data-i="md-ol">1. 番号付き</button><button data-i="md-task">- [ ] チェック</button><button data-i="md-q">&gt; 引用</button><button data-i="md-pre">コードブロック</button><button data-up="mdImgFile" title="パソコンの画像を選んで、カーソルの所に入れます(ファイル名が自動で入ります)">＋ 画像をアップロード</button><select data-k="mdImgPick" title="ライブラリの画像を選んで、カーソルの所に入れます(ファイル名が自動で入ります)"></select><input type="file" hidden accept="image/*" multiple data-k="mdImgFile"><button data-i="md-hr">区切り線</button><button data-i="md-table">表</button></div>
+      <div class="note">太字: **語** / 斜体: *語* / 取り消し線: ~~語~~ / コード: \`語\` / リンク: [文字](アドレス) / 画像: ![説明](アドレス) / 見出し: # / 箇条書き: - / 番号付き: 1. / 引用: &gt; / 区切り線: ---</div></div>
+      <div data-k="msins"><div class="row"><button data-i="ruby">ルビ</button><button data-i="sesame">傍点</button><button data-i="big">文字を大きく</button><button data-i="small">文字を小さく</button><button data-i="bold"><b>太字</b></button><input type="number" data-f="bold" min="0" max="0.3" step=".01" title="太字の太さ" style="width:5.5em"><button data-i="italic"><i>斜体</i></button><button data-i="under"><u>下線</u></button><button data-i="strike"><s>取り消し線</s></button><button data-i="h1"># 章</button><button data-i="h2">## 節</button><button data-i="hid">章(非表示)</button><button data-i="pb">改ページ</button><button data-i="toc">目次</button></div>
       <div class="note">ルビ: 漢字《かんじ》 / 傍点: 《《語》》 / 文字の大きさ: [[大:語]] [[小:語]] [[150%:語]] / 太字: [[太:語]] / 斜体: [[斜:語]] / 下線: [[下:語]] / 取り消し線: [[消:語]] / 組み合わせ: [[大太:語]]</div>
-      <div class="note">非表示の章: [[hidden:名前]](本文には出ません。ページ上の見出しと、段落への移動に使います)</div></section>
+      <div class="note">非表示の章: [[hidden:名前]](本文には出ません。ページ上の見出しと、段落への移動に使います)</div></div></section>
     <section class="card" data-tab="edit" hidden><h4>文字を探す・置き換える</h4>
       <label class="f">探す文字<input type="text" data-k="find"></label>
       <label class="f">置き換える文字<input type="text" data-k="repl"></label>
@@ -758,14 +823,17 @@ function build() {
    </div>
    <div class="col m" style="padding:8px">
     <div class="row" style="margin:0"><span class="note" data-k="cursor"></span><span style="flex:1"></span><label class="note"><input type="checkbox" data-k="gutter"> 行番号</label><label class="note"><input type="checkbox" data-k="wrapoff"> 折り返さない</label><button data-c="undo">元に戻す</button><button data-c="redo">やり直す</button></div>
-    <div class="edwrap"><div class="gut" data-k="gut" hidden></div><div class="edin"><div class="hl" data-k="hl"></div><textarea class="src" data-k="src" spellcheck="false"></textarea></div></div></div>
+    <div class="edwrap"><div class="gut" data-k="gut" hidden></div><div class="edin"><div class="hl" data-k="hl"></div><textarea class="src" data-k="src" spellcheck="false"></textarea></div></div><div class="wd"></div></div>
    <div class="col" style="padding:8px">
-    <div class="row" style="margin:0"><span class="note">プレビュー</span><button data-c="zoom-">−</button><button data-c="zoom+">＋</button><span class="note" data-k="pcount"></span><span style="flex:1"></span><label class="note"><input type="checkbox" data-k="pvedit"> プレビューで編集</label><button data-c="relayout" hidden>ページを組み直す</button><button data-c="pundo" hidden>元に戻す</button><button data-c="predo" hidden>やり直す</button></div>
+    <div class="row" style="margin:0"><span class="note">プレビュー</span><button data-c="zoom-">−</button><button data-c="zoom+">＋</button><span class="note" data-k="pcount"></span><span style="flex:1"></span><label class="note" data-k="pvlbl"><input type="checkbox" data-k="pvedit"> プレビューで編集</label><button data-c="relayout" hidden>ページを組み直す</button><button data-c="pundo" hidden>元に戻す</button><button data-c="predo" hidden>やり直す</button></div>
     <div class="row" style="margin:4px 0 0"><label class="note">ページの色 <select data-k="pgpreset" title="プレビューのページの色が、そのまま画像と HTML に書き出されます(PDF は入稿用なので、いつも白地・黒字)"><option value="">自分で選ぶ</option><option value="white">白地・黒字</option><option value="black">黒地・白字</option><option value="sepia">生成り・こげ茶</option><option value="dark">紺・薄い文字</option></select></label><label class="note">背景 <input type="color" data-f="pageBg"></label><label class="note">文字 <input type="color" data-f="pageFg"></label></div>
     <div class="note" data-k="pvhint" hidden>文字を押すと、そのまま書き換えられます。書き換えは、手を止めると自動でページに組み直されます(ルビ・傍点は記号のまま表示)。</div>
     <div class="pv msp" data-no-theme data-k="pv"></div></div>
   </div></div>`;
   document.body.appendChild(ui);
+  wd = createWordEditor($(".wd"), { onChange: wordChanged, msg: (t, k) => msg(t, k), author: () => M.author || T("コメント"), images: () => ctx?.images() || [], imageUrl: (v) => ctx.imageUrl(v) });
+  { const bb = $('.wd [data-w="bold"]'); if (bb) bb.insertAdjacentHTML("afterend", `<input type="number" data-wf="bold" min="0" max="0.3" step=".01" title="太字の太さ" style="width:5.5em">`); }
+  wordBind();
   {
     const main = $(".main"), cl = $(".main > .col.l"), cr = $(".main > .col:last-child");
     sideSplitter(main, "msl", cl, { left: true, varName: "--lw", minSide: 240, minMain: () => 240 + cr.offsetWidth });
@@ -775,6 +843,10 @@ function build() {
     e.stopPropagation(); if (e.key === "Escape") close();
     const k = String(e.key).toLowerCase();
     if ((e.ctrlKey || e.metaKey) && k === "s" && !e.shiftKey && !e.altKey) { e.preventDefault(); histSave(false, $('[data-c="hsave"]')); return; }
+    if ((e.ctrlKey || e.metaKey) && (k === "f" || k === "h") && !e.shiftKey && !e.altKey) {
+      const f = $('[data-k="find"]'), to = k === "h" ? $('[data-k="repl"]') : f;
+      if (f && to) { e.preventDefault(); const t = String(getSelection()).trim(); if (t && !t.includes("\n") && !f.contains(e.target) && e.target !== $('[data-k="repl"]')) { f.value = t; f.dispatchEvent(new Event("input")); } to.closest("details")?.setAttribute("open", ""); to.scrollIntoView({ block: "nearest" }); to.focus(); to.select?.(); return; }
+    }
     if ((e.ctrlKey || e.metaKey) && (k === "z" || k === "y") && (e.target === $('[data-k="src"]') || e.target.closest?.(".pv"))) { e.preventDefault(); if (k === "y" || e.shiftKey) doRedo(); else doUndo(); }
   });
   bind();
@@ -794,23 +866,145 @@ function footInfo(lay) {
   el.textContent = n >= 1 ? T("いまの設定では、本文の最初のページは {0} ページです(表紙・扉・目次も 1 ページずつ数えます)。", n)
     : T("いまの設定では、本文の最初のページには番号が出ません。");
 }
+
+// ---------------------------------------------------------------- Markdown mode: the text is Markdown, the preview shows it rendered
+function mdInline(t) {
+  return esc(t)
+    .replace(/`([^`]+)`/g, "<code>$1</code>")
+    .replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (a, alt, src) => `<img alt="${alt}" src="${esc(mdImgSrc(src))}">`)
+    .replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>')
+    .replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>").replace(/__([^_]+)__/g, "<strong>$1</strong>")
+    .replace(/\*([^*\s][^*]*)\*/g, "<em>$1</em>").replace(/(^|[^\w])_([^_\s][^_]*)_(?=[^\w]|$)/g, "$1<em>$2</em>")
+    .replace(/~~([^~]+)~~/g, "<del>$1</del>")
+    .replace(/&lt;(\/?(?:u|ruby|rt|br|sub|sup|mark))&gt;/g, "<$1>");
+}
+// Markdown の画像: 文章に入れた画像(M.mdImg、名前 → data URL)は、文中の場所(フォルダ/名前)の名前で探す
+const mdImgName = (src) => { let s = String(src || "").replace(/&amp;/g, "&").split(/[?#]/)[0]; try { s = decodeURIComponent(s); } catch { } return s.split("/").pop(); };
+const mdImgSrc = (src) => (/^(https?:|data:|blob:)/i.test(src) ? src : M.mdImg?.[mdImgName(src)] || src);
+const mdDir = () => String(M.fmt.mdDir ?? "assets").replace(/\\/g, "/").split("/").map((x) => x.trim().replace(/[:*?"<>|]/g, "_")).filter((x) => x && x !== "." && x !== "..").join("/");
+const mdPath = (name) => (mdDir() ? `${mdDir()}/` : "") + encodeURI(name);
+// ドラッグ&ドロップ・貼り付けした画像を文章に入れ、カーソルの所に画像の記法を入れる
+async function mdAddImages(files) {
+  const imgs = [...files].filter((f) => /^image\//.test(f.type));
+  if (!imgs.length) return false;
+  M.mdImg ||= {};
+  const lines = [];
+  for (const f of imgs) {
+    const src = await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(f); });
+    const ext = (/\.([a-z0-9]{1,5})$/i.exec(f.name || "")?.[1] || (f.type.split("/")[1] || "png").replace("jpeg", "jpg").replace("svg+xml", "svg")).toLowerCase();
+    const stem = String(f.name || "image").replace(/\.[^.]*$/, "").replace(/[\s\\/:*?"<>|#%()[\]]+/g, "_").replace(/^_+|_+$/g, "") || "image";
+    let name = `${stem}.${ext}`;
+    for (let n = 1; M.mdImg[name] && M.mdImg[name] !== src; n++) name = `${stem}_${n}.${ext}`;
+    M.mdImg[name] = src;
+    lines.push(`![${stem}](${mdPath(name)})`);
+  }
+  const ta = $('[data-k="src"]'), t = M.text;
+  let s0 = ta.selectionStart, e0 = ta.selectionEnd;
+  // 行の途中のときは、文字を分けないように、その行の後ろに入れる
+  if (s0 === e0 && s0 > 0 && t[s0 - 1] !== "\n") { const le = t.indexOf("\n", s0); s0 = e0 = le < 0 ? t.length : le; }
+  const pre = s0 > 0 && t[s0 - 1] !== "\n" ? "\n" : "", post = t[e0] && t[e0] !== "\n" ? "\n" : "";
+  const ins = pre + lines.join("\n") + post;
+  setText(t.slice(0, s0) + ins + t.slice(e0));
+  jump(s0 + ins.length, s0 + ins.length);
+  return true;
+}
+// 文章モードから Markdown にしたとき: 文中の画像のデータ(data URL)を、画像のファイル(M.mdImg)にして、文中は「画像のフォルダ/名前」にする
+function mdFileImages(text) {
+  M.mdImg ||= {};
+  let n = 0;
+  return String(text || "").replace(/!\[([^\]]*)\]\((data:image\/([a-z0-9.+-]+)[^)\s]*)\)/gi, (a, alt, src, typ) => {
+    let name = Object.keys(M.mdImg).find((k) => M.mdImg[k] === src);
+    if (!name) {
+      const ext = typ.toLowerCase().replace("jpeg", "jpg").replace("svg+xml", "svg");
+      const stem = String(alt || "").replace(/[\s\\/:*?"<>|#%()[\]]+/g, "_").replace(/^_+|_+$/g, "") || "image";
+      do { n++; name = `${stem}_${n}.${ext}`; } while (M.mdImg[name]);
+      M.mdImg[name] = src;
+    }
+    return `![${alt}](${mdPath(name)})`;
+  });
+}
+// Markdown の書き出し: 文中の画像の場所を「画像のフォルダ/名前」にし、使っている画像を一緒に入れる(画像があれば ZIP)
+function mdExport(name) {
+  const used = new Map();
+  const text = M.text.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, (a, alt, src) => {
+    if (/^(https?:|data:|blob:)/i.test(src)) return a;
+    const nm = mdImgName(src);
+    if (!M.mdImg?.[nm]) return a;
+    used.set(nm, M.mdImg[nm]);
+    return `![${alt}](${mdPath(nm)})`;
+  });
+  if (!used.size) return download(name + ".md", text, "text/markdown");
+  const bin = (u) => { const b = atob(u.slice(u.indexOf(",") + 1)), a = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) a[i] = b.charCodeAt(i); return a; };
+  const files = [{ name: name + ".md", data: new TextEncoder().encode(text) }, ...[...used].map(([nm, u]) => ({ name: (mdDir() ? mdDir() + "/" : "") + nm, data: bin(u) }))];
+  download(name + ".zip", zipStore(files), "application/zip");
+}
+function mdToHtml(text) {
+  const L = String(text || "").replace(/\r\n?/g, "\n").split("\n"), out = [], para = [];
+  const flush = () => { if (para.length) { out.push(`<p>${para.map(mdInline).join("<br>")}</p>`); para.length = 0; } };
+  const LIST = /^\s*([-*+]|\d+[.)])\s+/, ROW = /^\|.*\|\s*$/;
+  let i = 0, m;
+  while (i < L.length) {
+    const l = L[i];
+    if (/^```/.test(l)) { flush(); const buf = []; i++; while (i < L.length && !/^```/.test(L[i])) buf.push(L[i++]); i++; out.push(`<pre><code>${esc(buf.join("\n"))}</code></pre>`); continue; }
+    if ((m = /^(#{1,6})\s+(.*)$/.exec(l))) { flush(); out.push(`<h${m[1].length}>${mdInline(m[2])}</h${m[1].length}>`); i++; continue; }
+    if (/^\s*([-*_])(\s*\1){2,}\s*$/.test(l)) { flush(); out.push("<hr>"); i++; continue; }
+    if (/^>\s?/.test(l)) { flush(); const buf = []; while (i < L.length && /^>\s?/.test(L[i])) buf.push(L[i++].replace(/^>\s?/, "")); out.push(`<blockquote>${mdToHtml(buf.join("\n"))}</blockquote>`); continue; }
+    if (LIST.test(l)) {
+      flush();
+      const tag = /^\s*\d/.test(l) ? "ol" : "ul", items = [];
+      while (i < L.length && LIST.test(L[i])) items.push(L[i++].replace(LIST, "").replace(/^\[( |x)\]\s*/i, (a, c) => (c.trim() ? "☑ " : "☐ ")));
+      out.push(`<${tag}>${items.map((t) => `<li>${mdInline(t)}</li>`).join("")}</${tag}>`);
+      continue;
+    }
+    if (ROW.test(l) && i + 1 < L.length && /^\|?\s*:?-{2,}/.test(L[i + 1])) {
+      flush();
+      const row = (r) => r.trim().replace(/^\||\|$/g, "").split("|").map((c) => c.trim()), head = row(l), rows = [];
+      i += 2;
+      while (i < L.length && ROW.test(L[i])) rows.push(row(L[i++]));
+      out.push(`<table><thead><tr>${head.map((c) => `<th>${mdInline(c)}</th>`).join("")}</tr></thead><tbody>${rows.map((r) => `<tr>${r.map((c) => `<td>${mdInline(c)}</td>`).join("")}</tr>`).join("")}</tbody></table>`);
+      continue;
+    }
+    if (!l.trim()) { flush(); i++; continue; }
+    para.push(l); i++;
+  }
+  flush();
+  return out.join("\n");
+}
+const MD_INS = { "md-b": ["wrap", "**", "**"], "md-i": ["wrap", "*", "*"], "md-s": ["wrap", "~~", "~~"], "md-code": ["wrap", "`", "`"], "md-link": ["wrap", "[", "](https://)"],
+  "md-h1": ["line", "# "], "md-h2": ["line", "## "], "md-h3": ["line", "### "], "md-ul": ["line", "- "], "md-ol": ["line", "1. "], "md-task": ["line", "- [ ] "], "md-q": ["line", "> "],
+  "md-pre": ["line", "```\n\n```\n"], "md-img": ["line", "![説明](画像のアドレス)\n"], "md-hr": ["line", "---\n"], "md-table": ["line", "| 見出し | 見出し |\n| --- | --- |\n| 内容 | 内容 |\n"] };
 function render() {
   try { fvPreview(); } catch { }
   { const k = M.pbg?.on && M.pbg.img ? M.pbg.img.length + M.pbg.img.slice(-64) : "";
     if (k !== pbgKey) { pbgKey = k; let st = document.getElementById("cca-ms-pbgcss"); if (!st) { st = document.createElement("style"); st.id = "cca-ms-pbgcss"; document.head.appendChild(st); } st.textContent = pbgCss(".msp .pg .pgbg"); } }
+  { const em = $('[data-k="emode"]'); if (em && em !== document.activeElement) em.value = M.word ? "word" : M.md ? "md" : ""; }
+  if (M.word) return wordRender();
+  ui.classList.remove("word"); if (rBar) rBar.hidden = false;
   const f = M.fmt; geo();
-  const edit = editing();
+  const edit = editing() && !M.md;
   const lay = layout(f, M, edit); layoutPages = lay; renderLines = M.text.split("\n"); pvDirty = false;
   footInfo(lay);
   $('[data-k="pv"]').innerHTML = pagesHtml(f, M, lay, false, edit);
   const pv = $('[data-k="pv"]'); pv.classList.toggle("rtl", f.vertical); pv.classList.toggle("edit", edit);
   $('.main').classList.toggle("pve", edit); if (rBar) rBar.hidden = edit; $('[data-c="relayout"]').hidden = !edit; $('[data-c="pundo"]').hidden = !edit; $('[data-c="predo"]').hidden = !edit; $('[data-k="pvhint"]').hidden = !edit;
-  for (const pg of pv.querySelectorAll(".pg")) { pg.style.zoom = zoom; }
+  // 縮小表示: CSS の zoom は iPad の Safari で文字の大きさだけが別に変わり、縦書きの行がページからはみ出すので、
+  // transform: scale() で縮め、縮めたあとの大きさの枠に入れて並べる
+  for (const pg of pv.querySelectorAll(".pg")) {
+    const box = document.createElement("div");
+    box.className = "pgz";
+    box.style.cssText = `flex:none;width:calc(${pg.style.width} * ${zoom});height:calc(${pg.style.height} * ${zoom})`;
+    pg.style.transform = `scale(${zoom})`; pg.style.transformOrigin = "0 0";
+    pg.replaceWith(box); box.appendChild(pg);
+  }
+  if (M.md) { pv.classList.remove("rtl", "edit"); pv.innerHTML = `<div class="mdpv" style="zoom:${zoom};background:${okBg(f.pageBg) === "transparent" ? "#ffffff" : okBg(f.pageBg)}!important;color:${okColor(f.pageFg, "#222222")}!important">${mdToHtml(M.text)}</div>`; }
+  { const a = $('[data-k="mdins"]'), b = $('[data-k="msins"]'); if (a) a.hidden = !M.md; if (b) b.hidden = !!M.md; }
+  ui.classList.toggle("md", !!M.md);
+  if (M.md) { const on = $('[data-t].on'); if (on && ["fmt", "cover", "ill"].includes(on.dataset.t)) $('[data-t="edit"]')?.click(); }
   $('[data-k="pcount"]').textContent = T("{0} ページ", lay.pages.length);
   $('[data-k="count"]').textContent = T("{0} 字", [...M.text.replace(/\n/g, "")].length);
-  nav(); imgPanel(); freePanel(); tocUi();
+  nav(); imgPanel(); freePanel(); tocUi(); gut();
 }
-const later = () => { clearTimeout(timer); timer = setTimeout(render, 350); };
+const later = () => { bwApply(); clearTimeout(timer); timer = setTimeout(render, 350); };
 
 function fontUi() {
   const n = $('[data-f="font"]');
@@ -845,15 +1039,15 @@ function pbUi() {
   M.pbg = { ...defPbg(), ...(M.pbg || {}) };
   for (const el of $$("[data-pb]")) { const v = M.pbg[el.dataset.pb]; if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; }
   const sel = $('[data-k="pbPick"]');
-  if (sel) sel.innerHTML = `<option value="">${esc(M.pbg.img ? T("(今の画像のまま)") : T("(背景にする画像を選ぶ)"))}</option><option value="__file">${esc(T("ファイルから選ぶ…"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if (sel) sel.innerHTML = `<option value="">${esc(M.pbg.img ? T("(今の画像のまま)") : T("(ライブラリから選ぶ)"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
 }
 function cvUi() {
   for (const el of $$("[data-cv]")) { const v = M.cover[el.dataset.cv]; if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; }
   posVis();
   const sel = $('[data-k="cvPick"]');
-  sel.innerHTML = `<option value="">${esc(M.cover.img ? T("(今の画像のまま)") : T("(表紙にする画像を選ぶ)"))}</option><option value="__file">${esc(T("ファイルから選ぶ…"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  sel.innerHTML = `<option value="">${esc(M.cover.img ? T("(今の画像のまま)") : T("(ライブラリから選ぶ)"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
   const bs = $('[data-k="bcPick"]');
-  if (bs) bs.innerHTML = `<option value="">${esc(M.cover.backImg ? T("(今の画像のまま)") : T("(裏表紙にする画像を選ぶ)"))}</option><option value="__file">${esc(T("ファイルから選ぶ…"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if (bs) bs.innerHTML = `<option value="">${esc(M.cover.backImg ? T("(今の画像のまま)") : T("(ライブラリから選ぶ)"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
 }
 let imgSig = "";
 let freeOpen = "", freeSig = "", freeTimer = 0;
@@ -865,7 +1059,12 @@ function freePanel(force) {
   const opt = (v, l, cur) => `<option value="${v}" ${cur === v ? "selected" : ""}>${esc(T(l))}</option>`;
   box.innerHTML = ids.length ? ids.map((id) => {
     const fr = M.free[id] || {}, open = id === freeOpen;
-    if (fr.kind === "img") return `<div class="imgrow" data-fid="${esc(id)}"><img src="${esc(fr.src || "")}" alt=""><div class="grow"><div class="row"><b>${esc(T("フリーページ {0}(画像)", id))}</b><button data-fa="imged">${esc(T("画像編集で開く"))}</button><button data-fa="ins">${esc(T("今の位置に入れる"))}</button><button data-fa="del">${esc(T("削除"))}</button></div></div></div>`;
+    if (fr.kind === "img") {
+      const rng = (k, lbl, min, max, step, val) => `<label class="f">${lbl} <span data-v="${k}">${val}</span><input type="range" min="${min}" max="${max}" step="${step}" value="${val}" data-fo="${k}"></label>`;
+      return `<div class="imgrow" data-fid="${esc(id)}"><img src="${esc(fr.src || "")}" alt="" style="background:repeating-conic-gradient(#c9c9c9 0% 25%,#ffffff 0% 50%) 0 0/12px 12px"><div class="grow"><div class="row"><b>${esc(T("フリーページ {0}(画像)", id))}</b><button data-fa="imged">${esc(T("画像編集で開く"))}</button><button data-fa="ins">${esc(T("今の位置に入れる"))}</button><button data-fa="del">${esc(T("削除"))}</button></div>
+      <label class="f">${esc(T("色"))}<select data-fo="tone"><option value="" ${!fr.tone ? "selected" : ""}>${esc(T("そのまま"))}</option><option value="gray" ${fr.tone === "gray" ? "selected" : ""}>${esc(T("白黒(グレー)"))}</option><option value="bw" ${fr.tone === "bw" ? "selected" : ""}>${esc(T("白黒(2 値)"))}</option></select></label>
+      ${rng("bright", esc(T("明るさ")), -50, 50, 5, fr.bright || 0)}${rng("contrast", esc(T("コントラスト")), -50, 50, 5, fr.contrast || 0)}${fr.tone === "bw" ? rng("thr", esc(T("2 値のしきい値")), 30, 220, 5, fr.thr || 128) : ""}</div></div>`;
+    }
     return `<div class="imgrow" data-fid="${esc(id)}" style="display:block"><div class="row"><b>${esc(T("フリーページ {0}", id))}</b><button data-fa="edit">${esc(T(open ? "閉じる" : "編集"))}</button><button data-fa="ins">${esc(T("今の位置に入れる"))}</button><button data-fa="del">${esc(T("削除"))}</button></div>${open ? `
       <div class="row"><label class="f">${esc(T("書き方"))}<select data-fa="dir">${opt("", "本文に合わせる", fr.dir || "")}${opt("h", "横書き", fr.dir || "")}${opt("v", "縦書き", fr.dir || "")}</select></label></div>
       <div class="row"><button data-fx="bold"><b>${esc(T("太字"))}</b></button><button data-fx="italic"><i>${esc(T("斜体"))}</i></button><button data-fx="underline"><u>${esc(T("下線"))}</u></button><button data-fx="strikeThrough"><s>${esc(T("取り消し線"))}</s></button></div>
@@ -879,6 +1078,10 @@ function freePanel(force) {
     const eb = row.querySelector('[data-fa="edit"]'), ib = row.querySelector('[data-fa="imged"]');
     if (eb) eb.onclick = () => { freeOpen = freeOpen === id ? "" : id; freePanel(true); };
     if (ib) ib.onclick = () => editFreeImg(id).catch((e) => msg(e.message, "error"));
+    for (const el of row.querySelectorAll("[data-fo]")) {
+      el.oninput = () => { const sp = row.querySelector(`[data-v="${el.dataset.fo}"]`); if (sp) sp.textContent = el.value; };
+      el.onchange = () => { const k = el.dataset.fo; M.free[id] = { ...(M.free[id] || {}), [k]: el.type === "range" ? +el.value : el.value }; if (k === "tone") freePanel(true); render(); };
+    }
     row.querySelector('[data-fa="ins"]').onclick = () => insLine(`[[フリーページ:${id}]]\n`);
     row.querySelector('[data-fa="del"]').onclick = async () => {
       if (!(await askYesNo(T("このフリーページを消します。よろしいですか?"), { T, ok: "削除" }))) return;
@@ -904,12 +1107,11 @@ function freePanel(force) {
 }
 async function newFreeImg() {
   if (!ctx?.editImage || !ctx?.upload) throw new Error(T("画像編集を開けませんでした"));
-  const g = geometry(M.fmt), bl = M.fmt.bleed ? 6 : 0, wmm = g.pw + bl, hmm = g.ph + bl, k = Math.min(300 / 25.4, 4096 / Math.max(wmm, hmm));
+  const g = geometry(M.fmt), bl = M.fmt.bleed ? 6 : 0, wmm = g.pw + bl, hmm = g.ph + bl, k = Math.min((+M.fmt.imgDpi || 300) / 25.4, 8192 / Math.max(wmm, hmm));
   const c = document.createElement("canvas"); c.width = Math.round(wmm * k); c.height = Math.round(hmm * k);
-  const x = c.getContext("2d"); x.fillStyle = "#ffffff"; x.fillRect(0, 0, c.width, c.height);
   M.free = M.free || {};
   const id = String(Object.keys(M.free).reduce((a, n) => Math.max(a, +n || 0), 0) + 1);
-  M.free[id] = { kind: "img", src: c.toDataURL("image/png") };
+  M.free[id] = { kind: "img", src: c.toDataURL("image/png"), w: c.width, h: c.height };
   insLine(`[[フリーページ:${id}]]\n`); freePanel(true);
   await editFreeImg(id);
 }
@@ -919,14 +1121,30 @@ async function editFreeImg(id) {
   if (!ctx?.editImage || !ctx?.upload) throw new Error(T("画像編集を開けませんでした"));
   const blob = await (await fetch(fr.src)).blob();
   const value = await ctx.upload(new File([blob], `free_page_${id}.png`, { type: blob.type || "image/png" }));
+  // keeps the page size (pixels), so that the image fits the page exactly
+  const put = async (src, hist = "") => {
+    const w0 = M.free[id]?.w, h0 = M.free[id]?.h;
+    if (w0 && h0) {
+      const im = new Image(); im.src = src; await im.decode();
+      if (im.naturalWidth !== w0 || im.naturalHeight !== h0) {
+        const c = document.createElement("canvas"); c.width = w0; c.height = h0;
+        const x = c.getContext("2d");
+        const s = Math.min(w0 / im.naturalWidth, h0 / im.naturalHeight), dw = im.naturalWidth * s, dh = im.naturalHeight * s;
+        x.drawImage(im, (w0 - dw) / 2, (h0 - dh) / 2, dw, dh);
+        src = c.toDataURL("image/png");
+      }
+    }
+    M.free[id] = { ...(M.free[id] || {}), kind: "img", src, ...(hist ? { hist } : {}) };
+    freePanel(true); render();
+  };
   ctx.editImage(value, async (info) => {
     try {
       const q = new URLSearchParams({ filename: info.filename, subfolder: info.subfolder || "", type: info.type || "output" });
-      const src = await dataUrlOf(api.apiURL(`/view?${q}`));
-      M.free[id] = { ...(M.free[id] || {}), kind: "img", src };
-      freePanel(true); render();
+      await put(await dataUrlOf(api.apiURL(`/view?${q}`)));
     } catch (e) { msg(e.message, "error"); }
-  });
+  }, async (blob, hist) => {
+    await put(await new Promise((res, rej) => { const r = new FileReader(); r.onload = () => res(r.result); r.onerror = () => rej(r.error); r.readAsDataURL(blob); }), hist);
+  }, M.free[id]?.hist || "");
 }
 function lcsOps(a, b) {
   const n = a.length, m = b.length, w = m + 1, dp = new Uint32Array((n + 1) * w), ops = [];
@@ -1031,6 +1249,7 @@ function imgPanel(force) {
 }
 function widthOf(id) { const m = new RegExp(`!\\[\\[img:${id}(?:\\|(\\d+))?\\]\\]`).exec(M.text); return m && m[1] ? +m[1] : 90; }
 function fToUi() {
+  bwApply();
   fontUi();
   for (const el of $$("[data-f]")) { const v = M.fmt[el.dataset.f]; if (el.type === "checkbox") el.checked = !!v; else el.value = v; }
   for (const b of $$("[data-v]")) b.classList.toggle("on", (b.dataset.v === "1") === M.fmt.vertical);
@@ -1179,7 +1398,7 @@ function bindExtra() {
   for (const n of $$(".note[data-k]")) if (!n.hasAttribute("style")) n.setAttribute("style", "margin:0");
   try { fieldify(); fieldInfo(ui); } catch (e) { console.warn(e); }
 }
-function mToUi() { M.text = String(M.text || "").replace(/\r\n?/g, "\n"); xToUi(); cvUi(); pbUi(); $('[data-k="title"]').value = M.title; $('[data-k="author"]').value = M.author; $('[data-k="src"]').value = M.text; fToUi(); hlDraw(); gut(); imgSig = ""; render(); imgPick(); }
+function mToUi() { M.text = String(M.text || "").replace(/\r\n?/g, "\n"); xToUi(); cvUi(); pbUi(); $('[data-k="title"]').value = M.title; $('[data-k="author"]').value = M.author; $('[data-k="src"]').value = M.text; fToUi(); wordUi(); if (M.word) { if (!M.html || M.html === "<p><br></p>") M.html = fromText(M.text, M.images); wd.load(M.html, M.comments); wordSync(); } hlDraw(); gut(); imgSig = ""; render(); imgPick(); }
 
 function snap() { if (undo[undo.length - 1] !== M.text) { undo.push(M.text); if (undo.length > 200) undo.shift(); redo = []; } }
 let snapAt = 0;
@@ -1226,6 +1445,7 @@ function marksRefresh() {
   const c = $('[data-k="fcount"]'); if (c) c.textContent = T("{0} 件", all.length);
 }
 function hlDraw() {
+  if (M.word) return wd?.highlight(issues, marks);
   const t = M.text, hl = $('[data-k="hl"]'), ta = $('[data-k="src"]');
   const fit = (m) => {
     if (m.e > m.s) return m;
@@ -1249,17 +1469,60 @@ function hlDraw() {
   }
   hl.appendChild(box);
 }
+// line labels: with page breaks in the text, "printed page number-line on that page"; page break lines get none
+function lineLabels(src) {
+  const isPb = (t) => /^\[\[(改ページ|pb)\]\]$/.test(t.replace(/\s+$/, ""));
+  const pages = layoutPages?.pages;
+  if (M.md || !pages || !src.some(isPb)) return src.map((_, i) => i + 1);
+  const at = [];
+  pages.forEach((pg, i) => { for (const l of [pg, ...pg.lines]) { const si = l === pg ? pg.si : l.p; if (si !== undefined && at[si] === undefined) at[si] = i; } });
+  // lines that put nothing on a page: same page as the line before, or the next page right after a break
+  let last = -1, broke = false;
+  const page = src.map((t, si) => {
+    if (isPb(t)) { broke = true; return -1; }
+    let i = at[si];
+    if (i === undefined && broke) { const next = at.slice(si + 1).find((x) => x !== undefined); i = next ?? last + 1; }
+    if (i === undefined) i = last >= 0 ? last : at.find((x) => x !== undefined) ?? 0;
+    broke = false;
+    return (last = i);
+  });
+  const n0 = Math.max(1, Math.floor(+M.fmt.footFrom) || 1), s0 = Math.max(1, Math.floor(+M.fmt.footStart) || 1);
+  let cur = -1, n = 0;
+  return page.map((i) => {
+    if (i < 0) return "";
+    if (i !== cur) { cur = i; n = 0; }
+    n++;
+    return i + 1 >= n0 ? `${i + 1 - n0 + s0}-${n}` : n;
+  });
+}
 function gut() {
-  const g = $('[data-k="gut"]'), on = $('[data-k="gutter"]').checked;
-  g.hidden = !on || $('[data-k="vin"]').checked; if (g.hidden) return;
-  g.textContent = M.text.split("\n").map((_, i) => i + 1).join("\n");
-  g.scrollTop = $('[data-k="src"]').scrollTop;
+  if (M.word) return;
+  const g = $('[data-k="gut"]'), ta = $('[data-k="src"]');
+  g.hidden = !$('[data-k="gutter"]').checked; if (g.hidden) return;
+  // one number per line break; each number is as tall as its wrapped line in the text box
+  const cs = getComputedStyle(ta), m = document.createElement("div");
+  for (const k of ["fontFamily", "fontSize", "fontWeight", "fontStyle", "lineHeight", "letterSpacing", "whiteSpace", "wordBreak", "overflowWrap", "tabSize", "paddingLeft", "paddingRight"]) m.style[k] = cs[k];
+  Object.assign(m.style, { position: "absolute", visibility: "hidden", boxSizing: "border-box", left: "0", top: "0", width: `${ta.clientWidth}px` });
+  const lines = M.text.split("\n").map((t) => { const d = document.createElement("div"); d.textContent = t || "\u200b"; m.appendChild(d); return d; });
+  ta.parentElement.appendChild(m);
+  const hs = lines.map((d) => d.getBoundingClientRect().height);
+  m.remove();
+  const labels = lineLabels(M.text.split("\n"));
+  g.style.lineHeight = cs.lineHeight;
+  g.style.paddingTop = cs.paddingTop;
+  g.style.paddingBottom = "40px";
+  g.replaceChildren(...hs.map((h, i) => { const d = document.createElement("div"); d.style.height = `${h}px`; d.textContent = labels[i]; return d; }));
+  g.scrollTop = ta.scrollTop;
 }
 function cursor() {
+  if (M.word) return;
   const ta = $('[data-k="src"]'), pre = M.text.slice(0, ta.selectionStart).split("\n");
-  $('[data-k="cursor"]').textContent = T("{0} 行 {1} 列 / {2} 文字", pre.length, pre[pre.length - 1].length + 1, [...M.text.replace(/\n/g, "")].length);
+  const s = T("{0} 行 {1} 列 / {2} 文字", pre.length, pre[pre.length - 1].length + 1, [...M.text.replace(/\n/g, "")].length), i = s.indexOf(" / "), n = document.createElement("span");
+  n.className = "cc"; n.textContent = i < 0 ? "" : s.slice(i);
+  $('[data-k="cursor"]').replaceChildren(i < 0 ? s : s.slice(0, i), n);
 }
 function reveal(pos, end) {
+  if (M.word) { hlDraw(); return wd.select(pos, end, false); }
   const ta = $('[data-k="src"]'), hl = $('[data-k="hl"]');
   hl.textContent = M.text + "\n"; hl.scrollTop = ta.scrollTop;
   const node = hl.firstChild, hr = hl.getBoundingClientRect();
@@ -1271,7 +1534,7 @@ function reveal(pos, end) {
   }
   hlDraw(); ta.setSelectionRange(pos, end ?? pos); cursor();
 }
-function jump(pos, end) { reveal(pos, end); $('[data-k="src"]').focus({ preventScroll: true }); }
+function jump(pos, end) { if (M.word) { hlDraw(); return wd.select(pos, end, true); } reveal(pos, end); $('[data-k="src"]').focus({ preventScroll: true }); }
 const navClosed = new Set();
 function nav() {
   const box = $('[data-k="nav"]'); if (!box) return;
@@ -1328,7 +1591,7 @@ function findGo(dir, typing) {
   const q = $('[data-k="find"]').value, all = findAll(); marks = all.map((s) => ({ s, e: s + q.length }));
   $('[data-k="fcount"]').textContent = T("{0} 件", all.length);
   if (!all.length) { hlDraw(); return; }
-  const ta = $('[data-k="src"]'), at = typing ? (findPos ?? ta.selectionStart) : (dir > 0 ? ta.selectionEnd : ta.selectionStart - 1);
+  const ta = $('[data-k="src"]'), [ss, se] = M.word ? wd.selection() : [ta.selectionStart, ta.selectionEnd], at = typing ? (findPos ?? ss) : (dir > 0 ? se : ss - 1);
   let n = dir > 0 ? all.find((x) => x >= at) : [...all].reverse().find((x) => x <= at);
   if (n == null) n = dir > 0 ? all[0] : all[all.length - 1];
   findPos = n; marks.forEach((m) => { m.cur = m.s === n; }); hlDraw();
@@ -1354,7 +1617,7 @@ async function proof() {
     const skip = $('[data-k="pskip"]').checked, ign = skip ? SRV.ignored : [];
     let extra = $('[data-k="pextra"]').value;
     if (ign.length && engines.includes("llm")) {
-      const olds = [...new Set(ign.map((k) => k.split("\u0001")[0]).filter(Boolean))].slice(-30);
+      const olds = [...new Set(ign.map((k) => k.split("\u0001")[0]).filter((o) => o && o.trim()))].slice(-30);
       extra = (extra ? extra + "\n" : "") + T("次の箇所は、以前に不要と判断されたので、指摘しないでください: ") + olds.map((o) => `「${o}」`).join("");
     }
     const text0 = M.text;
@@ -1363,13 +1626,18 @@ async function proof() {
     issues = u16(text0, skip ? j.issues.filter((x) => !ign.includes(ignKey(x))) : j.issues); marks = [];
     proofUi();
     if (mode === "auto") {
-      let t = M.text; snap();
-      for (const x of [...issues].reverse()) if (x.fixed) t = t.slice(0, x.start) + x.fixed + t.slice(x.end);
-      const n = issues.filter((x) => x.fixed).length; issues = [];
-      setText(t, true); $('[data-k="pstat"]').textContent = T("{0} 件を直しました(「元に戻す」で戻せます)", n);
+      const fixes = issues.filter((x) => x.fixed), n = fixes.length; issues = [];
+      if (M.word) wd.replace(fixes.map((x) => ({ start: x.start, end: x.end, text: x.fixed })));
+      else {
+        let t = M.text; snap();
+        for (const x of [...fixes].reverse()) t = t.slice(0, x.start) + x.fixed + t.slice(x.end);
+        setText(t, true);
+      } $('[data-k="pstat"]').textContent = T("{0} 件を直しました(「元に戻す」で戻せます)", n);
     } else { $('[data-k="pstat"]').textContent = issues.length ? T("{0} 件見つかりました", issues.length) : T("おかしな所は見つかりませんでした"); hlDraw(); issueList(mode === "sug"); }
   } catch (e) { $('[data-k="pstat"]').textContent = ""; msg(e.message, "error"); }
 }
+// a run of only spaces would be invisible in the lists: show each space as a box
+const visSp = (s) => (s && !s.trim() ? "□".repeat(s.length) : s);
 const ignKey = (x) => `${x.original}\u0001${x.fixed || ""}`;
 function ignRemember(x) { if (!x) return; const l = SRV.ignored.filter((k) => k !== ignKey(x)); l.push(ignKey(x)); SRV.ignored = l.slice(-300); saveSrv("ignored"); proofUi(); }
 function proofUi() {
@@ -1386,29 +1654,33 @@ function proofUi() {
   $('[data-c="pignclear"]').disabled = !n;
   const list = $('[data-k="pignlist"]'), keys = SRV.ignored;
   list.hidden = !keys.length;
-  list.innerHTML = keys.map((k, i) => { const [a, b] = k.split("\u0001"), t = b ? `${a} → ${b}` : a; return `<div class="igrow" title="${esc(t)}"><span class="igt">${esc(t)}</span><button data-igdel="${i}">${esc(T("削除"))}</button></div>`; }).join("");
+  list.innerHTML = keys.map((k, i) => { const [a, b] = k.split("\u0001"), t = b ? `${a} → ${b}` : visSp(a); return `<div class="igrow" title="${esc(t)}"><span class="igt">${esc(t)}</span><button data-igdel="${i}">${esc(T("削除"))}</button></div>`; }).join("");
   for (const b of list.querySelectorAll("[data-igdel]")) b.onclick = () => { SRV.ignored = SRV.ignored.filter((_, i) => i !== +b.dataset.igdel); saveSrv("ignored"); proofUi(); };
 }
 function issueList(sug) {
   issueSug = sug;
   const box = $('[data-k="issues"]');
   const nfix = issues.filter((x) => x.fixed).length;
-  box.innerHTML = (sug && nfix ? `<div class="row" style="margin-top:6px"><button data-apall>${esc(T("直し案をすべて直す"))}</button></div>` : "") + issues.map((x, i) => `<div class="iss" data-n="${i}"><a style="cursor:pointer" data-go="${i}"><b>${esc(x.original)}</b>${sug && x.fixed ? " → <b class=\"ok\">" + esc(x.fixed) + "</b>" : ""}</a><div class="note">${esc(x.reason)}</div>${sug && x.fixed ? `<div class="row"><button data-ap="${i}">直す</button><button data-ig="${i}">無視</button></div>` : `<div class="row"><button data-ig="${i}">無視</button></div>`}</div>`).join("");
+  box.innerHTML = (sug && nfix ? `<div class="row" style="margin-top:6px"><button data-apall>${esc(T("直し案をすべて直す"))}</button></div>` : "") + issues.map((x, i) => `<div class="iss" data-n="${i}"><a style="cursor:pointer" data-go="${i}"><b>${esc(visSp(x.original))}</b>${sug && x.fixed ? " → <b class=\"ok\">" + esc(x.fixed) + "</b>" : ""}</a><div class="note">${esc(x.reason)}</div>${sug && x.fixed ? `<div class="row"><button data-ap="${i}">直す</button><button data-ig="${i}">無視</button></div>` : `<div class="row"><button data-ig="${i}">無視</button></div>`}</div>`).join("");
   const all = box.querySelector("[data-apall]");
   if (all) all.onclick = () => {
     snap(); let t = M.text;
     const fx = issues.filter((x) => x.fixed), shift = (pos) => fx.reduce((a, x) => a + (x.end <= pos ? x.fixed.length - (x.end - x.start) : 0), 0);
     for (const x of [...fx].sort((a, b) => b.start - a.start)) t = t.slice(0, x.start) + x.fixed + t.slice(x.end);
-    const n = nfix; issues = issues.filter((x) => !x.fixed).map((x) => { const d = shift(x.start); return { ...x, start: x.start + d, end: x.end + d }; });
-    M.text = t; $('[data-k="src"]').value = t; marks = []; hlDraw(); gut(); render(); issueList(sug);
+    const n = nfix, rest = issues.filter((x) => !x.fixed).map((x) => { const d = shift(x.start); return { ...x, start: x.start + d, end: x.end + d }; });
+    if (M.word) { issues = []; wd.replace(fx.map((x) => ({ start: x.start, end: x.end, text: x.fixed }))); t = M.text; }
+    issues = rest; M.text = t; $('[data-k="src"]').value = t; marks = []; hlDraw(); gut(); render(); issueList(sug);
     $('[data-k="pstat"]').textContent = T("{0} 件を直しました(「元に戻す」で戻せます)", n);
   };
   for (const a of box.querySelectorAll("[data-go]")) a.onclick = () => jump(issues[+a.dataset.go].start, issues[+a.dataset.go].end);
   for (const b of box.querySelectorAll("[data-ig]")) b.onclick = () => { ignRemember(issues[+b.dataset.ig]); issues.splice(+b.dataset.ig, 1); hlDraw(); issueList(sug); };
   for (const b of box.querySelectorAll("[data-ap]")) b.onclick = () => {
     const x = issues[+b.dataset.ap]; const d = x.fixed.length - (x.end - x.start); snap();
-    const t = M.text.slice(0, x.start) + x.fixed + M.text.slice(x.end); issues.splice(+b.dataset.ap, 1);
-    issues.forEach((y) => { if (y.start >= x.end) { y.start += d; y.end += d; } });
+    let t = M.text.slice(0, x.start) + x.fixed + M.text.slice(x.end);
+    const rest = issues.filter((y) => y !== x);
+    rest.forEach((y) => { if (y.start >= x.end) { y.start += d; y.end += d; } });
+    if (M.word) { issues = []; wd.replace([{ start: x.start, end: x.end, text: x.fixed }]); t = M.text; }
+    issues = rest;
     M.text = t; $('[data-k="src"]').value = t; marksRefresh(); hlDraw(); gut(); render(); issueList(sug);
   };
 }
@@ -1419,9 +1691,11 @@ async function toDataUrl(url) {
 }
 function imgPick() {
   const lp = $('[data-k="logoPick"]');
-  if (lp) lp.innerHTML = `<option value="">(ロゴにする画像を選ぶ)</option><option value="__file">ファイルから選ぶ…</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  if (lp) lp.innerHTML = `<option value="">${esc(T("(ライブラリから選ぶ)"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
   const el = $('[data-k="imgPick"]');
-  el.innerHTML = `<option value="">(挿絵にする画像を選ぶ)</option><option value="__file">ファイルから選ぶ…</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  const mp = $('[data-k="mdImgPick"]');
+  if (mp) mp.innerHTML = `<option value="">${esc(T("(ライブラリから挿入)"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
+  el.innerHTML = `<option value="">${esc(T("(ライブラリから挿入)"))}</option>` + (ctx?.images() || []).map((v) => `<option value="${esc(v)}">${esc(v)}</option>`).join("");
 }
 function placeImage(id) {
   const ta = $('[data-k="src"]'), p = ta.selectionEnd;
@@ -1462,7 +1736,7 @@ const okBg = (c) => (c === "transparent" ? c : okColor(c, "#ffffff"));
 const PLAIN_FONT = { font: "", fontKey: "", useSpecial: false, headFont: "", headFontKey: "", headUseSpecial: false, footFont: "", footFontKey: "", footUseSpecial: false };
 const PLAIN_EDGE = { headSame: true, footSame: true };
 const PDF_FMT = () => (M.fmt.pdfMode !== "text" && M.fmt.pdfStyle !== false ? { ...M.fmt } : M.fmt.pdfMode !== "text" ? { ...M.fmt, ...PLAIN_FONT, ...PLAIN_EDGE, pageBg: "#ffffff", pageFg: "#000000" } : { ...M.fmt, ...PLAIN_EDGE, pageBg: "#ffffff", pageFg: "#000000" });
-const IMG_FMT = () => ({ ...M.fmt, pageBg: M.fmt.pageClear && M.fmt.imgFmt !== "jpg" ? "transparent" : M.fmt.pageBg });
+const IMG_FMT = () => ({ ...M.fmt, bind: 0, pageBg: M.fmt.pageClear && M.fmt.imgFmt !== "jpg" ? "transparent" : M.fmt.pageBg });
 const lum = (h) => { const n = parseInt(String(h).slice(1), 16) || 0; return [n >> 16 & 255, n >> 8 & 255, n & 255].map((v) => { v /= 255; return v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4; }).reduce((a, v, i) => a + v * [0.2126, 0.7152, 0.0722][i], 0); };
 const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05); };
 const PG_PRESETS = { white: ["#ffffff", "#000000"], black: ["#000000", "#ffffff"], sepia: ["#f3e9d2", "#3b2f22"], dark: ["#1e2430", "#e6e9ef"] };
@@ -1477,7 +1751,7 @@ function pgCheck() {
 const outCss = (f) => `${pbgCss(".pg .pgbg")}html,body{margin:0;background:${okBg(f.pageBg)};-webkit-print-color-adjust:exact;print-color-adjust:exact}.pg{background:${okBg(f.pageBg)};color:${okColor(f.pageFg, "#000000")};position:relative;overflow:hidden;page-break-after:always;break-after:page}
 .pg .body{position:absolute;display:flex;gap:2em}.pg.v .body{flex-direction:column}.blk{display:block;flex:none}.pg.v .blk{writing-mode:vertical-rl}
 .ln{white-space:pre;display:block;flex:none}.pg.v .ln{text-orientation:upright}.pg.v .vd{text-orientation:sideways}.hw{display:inline-block;width:1em;text-align:center}ruby{ruby-position:over}ruby rt{font-size:.5em}
-em.sesame{font-style:normal;text-emphasis:filled sesame}.ph{position:absolute;font-size:8pt;color:inherit}.imgp{position:absolute;display:flex;align-items:center;justify-content:center}.imgp img{max-width:100%;max-height:100%}
+:is(b,strong,span:not(.ln)[style*="font-weight: bold"],span:not(.ln)[style*="font-weight:bold"]){-webkit-text-stroke:${bwv(f.bold)} currentColor}[style*="text-align: justify"],[style*="text-align:justify"]{text-justify:inter-character}em.sesame{font-style:normal;text-emphasis:filled sesame}.ph{position:absolute;font-size:8pt;color:inherit}.imgp{position:absolute;display:flex;align-items:center;justify-content:center}.imgp img{max-width:100%;max-height:100%}
 .toc{display:flex;align-items:baseline;gap:.4em}.toc i{flex:1;border-bottom:1px dotted #888}.toc>.tt{min-width:0;overflow:hidden;text-overflow:ellipsis}.pg.v .toc i{border-bottom:0;border-left:1px dotted #888}
 .pg.genko .ln{background-image:repeating-linear-gradient(to right,#c66 0 1px,transparent 1px 1em);outline:1px solid #c66}.pg.genko.v .ln{background-image:repeating-linear-gradient(to bottom,#c66 0 1px,transparent 1px 1em)}`;
 const XML_BAD = /[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g;
@@ -1702,24 +1976,25 @@ async function savePdf(name, lay) {
 async function exportAs(kind) {
   const name = (M.title || "book").replace(/[\\/:*?"<>|]/g, "_");
   if (kind === "txt") return download(name + ".txt", plain(), "text/plain");
-  if (kind === "md") return download(name + ".md", M.text, "text/markdown");
+  if (kind === "md") return M.md ? mdExport(name) : download(name + ".md", M.text, "text/markdown");
   await prepImages();
-  const lay = layout(M.fmt, M);
+  const F0 = { ...M.fmt, bind: 0 }, lay = layout(F0, M);
   const html = `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(M.title)}</title><style>@page{size:${lay.g.pw + (M.fmt.bleed ? 6 : 0)}mm ${lay.g.ph + (M.fmt.bleed ? 6 : 0)}mm;margin:0}
-${outCss(M.fmt)}</style></head><body>${pagesHtml(M.fmt, M, lay, true)}</body></html>`;
+${outCss(M.fmt)}</style></head><body>${pagesHtml(F0, M, lay, true)}</body></html>`;
   if (kind === "html") return download(name + ".html", html, "text/html");
   if (kind === "pdf") {
     try { return await savePdf(name, lay); }
     catch (e) { stat(""); console.warn(e); return msg(`${T("PDF を保存できませんでした")}: ${e.message}`, "error"); }
   }
   if (kind === "img") return saveImages(name, lay);
-  if (kind === "epub") {
-    const paras = M.text.split("\n").filter((l) => !/^\[\[/.test(l)).map((l) => { let m; if ((m = /^(#{1,2})\s*(.*)$/.exec(l))) return { type: "h" + m[1].length, text: m[2] }; if ((m = /^!\[\[img:([^|\]]+)/.exec(l))) return { type: "img", text: `img${m[1]}.jpg` }; return l.trim() ? { type: "p", text: l } : { type: "br", text: "" }; });
-    const images = {}; for (const [k, v] of Object.entries(M.images)) images[`img${k}.jpg`] = v;
-    const r = await api.fetchApi("/cca_story/epub", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: M.title, author: M.author, paras, vertical: M.fmt.vertical, images }) });
+  if (kind === "epub") return saveEpub(name, M.text, M.images, M.fmt.vertical);
+}
+async function saveEpub(name, text, srcs, vertical) {
+    const paras = text.split("\n").filter((l) => !/^\[\[/.test(l)).map((l) => { let m; if ((m = /^(#{1,2})\s*(.*)$/.exec(l))) return { type: "h" + m[1].length, text: m[2] }; if ((m = /^!\[\[img:([^|\]]+)/.exec(l))) return { type: "img", text: `img${m[1]}.jpg` }; return l.trim() ? { type: "p", text: l } : { type: "br", text: "" }; });
+    const images = {}; for (const [k, v] of Object.entries(srcs)) images[`img${k}.jpg`] = v;
+    const r = await api.fetchApi("/cca_story/epub", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: M.title, author: M.author, paras, vertical, images }) });
     if (!r.ok) return msg((await r.json().catch(() => ({}))).error || "EPUB", "error");
     return download(name + ".epub", await r.blob(), "application/epub+zip");
-  }
 }
 
 function bind() {
@@ -1728,11 +2003,22 @@ function bind() {
   on('[data-c="usage"]', () => ctx?.openUsage?.("文章編集"));
   
   $('[data-k="src"]').oninput = () => { snapTyping(); const before = M.text; M.text = $('[data-k="src"]').value; shiftIssues(before, M.text); marks = []; hlDraw(); gut(); later(); cursor(); };
+  // Markdown: 画像をドラッグ&ドロップ・貼り付けで入れる(落とした所に入れる)
+  { const ta = $('[data-k="src"]'), hasImg = (dt) => [...(dt?.items || [])].some((it) => it.kind === "file" && /^image\//.test(it.type));
+    ta.addEventListener("dragover", (e) => { if (M.md && hasImg(e.dataTransfer)) { e.preventDefault(); e.dataTransfer.dropEffect = "copy"; } });
+    ta.addEventListener("drop", (e) => {
+      if (!M.md || !hasImg(e.dataTransfer)) return;
+      e.preventDefault();
+      const cp = document.caretPositionFromPoint?.(e.clientX, e.clientY);
+      if (cp && cp.offsetNode === ta) { ta.focus(); ta.setSelectionRange(cp.offset, cp.offset); }
+      mdAddImages(e.dataTransfer.files).catch((er) => msg(er.message, "error"));
+    });
+    ta.addEventListener("paste", (e) => { if (!M.md || !hasImg(e.clipboardData)) return; e.preventDefault(); mdAddImages(e.clipboardData.files).catch((er) => msg(er.message, "error")); }); }
   $('[data-k="src"]').onfocus = snap;
   $('[data-k="src"]').onscroll = () => { $('[data-k="hl"]').scrollTop = $('[data-k="src"]').scrollTop; $('[data-k="hl"]').scrollLeft = $('[data-k="src"]').scrollLeft; $('[data-k="gut"]').scrollTop = $('[data-k="src"]').scrollTop; };
   for (const e of ["keyup", "click"]) $('[data-k="src"]').addEventListener(e, cursor);
   $('[data-k="gutter"]').onchange = gut;
-  let hlW = 0; new ResizeObserver(() => { const w = $('[data-k="hl"]').clientWidth; if (w !== hlW) { hlW = w; hlDraw(); } }).observe($('[data-k="hl"]'));
+  let hlW = 0; new ResizeObserver(() => { const w = $('[data-k="hl"]').clientWidth; if (w !== hlW) { hlW = w; hlDraw(); gut(); } }).observe($('[data-k="hl"]'));
   const pv = $('[data-k="pv"]');
   const pvSync = (p) => {
     snapTyping();
@@ -1748,6 +2034,7 @@ function bind() {
   $('[data-k="pvedit"]').checked = !!SRV.prefs.pve;
   $('[data-k="pvedit"]').onchange = pve;
   on('[data-c="relayout"]', () => render());
+  $('[data-k="emode"]').onchange = (e) => { switchMode(e.target.value).catch((er) => msg(er.message, "error")); };
   on('[data-c="pundo"]', doUndo);
   on('[data-c="predo"]', doRedo);
   fontApi.onChange(() => { if (ui) { fToUi(); later(); } });
@@ -1789,7 +2076,7 @@ function bind() {
   on('[data-c="free-img"]', () => newFreeImg().catch((e) => msg(e.message, "error")));
   on('[data-c="ms-latest"]', () => latestFromFile().catch((e) => msg(e.message, "error")));
   on('[data-t]', (b) => { if (b.dataset.t === "ill") { imgPanel(true); freePanel(true); } for (const x of $$('[data-t]')) x.classList.toggle('on', x === b); for (const el of $$('[data-tab]')) el.hidden = el.dataset.tab !== b.dataset.t; });
-  $('[data-k="wrapoff"]').onchange = (e) => { for (const el of [$('[data-k="src"]'), $('[data-k="hl"]')]) el.style.whiteSpace = e.target.checked ? "pre" : "pre-wrap"; };
+  $('[data-k="wrapoff"]').onchange = (e) => { for (const el of [$('[data-k="src"]'), $('[data-k="hl"]')]) el.style.whiteSpace = e.target.checked ? "pre" : "pre-wrap"; gut(); };
   for (const k of ["title", "author"]) $(`[data-k="${k}"]`).oninput = (e) => { M[k] = e.target.value; if (k === "author") prefSet("author", e.target.value); if (k === "title" && M.colo?.title === undefined) { const ct = $('[data-co="title"]'); if (ct) ct.value = M.title; } later(); };
   for (const el of $$("[data-f]")) el.oninput = el.onchange = () => { const k = el.dataset.f, prev = M.fmt[k]; M.fmt[k] = el.type === "checkbox" ? el.checked : el.type === "number" || k === "cols" ? +el.value : el.value; if (EDGE_CUSTOM[k] && el.value === "custom" && PRESET_PCT[prev] != null) M.fmt[EDGE_CUSTOM[k]] = PRESET_PCT[prev]; if (k === "headColor" || k === "footColor") { const g = k.slice(0, 4); M.fmt[g + "Same"] = false; $(`[data-f="${g}Same"]`).checked = false; }
     if (["auto", "useSpecial", "cols", "head", "headV", "headH", "headSame", "headUseSpecial", "foot", "footV", "footH", "footSame", "footUseSpecial"].includes(k)) fToUi(); if (k === "pageBg" || k === "pageFg" || k === "pageClear" || k === "imgFmt" || k === "pdfMode") pgCheck(); fmtRemember(); later(); };
@@ -1801,6 +2088,7 @@ function bind() {
   on('[data-c="redo"]', doRedo);
   on("[data-i]", (b) => {
     const k = b.dataset.i;
+    if (MD_INS[k]) { const [how, a, z] = MD_INS[k]; if (how === "wrap") wrapSel(a, z); else insLine(T(a)); return; }
     if (k === "ruby") wrapSel("｜", "《るび》"); else if (k === "sesame") wrapSel("《《", "》》");
     else if (k === "big") styleSel("大"); else if (k === "small") styleSel("小");
     else if (k === "bold") styleSel("太"); else if (k === "italic") styleSel("斜"); else if (k === "under") styleSel("下"); else if (k === "strike") styleSel("消");
@@ -1809,12 +2097,24 @@ function bind() {
     else if (k === "toc") insToc();
     else if (k === "img") { const v = $('[data-k="imgPick"]').value; if (!v) return msg(T("画像を選んでください"), "error"); if (v === "__file") $('[data-k="imgFile"]').click(); else toDataUrl(ctx.imageUrl(v)).then(insertImage).catch((e) => msg(e.message, "error")); }
   });
+  for (const b of $$("[data-up]")) b.onclick = () => $(`[data-k="${b.dataset.up}"]`).click();
+  // Markdown の画像: アップロード・ライブラリから選ぶと、文章に入れて ![名前](フォルダ/ファイル名) をカーソルの所に入れる
+  $('[data-k="mdImgFile"]').onchange = (e) => { const fs = [...(e.target.files || [])]; e.target.value = ""; mdAddImages(fs).catch((er) => msg(er.message, "error")); };
+  $('[data-k="mdImgPick"]').onchange = async (e) => {
+    const v = e.target.value; e.target.value = "";
+    if (!v) return;
+    try {
+      const b = await (await fetch(ctx.imageUrl(v))).blob();
+      const name = String(v).replace(/\s*\[(input|output|temp)\]$/, "").split("/").pop() || "image.png";
+      await mdAddImages([new File([b], name, { type: b.type || "image/png" })]);
+    } catch (er) { msg(er.message, "error"); }
+  };
   $('[data-k="imgFile"]').onchange = (e) => { const f = e.target.files[0]; if (!f) return; const r = new FileReader(); r.onload = () => insertImage(r.result); r.readAsDataURL(f); };
   $('[data-k="find"]').oninput = () => findGo(1, true);
   $('[data-k="find"]').onfocus = () => { if (!$('[data-k="find"]').value) findPos = $('[data-k="src"]').selectionStart; };
   on('[data-c="f-next"]', () => findGo(1)); on('[data-c="f-prev"]', () => findGo(-1));
-  on('[data-c="f-one"]', () => { const ta = $('[data-k="src"]'), q = $('[data-k="find"]').value; if (q && M.text.slice(ta.selectionStart, ta.selectionEnd) === q) { const s = ta.selectionStart, r = $('[data-k="repl"]').value; setText(M.text.slice(0, s) + r + M.text.slice(ta.selectionEnd)); ta.setSelectionRange(s + r.length, s + r.length); findPos = s + r.length; } findGo(1); });
-  on('[data-c="f-all"]', () => { const q = $('[data-k="find"]').value; if (q) { setText(M.text.split(q).join($('[data-k="repl"]').value)); marks = []; hlDraw(); } });
+  on('[data-c="f-one"]', () => { const ta = $('[data-k="src"]'), q = $('[data-k="find"]').value; if (M.word) { const [s, e] = wd.selection(), r = $('[data-k="repl"]').value; if (q && M.text.slice(s, e) === q) { wd.replace([{ start: s, end: e, text: r }]); wd.select(s + r.length, s + r.length, true); findPos = s + r.length; } findGo(1); return; } if (q && M.text.slice(ta.selectionStart, ta.selectionEnd) === q) { const s = ta.selectionStart, r = $('[data-k="repl"]').value; setText(M.text.slice(0, s) + r + M.text.slice(ta.selectionEnd)); ta.setSelectionRange(s + r.length, s + r.length); findPos = s + r.length; } findGo(1); });
+  on('[data-c="f-all"]', () => { const q = $('[data-k="find"]').value; if (q && M.word) { const r = $('[data-k="repl"]').value; wd.replace(findAll().map((s) => ({ start: s, end: s + q.length, text: r }))); marks = []; hlDraw(); } else if (q) { setText(M.text.split(q).join($('[data-k="repl"]').value)); marks = []; hlDraw(); } });
   on('[data-c="proof"]', proof);
   on('[data-c="pignclear"]', async () => {
     if (!SRV.ignored.length) return;
@@ -1832,11 +2132,193 @@ function bind() {
   on('[data-c="hist"]', histList);
   on('[data-c="file"]', () => $('[data-k="fileIn"]').click());
   $('[data-k="fileIn"]').onchange = async (e) => {
-    const f = e.target.files[0]; if (!f) return; const fd = new FormData(); fd.append("file", f);
-    try { const r = await api.fetchApi("/cca_story/import", { method: "POST", body: fd }); const j = await r.json(); if (!j.ok) throw new Error(j.error); snap(); M.text = j.text; if (!M.title || M.title === "無題の原稿") M.title = f.name.replace(/\.[^.]+$/, ""); mToUi(); } catch (er) { msg(er.message, "error"); }
+    let f = e.target.files[0]; if (!f) return;
+    if (M.word) { try { await wordImport(f); } catch (er) { msg(er.message, "error"); } e.target.value = ""; return; }
+    try { if (/\.doc$/i.test(f.name)) f = new File([await office(f, "in.doc", "docx")], f.name + "x"); const fd = new FormData(); fd.append("file", f); const r = await api.fetchApi("/cca_story/import", { method: "POST", body: fd }); const j = await r.json(); if (!j.ok) throw new Error(j.error); snap(); M.text = j.text; if (!M.title || M.title === "無題の原稿") M.title = f.name.replace(/\.[^.]+$/, ""); mToUi(); } catch (er) { msg(er.message, "error"); }
     e.target.value = "";
   };
 }
+// ---------------------------------------------------------------- Word mode: a rich text page (images, tables, markers, comments) saved as HTML
+let wd = null, hasOffice = false;
+const wordFamily = () => fontStack({ font: M.wf.font });
+function wordSync() {
+  const d = wd.get();
+  M.html = d.html; M.comments = d.comments; M.text = wd.text();
+  $('[data-k="src"]').value = M.text;
+}
+function wordChanged() {
+  const before = M.text;
+  wordSync();
+  shiftIssues(before, M.text); marksRefresh(); later();
+}
+function wordUi() {
+  bwApply();
+  for (const el of $$("[data-wf]")) { const v = M.wf[el.dataset.wf]; if (el.type === "checkbox") el.checked = !!v; else el.value = v ?? ""; }
+  const f = $('[data-wf="font"]');
+  f.innerHTML = NORMAL_FONTS.map(([v, l]) => `<option value="${esc(v)}">${esc(T(l))}</option>`).join("") + (M.wf.font && !NORMAL_FONTS.some((x) => x[0] === M.wf.font) ? `<option value="${esc(M.wf.font)}">${esc(M.wf.font)}</option>` : "");
+  f.value = M.wf.font || "";
+}
+function wordRender() {
+  ui.classList.add("word"); ui.classList.remove("md");
+  $('.main').classList.remove("pve"); if (rBar) rBar.hidden = true;
+  layoutPages = [];
+  wd.apply(M.wf, wordFamily());
+  const on = $('[data-t].on'); if (on && ["cover", "ill"].includes(on.dataset.t)) $('[data-t="edit"]')?.click();
+  $('[data-k="count"]').textContent = T("{0} 字", [...M.text.replace(/\n/g, "")].length);
+  nav(); wd.highlight(issues, marks);
+}
+async function switchMode(to) {
+  const from = M.word ? "word" : M.md ? "md" : "";
+  if (from === to) return;
+  // 文章モードと原稿・Markdown は書ける書式が違うので、行き来すると崩れることがある(改ページ・フリーページ・画像のページは保つ)
+  if ((from === "word" || to === "word") && !(await askYesNo(T("文章モードと原稿・Markdown では使える書式が違うため、切り替えると、文字の飾り・表・マーカー・コメントなどが崩れることがあります。改ページ・フリーページ・画像のページは保ちます。切り替えますか?"), { T }))) { $('[data-k="emode"]').value = from; return; }
+  if (from === "word") {
+    wordSync();
+    const md = to === "md";
+    if (M.alt && M.alt.html === M.html && M.alt.md === md) { M.text = M.alt.text; M.images = M.alt.images; }
+    else { const n = toNotation(M.html, md); M.text = n.text; M.images = n.images; }
+    if (md) M.text = mdFileImages(M.text);
+    M.alt = { text: M.text, images: M.images, html: M.html, md };
+  } else if (to === "word") {
+    if (!M.alt || M.alt.text !== M.text) {
+      if (M.alt && !(await askYesNo(T("内容が変わっているため、今の本文から文章を作り直します。前の文章モードの書式・マーカー・コメントはなくなります。よろしいですか?"), { T }))) { $('[data-k="emode"]').value = from; return; }
+      M.html = M.md ? cleanHtml(mdToHtml(M.text)) : fromText(M.text, M.images, M.free);
+      M.comments = {};
+      M.alt = { text: M.text, images: M.images, html: M.html, md: !!M.md };
+    }
+  }
+  M.word = to === "word"; M.md = to === "md"; undo = []; redo = []; issues = []; marks = [];
+  mToUi();
+}
+const wordDocx = async () => {
+  wordSync();
+  const parts = await docxParts({ html: M.html, comments: M.comments, wf: M.wf, title: M.title, author: M.author, defaultFont: "Yu Mincho" });
+  return new Blob([zipStore(parts)], { type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document" });
+};
+const wordRules = () => `p,h1,h2,h3,blockquote,pre{margin:0;white-space:pre-wrap}blockquote{margin-inline-start:2em}table{border-collapse:collapse;inline-size:100%}td,th{border:1px solid #000;padding:2px 6px;vertical-align:top}img{max-width:100%;height:auto}em.sesame{font-style:normal;text-emphasis:filled sesame}hr.pb{break-after:page;border:0;margin:0}mark{background:transparent}h1{font-size:160%;font-weight:700}h2{font-size:135%;font-weight:700}h3{font-size:115%;font-weight:700}ul,ol{margin:0;padding-inline-start:2em}a{color:#0563c1;text-decoration:underline}th{background:#e7e6e6;font-weight:700}td,th{background:#fff}[data-cid]{background:transparent}:is(b,strong,span[style*="font-weight: bold"],span[style*="font-weight:bold"],span[style*="font-weight: 600"],span[style*="font-weight: 700"],span[style*="font-weight: 800"],span[style*="font-weight: 900"]){font-weight:700;-webkit-text-stroke:${bwv(M.wf.bold)} currentColor}[style*="text-align: justify"],[style*="text-align:justify"]{text-justify:inter-character}${Object.entries(HL).map(([k, v]) => `mark[data-hl="${k}"]{background:${v}}`).join("")}`;
+const wordPage = () => {
+  const [pw, ph] = pageMm(M.wf), f = M.wf;
+  const css = `@page{size:${pw}mm ${ph}mm;margin:${f.mt}mm ${f.mr}mm ${f.mb}mm ${f.ml}mm}body{margin:0;font-family:${wordFamily()};font-size:${f.size}pt;line-height:${f.pitch};${f.vertical ? "writing-mode:vertical-rl;" : ""}${f.cols > 1 ? `column-count:${f.cols};` : ""}-webkit-print-color-adjust:exact;print-color-adjust:exact}${wordRules()}`;
+  return `<!doctype html><html lang="ja"><head><meta charset="utf-8"><title>${esc(M.title)}</title><style>${css}</style></head><body>${M.html}</body></html>`;
+};
+const mmpx = (mm) => mm * 96 / 25.4;
+async function wordCanvases(dpi, each, gut) {
+  const f = M.wf, [pw, ph] = pageMm(f), k = dpi / 96, vert = !!f.vertical, cols = vert ? 1 : Math.max(1, +f.cols || 1);
+  const W = mmpx(pw), H = mmpx(ph), cw = W - mmpx(+f.ml + +f.mr + (gut ? +f.bind || 0 : 0)), ch = H - mmpx(+f.mt + +f.mb), gap = cols > 1 ? mmpx(8) : 0;
+  const css = wordRules() + (vert ? "hr.pb{display:none}" : "hr.pb{break-after:column;height:0;border:0;margin:0}");
+  const base = `font-family:${wordFamily()};font-size:${f.size}pt;line-height:${f.pitch};text-align:left;overflow-wrap:anywhere;color:#000;`
+    + (vert ? "writing-mode:vertical-rl;" : `column-count:${cols};column-gap:${gap}px;column-fill:auto;`);
+  const area = document.createElement("div");
+  area.style.cssText = `position:absolute;top:0;width:${cw}px;height:${ch}px;${base}`;
+  area.innerHTML = M.html;
+  for (const im of area.querySelectorAll("img")) { try { im.setAttribute("src", await dataUrlOf(im.getAttribute("src"))); } catch { } }
+  const host = document.createElement("div");
+  host.style.cssText = `position:fixed;left:-30000px;top:0;width:${cw}px;height:${ch}px;visibility:hidden;pointer-events:none`;
+  const style = document.createElement("style"); style.textContent = css;
+  host.append(style, area); document.body.appendChild(host);
+  try {
+    await document.fonts.ready;
+    let n, step;
+    if (vert) {
+      const pitch = Math.max(1, f.size * 96 / 72 * f.pitch); step = Math.max(pitch, Math.floor(cw / pitch) * pitch);
+      const r = area.getBoundingClientRect(); let used = 0;
+      for (const c of area.querySelectorAll("*")) used = Math.max(used, r.right - c.getBoundingClientRect().left);
+      n = Math.max(1, Math.ceil((used - 1) / step));
+    } else { step = cw + gap; n = Math.max(1, Math.ceil((area.scrollWidth + gap - 1) / step)); }
+    n = Math.min(n, 800);
+    const hd = String(f.header || "").trim(), foot = "font-size:9pt;color:#000;position:absolute;left:0;right:0;text-align:center;";
+    for (let i = 0; i < n; i++) {
+      each?.(i + 1, n);
+      const pg = document.createElement("div");
+      pg.style.cssText = `position:relative;width:${W}px;height:${H}px;background:#fff;overflow:hidden`;
+      const clip = document.createElement("div");
+      clip.style.cssText = `position:absolute;left:${mmpx(+f.ml + (gut ? bindShift(f, i) : 0))}px;top:${mmpx(+f.mt)}px;width:${cw}px;height:${ch}px;overflow:hidden`;
+      const inner = area.cloneNode(true);
+      inner.style.left = (vert ? i * step : -i * step) + "px";
+      clip.appendChild(inner); pg.appendChild(clip);
+      if (hd) { const h = document.createElement("div"); h.style.cssText = foot + `top:${mmpx(+f.mt) / 2 - 8}px;font-family:${wordFamily()}`; h.textContent = hd; pg.appendChild(h); }
+      if (f.pageNo) { const h = document.createElement("div"); h.style.cssText = foot + `bottom:${mmpx(+f.mb) / 2 - 8}px;font-family:${wordFamily()}`; h.textContent = String(i + 1); pg.appendChild(h); }
+      const cv = document.createElement("canvas"); cv.width = Math.round(W * k); cv.height = Math.round(H * k);
+      const g = cv.getContext("2d"); g.fillStyle = "#fff"; g.fillRect(0, 0, cv.width, cv.height);
+      g.drawImage(await loadSvgImage(pageSvgUrl(pg, css, W, H)), 0, 0, cv.width, cv.height);
+      await each?.(i + 1, n, cv);
+      cv.width = cv.height = 0;
+    }
+  } finally { host.remove(); }
+}
+async function wordRaster(name, kind) {
+  const dpi = +M.fmt.imgDpi || 300;
+  if (kind === "pdf") {
+    const { canvasFlate, pdfFromPages } = await import("./cca_pdf.js");
+    const [pw, ph] = pageMm(M.wf), pages = [];
+    await wordCanvases(dpi, async (n, all, cv) => { wstat(T("ページを絵にしています({0}/{1})", n, all)); if (cv) pages.push({ ...(await canvasFlate(cv)), wmm: pw, hmm: ph }); }, true);
+    wstat(T("PDF をまとめています…"));
+    download(name + ".pdf", await pdfFromPages(pages, { title: M.title, author: M.author }), "application/pdf");
+    wstat(T("PDF を保存しました({0} ページ)", pages.length));
+    return;
+  }
+  const fmt = ["png", "jpg", "webp"].includes(M.fmt.imgFmt) ? M.fmt.imgFmt : "png", mime = fmt === "jpg" ? "image/jpeg" : `image/${fmt}`, files = [];
+  await wordCanvases(dpi, async (n, all, cv) => {
+    wstat(T("ページを絵にしています({0}/{1})", n, all));
+    if (!cv) return;
+    const blob = await new Promise((res) => cv.toBlob(res, mime, 0.92));
+    if (!blob) throw new Error(T("この形式で保存できませんでした"));
+    files.push({ name: `${name}_${String(n).padStart(3, "0")}.${fmt}`, data: new Uint8Array(await blob.arrayBuffer()) });
+  });
+  if (files.length === 1) download(files[0].name, files[0].data, mime);
+  else download(`${name}_${fmt}.zip`, zipStore(files), "application/zip");
+}
+const wstat = (t) => { const el = $('[data-k="wstat"]'); if (el) el.textContent = t || ""; };
+async function wordExport(kind) {
+  wordSync();
+  const name = (M.title || "book").replace(/[\\/:*?"<>|]/g, "_");
+  wstat(T("書き出しています…"));
+  try {
+    if (kind === "docx") download(name + ".docx", await wordDocx(), "application/vnd.openxmlformats-officedocument.wordprocessingml.document");
+    else if (kind === "doc") download(name + ".doc", await office(await wordDocx(), "in.docx", "doc"), "application/msword");
+    else if (kind === "pdf") await wordRaster(name, "pdf");
+    else if (kind === "pdftext") download(name + ".pdf", await office(await wordDocx(), "in.docx", "pdf"), "application/pdf");
+    else if (kind === "img") await wordRaster(name, "img");
+    else if (kind === "txt") download(name + ".txt", M.text.replace(/^#{1,2} /gm, ""), "text/plain");
+    else if (kind === "md") download(name + ".md", toNotation(M.html, true).text, "text/markdown");
+    else if (kind === "html") download(name + ".html", wordPage(), "text/html");
+    else if (kind === "epub") { const n = toNotation(M.html, false); await saveEpub(name, n.text, n.images, M.wf.vertical); }
+  } finally { wstat(""); }
+}
+async function wordImport(file) {
+  const ext = file.name.split(".").pop().toLowerCase();
+  let got = null;
+  if (ext === "docx" || ext === "doc") got = await readDocx(await (ext === "doc" ? await office(file, "in.doc", "docx") : file).arrayBuffer());
+  else {
+    const fd = new FormData(); fd.append("file", file);
+    const j = await (await api.fetchApi("/cca_story/import", { method: "POST", body: fd })).json();
+    if (!j.ok) throw new Error(j.error);
+    got = { html: ext === "md" || ext === "markdown" ? cleanHtml(mdToHtml(j.text)) : fromText(j.text), comments: {}, wf: M.wf };
+  }
+  if (M.text.trim() && !(await askYesNo(T("今の内容を、読み込んだ内容に置き換えます。よろしいですか?"), { T }))) return;
+  await histSave(true);
+  M.html = got.html; M.comments = got.comments; M.wf = got.wf; M.alt = null; M.text = plainText(got.html);
+  if (!M.title || M.title === "無題の原稿") M.title = file.name.replace(/\.[^.]+$/, "");
+  issues = []; marks = [];
+  mToUi(); histNew();
+}
+function wordBind() {
+  for (const b of $$("[data-mdef]")) b.onclick = () => {
+    const a = b.dataset.mdef;
+    for (const [k, v] of Object.entries(defMargins((a === "wf" ? M.wf : M.fmt).page))) { const el = $(`[data-${a}="${k}"]`); el.value = v; el.dispatchEvent(new Event("input")); }
+  };
+  for (const el of $$("[data-wf]")) el.oninput = el.onchange = () => {
+    const k = el.dataset.wf;
+    if (el.type === "checkbox") M.wf[k] = el.checked;
+    else if (el.type === "number") { const v = +el.value; if (el.value === "" || !(v >= +el.min)) return; M.wf[k] = v; }
+    else M.wf[k] = k === "cols" ? +el.value : el.value;
+    later();
+  };
+  for (const b of $$("[data-wx]")) b.onclick = () => wordExport(b.dataset.wx).catch((e) => msg(e.message, "error"));
+  for (const el of $$("[data-office]")) el.style.display = "none";
+  get("/cca_story/office_info").then((j) => { hasOffice = !!j.available; if (hasOffice) for (const el of $$("[data-office]")) el.style.display = ""; }).catch(() => { hasOffice = false; });
+}
+
 function aiUi() {
   const n = $('[data-k="ainote"]'); if (!n) return;
   const main = $('[data-l="choice"]'), mir = $('[data-k="mchoice"]');
@@ -1897,7 +2379,7 @@ const shelfHost = {
 
 
 const hist = { sid: "", sig: "", timer: null, q: Promise.resolve() };
-const histHas = () => !!(M.text || "").trim() || !!M.cover?.img || Object.keys(M.images || {}).length > 0;
+const histHas = () => !!(M.text || "").trim() || (M.word && /<(img|table)/.test(M.html || "")) || !!M.cover?.img || Object.keys(M.images || {}).length > 0;
 const histSnap = () => JSON.stringify(M);
 function histNew() { hist.sid = newSid(); hist.sig = histSnap(); }
 const histNote = (m, k, el) => (ctx?.notify ? ctx.notify(m, k, el, { toast: true }) : askNotice(m, { T }));
@@ -1964,12 +2446,14 @@ export async function openManuscript(c, imp) {
   if (ui?.classList.contains("open") && imp && imp.text != null) await histSave(true);
   if (!SRV.loaded) { await loadSrv(); if (!M.text) M = blank(); }
   if (!ui) build();
+  // the page tells the editor when its image library changed (an image was uploaded or saved): fill the image lists again
+  if (!ui.dataset.libHook) { ui.dataset.libHook = "1"; ui.addEventListener("cca-images-changed", () => { cvUi(); pbUi(); imgPick(); wd?.refreshPick?.(); }); }
   if (!shelfApi) shelfApi = mountShelf(ui.querySelector('[data-tab="shelf"]'), shelfHost);
   ui.classList.add("open");
   if (imp && imp.text != null) {
     snapshotIf(); M = { ...blank(), title: imp.title || "", text: imp.text, toc: TOC_MARK.test(imp.text) ? { on: true, pos: "custom" } : defToc() }; pid = "";
     const cs = shelfCurrent();
-    if (cs.sid && cs.wid) { try { const w = (await get(`/cca_shelf/work?sid=${encodeURIComponent(cs.sid)}&id=${encodeURIComponent(cs.wid)}`)).work; if (w.manuscript) M = { ...withDefaults(w.manuscript), title: imp.title || w.title, text: imp.text }; } catch { } }
+    if (cs.sid && cs.wid) { try { const w = (await get(`/cca_shelf/work?sid=${encodeURIComponent(cs.sid)}&id=${encodeURIComponent(cs.wid)}`)).work; if (w.manuscript) { M = { ...withDefaults(w.manuscript), title: imp.title || w.title, text: imp.text }; if (w.manuscript.text !== imp.text) { M.html = ""; M.comments = {}; M.alt = null; } } } catch { } }
   }
   await llmLoadInfo(ui); tlUi(); aiUi();
   ui.addEventListener("input", (e) => { if (e.target?.dataset?.l !== undefined) setTimeout(aiUi, 0); }, true);

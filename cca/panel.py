@@ -16,6 +16,7 @@ import nodes as comfy_nodes
 
 from .i18n import tr
 from .prefix import expand_prefix
+from .refer import USES as REFER_USES
 from .specs import (
     ALL_WIDGETS, IMAGE_WIDGETS, LABELS, MODEL_TYPES, NONE, ROUTE_COUNT, TASKS_ALL, TYPE_INFO,
     VRAM_AUTO, VRAM_BALANCED, VRAM_FAST, VRAM_FULL, VRAM_LOW, VRAM_MODES,
@@ -228,6 +229,10 @@ NODE_INSTALL_HELP = {
         'Unlimited-SVG を使うには追加ノード「ComfyUI-UnlimitedSVG」(作者 Nynxz)が必要です。\nComfyUI Manager の「Custom Nodes Manager」で ComfyUI-UnlimitedSVG を検索してインストールし、ComfyUI を再起動してください。モデル unlimited_svg_bf16.safetensors は models/text_encoders に入れます。'),
     "Trellis2Conditioning": (
         "TRELLIS.2 は ComfyUI 本体のノードを使います。ComfyUI を新しい版に更新してください。"),
+    "IrodoriTTSGenerate": (
+        "Irodori-TTS を使うには、必要な部品を入れる必要があります。\n"
+        "モデル種別の下の「入れ方を見る」のコマンドを実行し、ComfyUI を再起動してください。"
+        "モデルは初めて使うときに自動でダウンロードされます。"),
     "AILab_Qwen3TTSCustomVoice": (
         "Qwen3-TTS を使うには追加ノード「ComfyUI-QwenTTS」(作者 1038lab)が必要です。\n"
         "ComfyUI Manager の「Custom Nodes Manager」で ComfyUI-QwenTTS を検索してインストールし、ComfyUI を再起動してください。"
@@ -1362,11 +1367,12 @@ class CCAGenPrompt(_Part):
     def INPUT_TYPES(cls):
         t = super().INPUT_TYPES()
         t["optional"] = {"positive_text": ("STRING", {}), "layout_boxes": ("STRING", {}),
-                         "wildcard_template": ("STRING", {}), "negw_settings": ("STRING", {}), "regional_settings": ("STRING", {})}
+                         "wildcard_template": ("STRING", {}), "negw_settings": ("STRING", {}), "regional_settings": ("STRING", {}),
+                         "refer_settings": ("STRING", {})}
         return t
 
     def run(self, positive, negative, positive_text=None, layout_boxes=None, wildcard_template=None, negw_settings=None,
-            regional_settings=None):
+            regional_settings=None, refer_settings=None):
         return (positive, negative)
 
 
@@ -1551,6 +1557,21 @@ class CCAGeneratorPanel:
                 "prism_bridge_unet": (c["unets"], {"default": NONE}),
                 "gpu_gb": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 192.0, "step": 0.5}),
                 "cpu_gb": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 512.0, "step": 1.0}),
+                "refer_enable": ("BOOLEAN", {"default": False}),
+                "refer_image": (c["images"], {"default": NONE}),
+                "refer_use": (list(REFER_USES), {"default": REFER_USES[0]}),
+                "refer_subject": ("STRING", {"default": "", "multiline": False}),
+                "refer_strength": ("FLOAT", {"default": 0.8, "min": 0.0, "max": 2.0, "step": 0.05}),
+                "refer_image_2": (c["images"], {"default": NONE}),
+                "refer_use_2": (list(REFER_USES), {"default": REFER_USES[4]}),
+                "refer_subject_2": ("STRING", {"default": "", "multiline": False}),
+                "refer_image_3": (c["images"], {"default": NONE}),
+                "refer_use_3": (list(REFER_USES), {"default": REFER_USES[4]}),
+                "refer_subject_3": ("STRING", {"default": "", "multiline": False}),
+                "refer_pose": (c["images"], {"default": NONE}),
+                "refer_pose_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
+                "refer_file": ("STRING", {"default": "", "multiline": False}),
+                "refer_pose_file": ("STRING", {"default": "", "multiline": False}),
             }
         }
 
@@ -1742,7 +1763,7 @@ class CCAGeneratorRoutes:
         r = int(route)
         if isinstance(prompt, dict) and unique_id is not None and not _route_used(prompt, str(unique_id), r):
             raise ValueError(tr("このワークフローには、選んだ種別の処理(ルート {route})がありません。前の版で保存したワークフローです。"
-                                "同梱の cca_generator_workflow.json を開き直してください(パネルの設定・プリセットはそのまま残ります)。", route=r))
+                                "同梱の cca_generator_workflow_jp.json を開き直してください(パネルの設定・プリセットはそのまま残ります)。", route=r))
         return tuple(i == r for i in range(ROUTE_COUNT))
 
 

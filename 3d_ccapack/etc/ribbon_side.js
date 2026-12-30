@@ -1,0 +1,1 @@
+export default ({ onHead, ribbonBow, vrmBoneCut }) => ["ribbon_side", "head", "横のリボン", "head", "#d9475f", (k, d, m, a) => (a?.az != null ? onHead(k, d, ribbonBow(k, m, d.hb * 0.2, 0.6), a.az, a.el ?? 35, 1.15) : null) || vrmBoneCut(k, d, a?.c || null, "vrm/shibu.vrm", { mat: /Hair_00_HAIR_0[2-9]/, side: true }) || onHead(k, d, ribbonBow(k, m, d.hb * 0.22, 0.6), 75, 35)];

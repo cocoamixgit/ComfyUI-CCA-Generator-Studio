@@ -1,0 +1,1 @@
+export default ({ ownPartCut, vrmCatEars, catEarsPlain }) => ["catears", "head", "猫耳", "head", "#3b2a24", (k, d, m, a) => ownPartCut(k, d, /cat[_ ]?(hair|ear)/i) || vrmCatEars(k, d, a) || catEarsPlain(k, d, m)];

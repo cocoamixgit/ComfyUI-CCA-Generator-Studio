@@ -1,0 +1,2 @@
+export default () => ["idcard", "neck", "IDカード", "chest", "#3a6fd8", (k, d, m) => k.G(k.Tube([[-d.neR * 1.2, d.chest * 1.02, -0.01], [-d.chW * 0.3, d.chest * 0.65, d.chD * 0.9], [0, d.chest * 0.35, d.chD * 1.05]], 0.004, m), k.Tube([[d.neR * 1.2, d.chest * 1.02, -0.01], [d.chW * 0.3, d.chest * 0.65, d.chD * 0.9], [0, d.chest * 0.35, d.chD * 1.05]], 0.004, m),
+    k.B(d.u * 0.25, d.u * 0.35, 0.003, k.M("#f4f4f4", "カード"), 0, d.chest * 0.18, d.chD * 1.08), k.B(d.u * 0.08, d.u * 0.1, 0.004, k.M("#9aa6b8", "写真"), -d.u * 0.06, d.chest * 0.22, d.chD * 1.085))];

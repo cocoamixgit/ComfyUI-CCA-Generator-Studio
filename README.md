@@ -351,7 +351,7 @@ This node does not bundle any models. If you don't have models yet, CCA Generato
 
 ## Usage
 
-1. **Open the workflow** — Open the CCA Generator workflow from ComfyUI's template browser (Workflow → Browse Workflow Templates), or drag `example_workflows/cca_generator_workflow.json` (Japanese) or `example_workflows/cca_generator_workflow_en.json` (English) onto the canvas.
+1. **Open the workflow** — Open the CCA Generator workflow from ComfyUI's template browser (Workflow → Browse Workflow Templates), or drag `example_workflows/cca_generator_workflow_jp.json` (Japanese) or `example_workflows/cca_generator_workflow_en.json` (English) onto the canvas.
 2. **Choose a model** — Pick a model type (e.g. MOSS, LTX-2.5) from the model dropdown. Use the model folder settings to point to where your models are stored.
 3. **Choose a task** — Text-to-image, image-to-image, text-to-video, or image-to-video.
 4. **Enter a prompt** — Pick a preset or type your own. For video, you can also add audio or dialogue lines.

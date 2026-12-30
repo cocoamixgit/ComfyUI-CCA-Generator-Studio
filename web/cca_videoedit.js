@@ -2,17 +2,19 @@ import "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm, prompt } from "./cca_i18n.js";
 import { setFontPreview } from "./cca_theme.js";
+import { easeF, EASES, easeDef, MOTION_IN, PER_CHAR, CLIP_TYPES, MOTION_DIR, DIR_VEC, LOOPS, pcOn, pcLoop, trList, loopList, transFields, loopFields, fxValue, hash01, randRank, transAt, slidePos, applyMotion, charFx, applyLoop, loopMark, loopIo, clipCss } from "./cca_vmotion.js";
 import { blendOf, blendOptions, viewBg, setViewBg, attachDroppers, pickColor, selectKey } from "./cca_text.js";
 import { isPdf, pdfToImages, pdfKey, PDF_ACCEPT } from "./cca_pdf.js";
 import { adjOn, adjSig, adjustCanvas, adjStats, adjPanelHtml, adjPanelCss, bindAdjPanel, lerpAdj, syncAdjPanel, syncAdjAll, adjActive, selSig, selOn, keepOutsideSel, flattenPath } from "./cca_adjust.js";
 import { openWatermark, watermarkKey } from "./cca_watermark.js";
+import { VoiceStream } from "./cca_voice.js";
 import { hoverPreview, hidePreview } from "./cca_hoverpv.js";
 import { frameHlHtml, frameHlCss, bindFrameHl, frameHlPad } from "./cca_framehl.js";
 import { rulesHtml, setRule, addRule, SHAPES, SHAPE_KEYS, MASK_DEF, applyShapeMask, PATTERNS, PAT_KEYS, patSizeSpace, patFromSizeSpace, outlineCanvas, outlineSides, innerOutlineCanvas, shapeMaskCanvas, decodePath, tracePath, toggleCurvePoint, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js";
 import { saveEntry, openHistory, historyKey, makeThumb, newSid, fmtTime, HIST_EVERY } from "./cca_history.js";
 import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss } from "./cca_sections.js";
 import { sectionCss, wrapLines, bboxHtml, bboxCss, bboxDrag, textSectionsHtml, STYLE_RESET, clipboard, pickText, isField, isTextField, textLayout, drawTextAt, textItems,
-  snapLines, snapMove, snapResize, showSnapGuides, enhanceNotes } from "./cca_text.js";
+  holdShift, snapLines, snapMove, snapResize, showSnapGuides, enhanceNotes } from "./cca_text.js";
 
 const MAX_UNDO = 50;
 const MIN_LEN = 0.1;
@@ -59,12 +61,14 @@ function css() {
 #cca-vedit .box{background:#1a1e25;border:0;border-radius:0;width:100%;height:100%;display:flex;flex-direction:column}
 #cca-vedit .hd{display:flex;gap:8px;align-items:center;padding:10px 14px;border-bottom:1px solid #303744;flex-wrap:wrap}
 #cca-vedit .hd b{font-size:16px}
-#cca-vedit .nm{color:#9fb0c2;font-size:13px}
+#cca-vedit .nm{color:inherit;font-size:13px}
 #cca-vedit .sp{flex:1}
 #cca-vedit .main{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) var(--sidew,360px)}
 #cca-vedit .left{display:flex;flex-direction:column;min-width:0;min-height:0}
 #cca-vedit .stage{position:relative;flex:1;min-height:160px;background:#0b0d10;overflow:hidden}
 #cca-vedit .frame{position:absolute;background:#000;overflow:hidden;box-shadow:0 0 0 1px #303744;isolation:isolate}
+#cca-vedit .frame.cropping{overflow:visible}
+#cca-vedit:has(.frame.cropping) :is(.cca-split,.tlsplit){pointer-events:none}
 #cca-vedit .win{position:absolute;overflow:hidden;isolation:isolate}
 #cca-vedit .win video{position:absolute;left:0;top:0;max-width:none;z-index:1}
 #cca-vedit .ovl{position:absolute;inset:0}
@@ -94,7 +98,7 @@ function css() {
 #cca-vedit .ov .ilc{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none;z-index:3;display:none}
 #cca-vedit .ov canvas.shp{width:100%;height:100%;display:block;position:relative;z-index:1;pointer-events:none}
 #cca-vedit .pathcv{position:absolute;left:0;top:0;width:100%;height:100%;z-index:8;display:none;cursor:crosshair;touch-action:none}
-#cca-vedit .blk.shape{background:#4f8a7a}
+#cca-vedit .blk.shape{background:#4f8a7a;color:#fff}
 #cca-vedit .frame[data-bg="white"]{background:#fff}
 #cca-vedit .win.sel{cursor:move}
 #cca-vedit .win .rz{position:absolute;right:0;bottom:0;width:12px;height:12px;background:#ffcc33;border:1px solid #000;cursor:nwse-resize;z-index:2}
@@ -108,6 +112,9 @@ function css() {
 #cca-vedit .ov.txt.cvm .tfil{color:transparent!important}
 #cca-vedit .ov.txt.cvm .tstk{display:none!important}
 #cca-vedit .wbox{position:absolute;pointer-events:none;display:none}
+#cca-vedit .selfr{position:absolute;pointer-events:none;z-index:3}
+#cca-vedit .selbx{position:absolute;pointer-events:none}
+#cca-vedit .bb.rin .bb-rot{margin-top:-46px}#cca-vedit .bb.rin .bb-stem{top:calc(100% - 18px)}
 ${bboxCss("#cca-vedit")}
 ${adjPanelCss("#cca-vedit")}
 ${SECTIONS_CSS("#cca-vedit")}
@@ -119,18 +126,19 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit .aibadge{position:absolute;right:12px;top:12px;background:#000c;border:1px solid #ffcc33;color:#ffe9a3;font-size:12px;padding:3px 8px;border-radius:6px;z-index:4;pointer-events:none}
 #cca-vedit .ov.sel{outline:none}
 #cca-vedit .ov .rz{position:absolute;right:-7px;bottom:-7px;width:12px;height:12px;background:#3db4a6;border:1px solid #fff;cursor:nwse-resize}
-#cca-vedit .crop{position:absolute;border:2px solid #ffcc33;box-shadow:0 0 0 9999px #000a;cursor:move}
-#cca-vedit .crop .cdim{position:absolute;left:4px;top:4px;background:var(--ov-chipBg,#000c) !important;color:var(--ov-chipText,#ffd24d) !important;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
-#cca-vedit .crop .h{position:absolute;width:14px;height:14px;background:#ffcc33;border:1px solid #000;box-sizing:border-box}
-#cca-vedit .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:#9fb0c2;padding:20px}
-#cca-vedit .empty b{display:block;font-size:17px;color:#cfd5dc;margin-bottom:6px}
-#cca-vedit .busy{position:absolute;left:12px;top:12px;right:12px;background:#000d;padding:8px 12px;border-radius:6px;display:none;z-index:5}
+#cca-vedit .crop{position:absolute;cursor:move;touch-action:none;z-index:3}
+#cca-vedit .crop .bb{border:2px solid white !important;outline:1px solid black}#cca-vedit .crop .bb-h{background:white !important;border-color:black !important}#cca-vedit .crop b.cdim{color:white !important}#cca-vedit .crop .bb-rot,#cca-vedit .crop .bb-stem{display:none}
+#cca-vedit .cropdim i{position:absolute;background:#000a;pointer-events:none}
+#cca-vedit .crop .cdim{position:absolute;left:4px;top:4px;background:#000c;color:#ffd24d;font-size:12px;padding:1px 6px;border-radius:4px;pointer-events:none;white-space:nowrap}
+#cca-vedit .empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;text-align:center;color:inherit;padding:20px}
+#cca-vedit .empty b{display:block;font-size:17px;color:inherit;margin-bottom:6px}
+#cca-vedit .busy{position:absolute;left:12px;top:12px;right:12px;background:var(--card,#161a20);color:var(--text,#e8ecf2);border:1px solid var(--border,#303744);box-shadow:0 4px 14px #0005;padding:8px 12px;border-radius:6px;display:none;z-index:5}
 #cca-vedit .busy.on{display:block}
-#cca-vedit .busy .bar{height:6px;background:#303744;border-radius:3px;margin-top:6px;overflow:hidden}
+#cca-vedit .busy .bar{height:6px;background:var(--border,#303744);border-radius:3px;margin-top:6px;overflow:hidden}
 #cca-vedit .busy .bar i{display:block;height:100%;width:0;background:#3db4a6}
 #cca-vedit .busy.up .row{display:none}
 #cca-vedit .transport{display:flex;gap:6px;align-items:center;padding:6px 10px;border-top:1px solid #303744;flex-wrap:wrap}
-#cca-vedit .transport .tm{font-variant-numeric:tabular-nums;color:#cfd5dc;min-width:9em}
+#cca-vedit .transport .tm{font-variant-numeric:tabular-nums;color:inherit;min-width:9em}
 #cca-vedit .tl{height:190px;overflow:auto;border-top:1px solid #303744;background:#13161b;position:relative}
 #cca-vedit .tlsplit{flex:none;height:7px;cursor:ns-resize;background:#1a1e25;border-top:1px solid #303744;position:relative;touch-action:none}
 #cca-vedit .tlsplit::after{content:"";position:absolute;left:50%;top:2px;width:44px;height:3px;margin-left:-22px;border-radius:2px;background:#4a5566}
@@ -138,7 +146,7 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit .tl-in{position:relative;min-height:100%}
 #cca-vedit .tl,#cca-vedit .transport,#cca-vedit .stage{user-select:none;-webkit-user-select:none}
 #cca-vedit .ruler{position:sticky;top:0;height:22px;background:#1a1e25;border-bottom:1px solid #303744;cursor:pointer;z-index:2}
-#cca-vedit .ruler span{position:absolute;top:2px;font-size:11px;color:#9fb0c2;transform:translateX(3px)}
+#cca-vedit .ruler span{position:absolute;top:2px;font-size:11px;color:inherit;transform:translateX(3px)}
 #cca-vedit .ruler i{position:absolute;bottom:0;width:1px;height:6px;background:#555}
 #cca-vedit [data-c="rows"]{display:flex;flex-direction:column-reverse}
 #cca-vedit .trow{position:relative;height:34px;border-bottom:1px solid #20252e}
@@ -146,7 +154,7 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit [data-sec="tools"] button.on{background:#2b8f84;border-color:#3db4a6;color:#fff}
 #cca-vedit .trow.zero .lab{line-height:16px}
 #cca-vedit .trow[data-row="clip"]{background:#171d26;border-top:1px solid #2a3341}
-#cca-vedit .trow[data-row="clip"] .lab{background:#171d26;color:#cfd5dc;font-weight:700}
+#cca-vedit .trow[data-row="clip"] .lab{background:#171d26;color:inherit;font-weight:700}
 #cca-gfont{position:fixed;inset:0;z-index:1003;background:#0009;display:none;align-items:center;justify-content:center;font:14px system-ui,sans-serif;color:#e4e7eb}
 #cca-gfont.open{display:flex}
 #cca-gfont .pb{background:#1a1e25;border:1px solid #303744;border-radius:10px;padding:12px;width:min(760px,calc(100vw - 32px));max-height:86vh;display:flex;flex-direction:column;gap:8px}
@@ -159,7 +167,7 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-gfont .gf .sm{font-size:22px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:#f2f4f7}
 #cca-gfont .gf .tag{font-size:11px;color:#9fe0d6}
 #cca-gfont .gf .ok{font-size:11px;color:#ffe9a3}
-#cca-gfont .note{font-size:12.5px;color:#9fb0c2}
+#cca-gfont .note{font-size:12.5px;color:inherit}
 #cca-vedit .snapl{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed #ffd24d;margin-left:-1px;pointer-events:none;z-index:4;display:none}
 #cca-vedit .snapl.on{display:block}
 #cca-vedit button[data-c="stretch"].on{background:#173a33;border-color:#3db4a6;color:#c9f1df}
@@ -177,21 +185,21 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
   padding:4px 10px;border-radius:6px;font-size:13px;display:none;z-index:6;pointer-events:none;white-space:nowrap}
 #cca-vedit .stage.drop .dhint{display:block}
 #cca-vedit .dhint.stretch{display:block}
-#cca-vedit .trow .lab{position:sticky;left:0;z-index:1;display:inline-block;width:${GUT - 6}px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:34px;color:#9fb0c2;background:#13161b;padding:0 3px;pointer-events:none}
+#cca-vedit .trow .lab{position:sticky;left:0;z-index:1;display:inline-block;width:${GUT - 6}px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;line-height:34px;color:inherit;background:#13161b;padding:0 3px;pointer-events:none}
 #cca-vedit .blk{position:absolute;top:4px;height:26px;border-radius:5px;box-sizing:border-box;border:1px solid #0006;overflow:hidden;
   font-size:12px;line-height:24px;padding:0 10px;white-space:nowrap;text-overflow:ellipsis;cursor:grab;color:#fff}
-#cca-vedit .blk.clip{background:#2f6fb0}
-#cca-vedit .blk.text{background:#8a5cc2}
-#cca-vedit .blk.image{background:#b0812f}
-#cca-vedit .blk.video{background:#2f9a6b}
-#cca-vedit .blk.mosaic{background:#7a6a9a}
+#cca-vedit .blk.clip{background:#2f6fb0;color:#fff}
+#cca-vedit .blk.text{background:#8a5cc2;color:#fff}
+#cca-vedit .blk.image{background:#b0812f;color:#fff}
+#cca-vedit .blk.video{background:#2f9a6b;color:#fff}
+#cca-vedit .blk.mosaic{background:#7a6a9a;color:#fff}
 #cca-vedit .ov .mzb,#cca-vedit .ov .mz{position:absolute;left:0;top:0;width:100%;height:100%;pointer-events:none}
 #cca-vedit .ov[data-kind="mosaic"]{outline:1px dashed #ffffff55}
-#cca-vedit .blk.audio{background:#4d6b3a}
-#cca-vedit .blk.audio.linked{background:#2f5a6f}
+#cca-vedit .blk.audio{background:#4d6b3a;color:#fff}
+#cca-vedit .blk.audio.linked{background:#2f5a6f;color:#fff}
 #cca-vedit .zm{display:inline-flex;align-items:center;gap:3px;margin-left:8px}
 #cca-vedit .zm button{padding:2px 8px}
-#cca-vedit .zm [data-c="zoomp"]{min-width:3.4em;text-align:center;font-size:12px;color:#c9d1da}
+#cca-vedit .zm [data-c="zoomp"]{min-width:3.4em;text-align:center;font-size:12px;color:inherit}
 #cca-vedit .stage.zoomed{cursor:grab}
 #cca-vedit .stage.zoomed .frame{cursor:default}
 #cca-vedit .stage.panning,#cca-vedit .stage.panning *{cursor:grabbing !important}
@@ -215,27 +223,28 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit .ph{position:absolute;top:0;bottom:0;width:2px;background:#ff5d5d;pointer-events:none;z-index:3}
 #cca-vedit .side{border-left:1px solid #303744;overflow-y:auto;padding:10px 12px;display:flex;flex-direction:column;gap:10px;container-type:inline-size}
 #cca-vedit section{border:1px solid #303744;border-radius:12px;padding:9px 12px;background:#161a20}
-#cca-vedit h4{margin:0 0 6px;font-size:14px;color:#cfd5dc}
+#cca-vedit h4{margin:0 0 6px;font-size:14px;color:inherit}
 #cca-vedit .row{display:flex;gap:6px;flex-wrap:wrap;align-items:center}
 #cca-vedit button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;font-size:13px}
 #cca-vedit button:hover{border-color:#3db4a6}
 #cca-vedit button.on{background:#2b8f84;border-color:#3db4a6;color:#fff}
 #cca-vedit button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff;font-weight:700}
 #cca-vedit button:disabled{opacity:.45;cursor:default}
-#cca-vedit label.fl{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:6px;align-items:center;font-size:13px;color:#c9d1da;margin-top:4px}
+#cca-vedit label.fl{display:grid;grid-template-columns:8.5em minmax(0,1fr);gap:6px;align-items:center;font-size:13px;color:inherit;margin-top:4px}
 #cca-vedit input,#cca-vedit select,#cca-vedit textarea{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:4px 6px;font:inherit;font-size:13px;box-sizing:border-box;width:100%}
 #cca-vedit input[type=checkbox]{width:auto}
 #cca-vedit input:disabled,#cca-vedit select:disabled{opacity:.5;cursor:not-allowed}
 #cca-vedit input[type=color]{padding:0;height:28px}
 #cca-vedit input[type=range]{accent-color:#3db4a6;padding:0}
 #cca-vedit textarea{min-height:60px;resize:vertical}
-#cca-vedit .note{font-size:13px;color:#9fb0c2;margin-top:4px}
+#cca-vedit .note{font-size:13px;color:inherit;margin-top:4px}
 ${sectionCss("#cca-vedit")}
 ${frameHlCss("#cca-vedit")}
-#cca-vedit label.ck{display:flex;gap:6px;align-items:center;font-size:13px;color:#c9d1da;margin-top:5px;cursor:pointer}
+#cca-vedit label.ck{display:flex;gap:6px;align-items:center;font-size:13px;color:inherit;margin-top:5px;cursor:pointer}
 #cca-vedit label.ck input:disabled+span{opacity:.45}
 #cca-vedit .ckrow{gap:2px 12px}
 #cca-vedit .trbox{border-top:1px dashed #4a3442;padding-top:4px;margin-top:6px}
+#cca-vedit .fxmore{border-top:1px solid var(--line,#8886);margin-top:6px;padding-top:6px}
 #cca-vedit .trbox:first-child{border-top:0;margin-top:0}
 #cca-vedit .trbox>b{font-size:12.5px;color:#f6d2e5}
 #cca-vedit .kfl{margin-top:6px;display:flex;flex-direction:column;gap:3px}
@@ -275,8 +284,9 @@ function build() {
     <div class="main">
       <div class="left">
         <div class="stage" data-c="stage">
-          <div class="frame" data-c="frame"><div class="win" data-c="win"><canvas class="eb" data-c="ebc"></canvas><video data-c="vmain" playsinline preload="auto"></video><canvas class="kc" data-c="keycv"></canvas></div><div class="wbox" data-c="wbox"></div><div class="ovl" data-c="ovl"></div><canvas class="pathcv" data-c="pathcv"></canvas></div>
+          <div class="frame" data-c="frame"><div class="win" data-c="win"><canvas class="eb" data-c="ebc"></canvas><video data-c="vmain" playsinline preload="auto"></video><canvas class="kc" data-c="keycv"></canvas></div><div class="ovl" data-c="ovl"></div><canvas class="pathcv" data-c="pathcv"></canvas></div>
           <div class="aibadge" data-c="aibadge" hidden>AI で背景を消すのは書き出しのときです(プレビューでは消えません)</div>
+          <div class="selfr" data-c="selfr"><div class="wbox" data-c="wbox"></div></div>
           <div class="empty" data-c="empty"><div><b>動画を入れてください</b>下の「＋ 動画の挿入」で選ぶか、ここへ動画のファイルをドラッグ&ドロップします。何本でも順につなげられます。
             動画なしで、文字や画像だけ(右のツールの「＋ 文字」、下の「＋ 画像の挿入」)でも作れます(透明な WebP・GIF のスタンプなど)。
             前の作業は、上の「🕘 履歴」から開き直せます。</div></div>
@@ -301,7 +311,7 @@ function build() {
           <button data-c="del" title="選んだものを消す(Delete)">🗑 消す</button>
           <button data-c="stretch" title="オンのとき、タイムラインで動画・音声の端をドラッグすると、切り取らずに速さを変えて伸び縮みさせます(タイムストレッチ。速さ % も変わります)。Shift を押しながらドラッグしても同じ">⇔ 伸縮(タイムストレッチ)</button>
           <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button>
-          <label class="row" style="font-size:12px;color:#9fb0c2">表示の幅<input type="range" data-c="zoom" min="10" max="400" value="60" style="width:110px"></label>
+          <label class="row" style="font-size:12px;color:inherit">表示の幅<input type="range" data-c="zoom" min="10" max="400" value="60" style="width:110px"></label>
         </div>
         <div class="tl" data-c="tl"><div class="tl-in" data-c="tlin"><div class="ruler" data-c="ruler"></div><div data-c="rows"></div><div class="ph" data-c="ph"></div><div class="snapl" data-c="snapl"></div><div class="dmark" data-c="dmark"><div class="v"></div><div class="h"></div><div class="lb"></div></div></div></div>
       </div>
@@ -323,7 +333,7 @@ function build() {
           ${frameHlHtml()}
           <label class="fl">形式<select data-p="format">
             <option value="mp4">MP4(H.264・音あり)</option><option value="webm">WebM(VP9・透明と音あり)</option>
-            <option value="webp">WebP アニメ(透明あり・音なし)</option><option value="gif">GIF アニメ(透明あり・音なし)</option></select></label>
+            <option value="webp">WebP アニメ(透明あり・音なし)</option><option value="gif">GIF アニメ(透明あり・音なし)</option><option value="mp3">MP3(音だけ)</option><option value="wav">WAV(音だけ)</option></select></label>
           <label class="fl">背景<select data-p="bg"><option value="black">黒</option><option value="white">白</option><option value="transparent">透明</option></select></label>
           <label class="fl" title="背景が透明のときの、プレビューでの見え方です(書き出しには関係しません)">透明の表示<span class="row" style="flex-wrap:nowrap;gap:6px;min-width:0">
             <select data-c="vbg" style="flex:1;min-width:0"><option value="checker">透明柄</option><option value="white">白</option><option value="black">黒</option><option value="color">色を選ぶ</option></select>
@@ -422,7 +432,7 @@ function volAt(a, tl) {
   if (tl <= ks[0].t) return ks[0].v;
   for (let i = 1; i < ks.length; i++) if (tl <= ks[i].t) {
     let q = (tl - ks[i - 1].t) / Math.max(1e-6, ks[i].t - ks[i - 1].t);
-    if (a.vkEase !== "linear") q = q * q * (3 - 2 * q);
+    q = easeF(q, a.vkEase || "smooth");
     return ks[i - 1].v + (ks[i].v - ks[i - 1].v) * q;
   }
   return ks.at(-1).v;
@@ -431,7 +441,7 @@ function setVolKey(a, v, tl = st.t - audioView(a).start) {
   tl = r3(clamp(tl, 0, audioLen(a)));
   a.vkf = [...(a.vkf || [])];
   const k = a.vkf.find((x) => Math.abs(x.t - tl) < 0.03);
-  if (k) k.v = r3(clamp(v, 0, 2)); else a.vkf.push({ t: tl, v: r3(clamp(v, 0, 2)) });
+  if (k) k.v = r3(clamp(v, 0, 4)); else a.vkf.push({ t: tl, v: r3(clamp(v, 0, 4)) });
   a.vkf.sort((x, y) => x.t - y.t);
 }
 const peaks = new Map();
@@ -491,10 +501,10 @@ function drawWaves() {
     g.strokeStyle = ovc("volume", "#ffd24d");
     g.lineWidth = 1.5;
     g.beginPath();
-    for (let x = 0; x <= w; x += 2) { const y = h - 2 - clamp(volAt(a, x / k) / 2, 0, 1) * (h - 4); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
+    for (let x = 0; x <= w; x += 2) { const y = h - 2 - clamp(volAt(a, x / k) / 4, 0, 1) * (h - 4); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
     g.stroke();
     g.fillStyle = ovc("volume", "#ffd24d");
-    for (const q of a.vkf || []) { const x = q.t * k, y = h - 2 - clamp(q.v / 2, 0, 1) * (h - 4); g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
+    for (const q of a.vkf || []) { const x = q.t * k, y = h - 2 - clamp(q.v / 4, 0, 1) * (h - 4); g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
   }
 }
 function newAudio(src, name, dur, extra = {}) {
@@ -503,7 +513,6 @@ function newAudio(src, name, dur, extra = {}) {
 const DEF = { x: 0.5, y: 0.5, s: 1, w: 0.3, h: 0.3, size: 0.08, rot: 0, opacity: 1 };
 const AKEYS = { clip: ["x", "y", "s", "rot", "opacity"], text: ["x", "y", "size", "rot", "opacity"], media: ["x", "y", "w", "h", "rot", "opacity"] };
 const kindKey = (type, it) => (type === "clip" ? "clip" : it.kind === "text" ? "text" : "media");
-const easeF = (p, mode = "smooth") => { p = clamp(p, 0, 1); return mode === "smooth" ? p * p * (3 - 2 * p) : p; };
 function animState(it, keys, tl) {
   const out = {};
   for (const k of keys) out[k] = Number.isFinite(Number(it[k])) ? Number(it[k]) : DEF[k];
@@ -522,195 +531,9 @@ function animState(it, keys, tl) {
   }
   return out;
 }
-const MOTION_IN = ["pop", "boing", "drop", "bungee", "rise", "tumble", "drift", "stagger", "flicker", "typing", "swing"];
-const PER_CHAR = ["fade", "zoom", "spin", "pop", "boing", "drop", "bungee", "rise", "tumble", "drift", "stagger", "flicker", "swing",
-  "slide_h", "slide_v", "blur", "wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock"];
-const CLIP_TYPES = new Set(["wipe_h", "wipe_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock"]);
-const pcOn = (tr, key) => key === "text" && !!tr?.perChar && PER_CHAR.includes(tr.type);
-const pcLoop = (o) => o?.kind === "text" && !!o.loop?.perChar && LOOPS.includes(o.loop?.type);
-const SWING_DEG = 28;
-const TRANS = ["fade", "dip_black", "dip_white", "wipe_h", "wipe_v", "slide_h", "slide_v", "split_h", "split_v", "iris_circle", "iris_box", "iris_diamond", "clock", "zoom", "spin", ...MOTION_IN, "blur"];
-const MOTION_DIR = { drop: "top", bungee: "top", rise: "bottom", tumble: "left", drift: "left", stagger: "left" };
-const DIR_VEC = { top: [0, -1], bottom: [0, 1], left: [-1, 0], right: [1, 0] };
-const LOOPS = ["sway", "pendulum", "hop", "float", "shake", "jiggle", "spin", "wave", "beat", "breathe", "blink", "flicker", "breeze", "focus"];
-const BLUR_TRANS = 0.04, BLUR_LOOP = 0.03;
-const LOOP_PIN = { sway: "b", pendulum: "t", breeze: "b" };
-const PIN_VEC = { c: [0, 0], t: [0, -0.5], b: [0, 0.5], l: [-0.5, 0], r: [0.5, 0] };
-const outBack = (q) => 1 + 2.70158 * (q - 1) ** 3 + 1.70158 * (q - 1) ** 2;
-const outElastic = (q) => (q <= 0 ? 0 : q >= 1 ? 1 : 2 ** (-10 * q) * Math.sin((10 * q - 0.75) * (2 * Math.PI / 3)) + 1);
-function outBounce(q) {
-  const n1 = 7.5625, d1 = 2.75;
-  if (q < 1 / d1) return n1 * q * q;
-  if (q < 2 / d1) { q -= 1.5 / d1; return n1 * q * q + 0.75; }
-  if (q < 2.5 / d1) { q -= 2.25 / d1; return n1 * q * q + 0.9375; }
-  q -= 2.625 / d1;
-  return n1 * q * q + 0.984375;
-}
-const hash01 = (n) => ((Math.floor(n) * 1103515245 + 12345) & 0x7fffffff) / 2147483647;
-function applyMotion(stt, cx, cy, w, h, W, H) {
-  for (const [t, q, d] of stt._mo || []) {
-    const [vx, vy] = DIR_VEC[d] || [-1, 0];
-    const [ox, oy] = vx < 0 ? [-(cx + w / 2), 0] : vx > 0 ? [W + w / 2 - cx, 0] : vy < 0 ? [0, -(cy + h / 2)] : [0, H + h / 2 - cy];
-    if (t === "pop" || t === "boing") {
-      const f = Math.max(0.001, t === "pop" ? outBack(q) : outElastic(q));
-      w *= f; h *= f;
-      stt.opacity *= Math.min(1, q * (t === "pop" ? 3 : 4));
-    } else if (t === "drop" || t === "bungee" || t === "tumble") {
-      const e = t === "drop" ? outBounce(q) : t === "bungee" ? outElastic(q) : easeF(q);
-      cx += ox * (1 - e); cy += oy * (1 - e);
-      if (t === "tumble") stt.rot += (vx < 0 || vy < 0 ? -360 : 360) * (1 - e);
-    } else if (t === "rise" || t === "drift" || t === "stagger") {
-      const e = easeF(q);
-      const dist = t === "rise" ? (vy ? h : w) * 0.8 : (t === "drift" ? 0.12 : 0.25) * (vx ? W : H);
-      cx += vx * dist * (1 - e); cy += vy * dist * (1 - e);
-      if (t === "stagger") { stt.rot += Math.sin(q * 4 * Math.PI) * (1 - q) * 18; stt.opacity *= Math.min(1, q * 3); } else stt.opacity *= e;
-    } else if (t === "flicker") {
-      if (!(q >= 1 || hash01(Math.floor(q * 14) + 1) < 0.2 + 0.8 * q)) stt.opacity *= 0.05;
-    } else if (t === "swing") {
-      stt.rot += SWING_DEG * (1 - outBack(q)) * (d === "right" ? 1 : -1);
-      stt.opacity *= Math.min(1, q * 2);
-    }
-  }
-  return [cx, cy, w, h];
-}
-const randRank = (n) => { const idx = [...Array(n).keys()].sort((a, b) => hash01(a * 7919 + 13) - hash01(b * 7919 + 13) || a - b); const r = []; idx.forEach((i, k) => { r[i] = k; }); return r; };
-function charFx(pcs, i, n, px, it = null, lp = null, t = 0) {
-  let dx = 0, dy = 0, rot = 0, sc = 1, op = 1, blur = 0;
-  const clips = [];
-  for (const [tr, p, which] of pcs) {
-    const s = tr.order === "sync" ? 0 : clamp(Number(tr.stagger ?? 0.7), 0, 0.95);
-    let k = tr.order === "rev" ? n - 1 - i : tr.order === "rand" ? randRank(n)[i] : i;
-    if (which === "tout") k = n - 1 - k;
-    const q0 = n > 1 ? clamp((p - (s * k) / (n - 1)) / (1 - s), 0, 1) : p;
-    if (q0 >= 1) continue;
-    const t = tr.type, q = easeF(q0);
-    const d = DIR_VEC[tr.dir] ? tr.dir : MOTION_DIR[t] || "left";
-    const [vx, vy] = DIR_VEC[d];
-    if (t === "fade") op *= q;
-    else if (t === "zoom" || t === "spin") {
-      sc *= tr.rev ? 1 + 2 * (1 - q) : Math.max(0.001, q);
-      if (t === "spin") rot += (1 - q) * 360 * (tr.flipH ? -1 : 1);
-      if (tr.rev) op *= q;
-    } else if (t === "pop") { sc *= Math.max(0.001, outBack(q0)); op *= Math.min(1, q0 * 3); }
-    else if (t === "boing") { sc *= Math.max(0.001, outElastic(q0)); op *= Math.min(1, q0 * 4); }
-    else if (t === "drop" || t === "bungee" || t === "tumble") {
-      const e = t === "drop" ? outBounce(q0) : t === "bungee" ? outElastic(q0) : easeF(q0);
-      dx += vx * 1.5 * px * (1 - e); dy += vy * 1.5 * px * (1 - e);
-      if (t === "tumble") rot += (vx < 0 || vy < 0 ? -360 : 360) * (1 - e);
-    } else if (t === "rise" || t === "drift" || t === "stagger") {
-      const e = easeF(q0), dist = (t === "stagger" ? 1.2 : 0.8) * px;
-      dx += vx * dist * (1 - e); dy += vy * dist * (1 - e);
-      if (t === "stagger") { rot += Math.sin(q0 * 4 * Math.PI) * (1 - q0) * 18; op *= Math.min(1, q0 * 3); } else op *= e;
-    } else if (t === "flicker") { if (!(hash01(Math.floor(q0 * 14) + 1 + i * 7) < 0.2 + 0.8 * q0)) op *= 0.05; }
-    else if (t === "swing") { rot += SWING_DEG * (1 - outBack(q0)) * (d === "right" ? 1 : -1); op *= Math.min(1, q0 * 2); }
-    else if (t === "slide_h" || t === "slide_v") {
-      const sg = t === "slide_h" ? (tr.flipH ? 1 : -1) : (tr.flipV ? 1 : -1);
-      if (t === "slide_h") dx += sg * 2 * px * (1 - q); else dy += sg * 2 * px * (1 - q);
-      op *= Math.min(1, q0 * 2.5);
-    } else if (t === "blur") blur += (1 - q) * 0.5 * px;
-    else if (CLIP_TYPES.has(t)) clips.push([tr, q0]);
-  }
-  if (lp && it) {
-    const k = lp.order === "rev" ? n - 1 - i : lp.order === "rand" ? randRank(n)[i] : i;
-    const v = loopVals(lp, t - (lp.order === "sync" ? 0 : k * clamp(Number(lp.lag ?? 0.1), 0, 2)), it.w, it.h);
-    const rx = v.pin[0] * it.w, ry = v.pin[1] * it.h, th = (v.rot * Math.PI) / 180;
-    const qx = (rx * Math.cos(th) - ry * Math.sin(th)) * v.sc, qy = (rx * Math.sin(th) + ry * Math.cos(th)) * v.sc;
-    dx += rx - qx + v.dx; dy += ry - qy + v.dy; rot += v.rot; sc *= v.sc; op *= v.op; blur += v.focus * 0.4 * px;
-  }
-  return { dx, dy, sc, rot, op, blur, clips };
-}
-function loopVals(lp, t, w, h) {
-  const f = clamp(Number(lp.speed) || 1, 0.05, 10), a = clamp(Number(lp.amt ?? 1), 0, 3), TAU = 2 * Math.PI;
-  let rot = 0, sc = 1, dx = 0, dy = 0, op = 1, focus = 0;
-  switch (lp.type) {
-    case "sway": rot = Math.sin(TAU * 0.8 * f * t) * 10 * a; break;
-    case "pendulum": rot = Math.sin(TAU * 0.6 * f * t) * 28 * a; break;
-    case "hop": dy = -Math.abs(Math.sin(Math.PI * 1.6 * f * t)) * 0.18 * h * a; break;
-    case "float": dy = Math.sin(TAU * 0.5 * f * t) * 0.08 * h * a; dx = Math.sin(TAU * 0.25 * f * t) * 0.03 * w * a; break;
-    case "shake": { const n = Math.floor(t * 24 * f); dx = (hash01(n * 2 + 1) - 0.5) * 0.06 * w * a; dy = (hash01(n * 2 + 2) - 0.5) * 0.06 * h * a; break; }
-    case "jiggle": rot = Math.sin(TAU * 3 * f * t) * 4 * a; sc = 1 + Math.sin(TAU * 6 * f * t) * 0.02 * a; break;
-    case "spin": rot = 360 * 0.5 * f * t * (lp.dir === "ccw" ? -1 : 1); break;
-    case "wave": dy = Math.sin(TAU * 0.7 * f * t) * 0.15 * h * a; rot = Math.cos(TAU * 0.7 * f * t) * 7 * a; break;
-    case "beat": { const ph = (0.9 * f * t) % 1; sc = 1 + 0.12 * a * (Math.exp(-(((ph - 0.1) / 0.06) ** 2)) + 0.6 * Math.exp(-(((ph - 0.3) / 0.06) ** 2))); break; }
-    case "breathe": sc = 1 + 0.06 * a * (0.5 - 0.5 * Math.cos(TAU * 0.3 * f * t)); break;
-    case "blink": op = 1 - Math.min(1, 0.65 * a) * (0.5 - 0.5 * Math.cos(TAU * 1.2 * f * t)); break;
-    case "flicker": op = hash01(Math.floor(t * 12 * f) + 3) < 0.22 * a ? 0.1 : 1; break;
-    case "breeze": rot = Math.sin(TAU * 0.9 * f * t) * 5 * a; dx = Math.sin(TAU * 0.9 * f * t + 1) * 0.02 * w * a; break;
-    case "focus": focus = a * (0.5 - 0.5 * Math.cos(TAU * 0.5 * f * t)); break;
-  }
-  return { rot, sc, dx, dy, op, focus, pin: PIN_VEC[lp.pin || LOOP_PIN[lp.type] || "c"] || [0, 0] };
-}
-function applyLoop(stt, lp, t, cx, cy, w, h) {
-  if (!lp || !LOOPS.includes(lp.type)) return [cx, cy, w, h];
-  const { rot, sc, dx, dy, op, focus } = loopVals(lp, t, w, h);
-  if (focus) stt.blur = (stt.blur || 0) + BLUR_LOOP * focus;
-  const [px, py] = PIN_VEC[lp.pin || LOOP_PIN[lp.type] || "c"] || [0, 0];
-  const rx = px * w, ry = py * h, b = (stt.rot * Math.PI) / 180;
-  const rwx = rx * Math.cos(b) - ry * Math.sin(b), rwy = rx * Math.sin(b) + ry * Math.cos(b);
-  const th = (rot * Math.PI) / 180;
-  const qx = (rwx * Math.cos(th) - rwy * Math.sin(th)) * sc, qy = (rwx * Math.sin(th) + rwy * Math.cos(th)) * sc;
-  stt.rot += rot;
-  stt.opacity *= op;
-  return [cx + rwx - qx + dx, cy + rwy - qy + dy, w * sc, h * sc];
-}
-function transP(tr, v) { return tr && TRANS.includes(tr.type) ? clamp(v / Math.max(0.01, Number(tr.dur) || 0.5), 0, 1) : null; }
-function transState(stt, tr, p, key, which = "tin") {
-  if (p == null || p >= 1) return null;
-  const q = easeF(p);
-  const t = tr.type;
-  const sk = key === "clip" ? ["s"] : key === "text" ? ["size"] : ["w", "h"];
-  if ((t === "blur" && !pcOn(tr, key)) || tr.blur) stt.blur = (stt.blur || 0) + (1 - q) * BLUR_TRANS;
-  if (pcOn(tr, key)) (stt._pc ||= []).push([tr, p, which]);
-  else if (t === "fade") stt.opacity *= q;
-  else if (t === "slide_h" || t === "slide_v") (stt._slide ||= []).push([t, q, t === "slide_h" ? !!tr.flipH : !!tr.flipV]);
-  else if (t === "zoom" || t === "spin") {
-    const f = tr.rev ? 1 + 2 * (1 - q) : Math.max(0.001, q);
-    for (const k of sk) stt[k] *= f;
-    if (t === "spin") stt.rot += (1 - q) * 360 * (tr.flipH ? -1 : 1);
-    if (tr.rev) stt.opacity *= q;
-  } else if (t === "dip_black" || t === "dip_white") return { amt: 1 - q, color: t === "dip_black" ? "#000" : "#fff" };
-  else if (t === "typing") { if (key === "text") stt._reveal = Math.min(stt._reveal ?? 1, p); else stt.opacity *= p; }
-  else if (MOTION_IN.includes(t)) (stt._mo ||= []).push([t, p, DIR_VEC[tr.dir] ? tr.dir : MOTION_DIR[t] || "left"]);
-  return null;
-}
-function slidePos(stt, cx, cy, w, h, W, H) {
-  for (const [t, q, flip] of stt._slide || []) {
-    if (t === "slide_h") { const s0 = flip ? W + w / 2 : -w / 2; cx = s0 + (cx - s0) * q; }
-    else { const s0 = flip ? H + h / 2 : -h / 2; cy = s0 + (cy - s0) * q; }
-  }
-  return [cx, cy];
-}
-function clipPathOf(tr, p, w, h) {
-  if (p == null || p >= 1 || !tr) return "";
-  const q = easeF(p), t = tr.type, f = (v) => `${(v * 100).toFixed(3)}%`;
-  const hole = (pts) => `polygon(evenodd, 0% 0%, 100% 0%, 100% 100%, 0% 100%, 0% 0%, ${pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(", ")}, ${f(pts[0][0])} ${f(pts[0][1])})`;
-  if (t === "wipe_h") return tr.flipH ? `inset(0 0 0 ${f(1 - q)})` : `inset(0 ${f(1 - q)} 0 0)`;
-  if (t === "wipe_v") return tr.flipV ? `inset(${f(1 - q)} 0 0 0)` : `inset(0 0 ${f(1 - q)} 0)`;
-  if (t === "split_h") return tr.rev ? hole([[(q) / 2, 0], [1 - q / 2, 0], [1 - q / 2, 1], [q / 2, 1]]) : `inset(0 ${f((1 - q) / 2)} 0 ${f((1 - q) / 2)})`;
-  if (t === "split_v") return tr.rev ? hole([[0, q / 2], [1, q / 2], [1, 1 - q / 2], [0, 1 - q / 2]]) : `inset(${f((1 - q) / 2)} 0 ${f((1 - q) / 2)} 0)`;
-  if (t === "iris_box") { const m = (1 - q) / 2; if (!tr.rev) return `inset(${f(m)})`; const k = q / 2; return hole([[k, k], [1 - k, k], [1 - k, 1 - k], [k, 1 - k]]); }
-  if (t === "iris_diamond") {
-    const r = tr.rev ? 1 - q : q, d = [[0.5, 0.5 - r], [0.5 + r, 0.5], [0.5, 0.5 + r], [0.5 - r, 0.5]];
-    return tr.rev ? hole(d) : `polygon(${d.map(([x, y]) => `${f(x)} ${f(y)}`).join(", ")})`;
-  }
-  if (t === "iris_circle") {
-    if (!tr.rev) return `circle(${(q * 70.7107).toFixed(3)}% at 50% 50%)`;
-    const R = (1 - q) * 0.5 * Math.hypot(w, h), cx = w / 2, cy = h / 2;
-    return `path(evenodd, "M0 0 H${w} V${h} H0 Z M${cx - R} ${cy} A${R} ${R} 0 1 0 ${cx + R} ${cy} A${R} ${R} 0 1 0 ${cx - R} ${cy} Z")`;
-  }
-  if (t === "clock") {
-    const pts = [[0.5, 0.5], [0.5, -1]], n = Math.max(2, Math.ceil(q * 72));
-    for (let i = 1; i <= n; i++) { const a = (q * i / n) * 2 * Math.PI * (tr.flipH ? -1 : 1); pts.push([0.5 + 2 * Math.sin(a), 0.5 - 2 * Math.cos(a)]); }
-    return `polygon(${pts.map(([x, y]) => `${f(x)} ${f(y)}`).join(", ")})`;
-  }
-  return "";
-}
 function lookAt(it, type, tl, len) {
-  const key = kindKey(type, it);
-  const stt = animState(it, AKEYS[key], tl);
-  const pin = transP(it.tin, tl), pout = transP(it.tout, len - tl);
-  const dip = transState(stt, it.tin, pin, key, "tin") || transState(stt, it.tout, pout, key, "tout");
-  return { stt, dip, pin, pout };
+  const key = kindKey(type, it), stt = animState(it, AKEYS[key], tl);
+  return { stt, ...transAt(stt, it, tl, len, key) };
 }
 function snapshot() { return JSON.stringify(P()); }
 function commit(before) {
@@ -724,6 +547,7 @@ function commit(before) {
 }
 function change(fn) { const b = snapshot(); fn(); commit(b); refresh(); }
 function undo() {
+  if (st.cropMode) { cancelCrop(); return; }
   if (!st.pathDraw && st.pathPrev) { st.pathDraw = st.pathPrev; st.pathPrev = null; st.sel = null; st.msel = []; refresh(); renderPathCv(); renderInspector(); return; } if (!st.undo.length) return; st.redo.push(snapshot()); st.proj = JSON.parse(st.undo.pop()); st.dirty = true; afterLoad(); }
 function redo() { if (!st.redo.length) return; st.undo.push(snapshot()); st.proj = JSON.parse(st.redo.pop()); st.dirty = true; afterLoad(); }
 function afterLoad() {
@@ -772,6 +596,8 @@ function groupSelV(on) {
     ctx.notify(T("グループにしました(押すとまとめて選びます)"), "info");
   } else {
     const gs = new Set(list.map((x) => x.gid).filter(Boolean));
+    const sv = findSel(), lk = st.sel?.type === "au" && sv?.link != null ? sv : (st.sel?.type === "clip" || st.sel?.type === "ov") ? (P().audios || []).find((a) => a.link === sv?.id) : null;
+    if (!gs.size && lk) { change(() => { const v = audioView(lk); Object.assign(lk, { link: null, start: v.start, in: v.in, out: v.out, speed: v.speed }); }); ctx.notify(T("動画と音声を切り離しました"), "info"); return; }
     if (!gs.size) return;
     change(() => { for (const x of P().overlays) if (gs.has(x.gid)) { delete x.gid; delete x.gi; } for (const g of gs) delete P().groups?.[g]; });
     ctx.notify(T("グループを解きました"), "info");
@@ -850,7 +676,7 @@ function effOv(o, gm) {
     let kk = gs.order === "rev" ? n - 1 - k : gs.order === "rand" ? randRank(n)[k] : k;
     if (which === "tout") kk = n - 1 - kk;
     const D = Number(tr.dur) || 0.5, off = (D * s * kk) / (n - 1);
-    out[which] = { ...tr, dur: r3(Math.max(0.05, D * (1 - s))) };
+    out[which] = { ...tr, dur: r3(Math.max(0.05, D * (1 - s))), ...(tr.more ? { more: tr.more.map((x) => ({ ...x, dur: r3(Math.max(0.05, (Number(x.dur) || 0.5) * (1 - s))) })) } : {}) };
     if (which === "tin") out.start = r3(gS + off); else out.end = r3(gE - off);
   }
   if (out.end - out.start < MIN_LEN) out.end = r3(out.start + MIN_LEN);
@@ -955,7 +781,7 @@ async function addOverlay(kind, value, opt = {}) {
   const D = total() || 3;
   const start = opt.start != null ? r3(Math.max(0, opt.start)) : rf3(Math.max(0, clamp(st.t, 0, Math.max(0, D - MIN_LEN))));
   const o = { id: uid++, kind, start, end: r3(Math.min(D, start + 3) > start + MIN_LEN ? Math.min(D, start + 3) : start + 3), opacity: 1 };
-  if (kind === "text") Object.assign(o, { text: opt.text ?? T("テキスト"), size: 0.08, color: "#ffffff", stroke: "#000000", strokeWidth: 0.08, bg: "#000000", bgAlpha: 0, x: 0.5, y: 0.85, w: 0.5, h: 0.1 });
+  if (kind === "text") Object.assign(o, { text: opt.text ?? T("テキスト"), size: 0.08, color: "#ffffff", stroke: "#000000", strokeWidth: 0.08, bg: "#000000", bgAlpha: 0, align: "left", x: 0.5, y: 0.85, w: 0.5, h: 0.1 });
   if (kind === "text" && opt.text) fitOvText(o);
   else if (kind === "shape") {
     const [W, H] = P().size;
@@ -1034,7 +860,7 @@ function splitSel() {
   change(() => {
     if (type === "clip") {
       const local = r3(s.in + (t - s0) * spd(s));
-      const b2 = { ...s, id: uid++, in: local, kf: shiftKf(s.kf, t - s0), tin: null };
+      const b2 = { ...s, id: uid++, in: local, kf: shiftKf(s.kf, t - s0), loop: shiftLoop(s.loop, t - s0), tin: null };
       s.out = local;
       s.tout = null;
       P().clips.splice(P().clips.indexOf(s) + 1, 0, b2);
@@ -1048,7 +874,7 @@ function splitSel() {
       P().audios.splice(P().audios.indexOf(s) + 1, 0, b2);
       st.sel = { type: "au", id: b2.id };
     } else {
-      const b2 = { ...s, id: uid++, start: t, kf: shiftKf(s.kf, t - s.start), tin: null };
+      const b2 = { ...s, id: uid++, start: t, kf: shiftKf(s.kf, t - s.start), loop: shiftLoop(s.loop, t - s.start), tin: null };
       s.tout = null;
       if (s.kind === "video") b2.in = r3((s.in || 0) + (t - s.start) * spd(s));
       s.end = t;
@@ -1061,15 +887,28 @@ function splitSel() {
   seek(t);
   if (mid) ctx.notify("再生位置が選んだものの外だったので、真ん中で分けました", "info");
 }
+const shiftLoop = (lp, dt) => (!lp ? lp : { ...lp, ...(lp.io ? { io: lp.io.map((q) => [r3(q[0] - dt), q[1] == null ? null : r3(q[1] - dt)]) } : {}), ...(lp.more ? { more: lp.more.map((x) => shiftLoop(x, dt)) } : {}) });
 function shiftKf(kf, dt) { return kf?.length ? kf.map((k) => ({ ...k, t: r3(k.t - dt) })) : kf; }
+// 0 秒から始まる動画の先頭を縮めたり、分割した前半を消したりしたとき、空いた時間を詰める(詰めないと、前に黒い時間が残って、長さが元のままになる)
+const headAt = () => Math.min(...P().overlays.map((o) => o.start), ...(P().audios || []).filter((a) => a.src).map((a) => audioView(a).start));
+function packHead(h0) {
+  if (P().clips.length || !(h0 < 0.001)) return;
+  const d = headAt();
+  if (!Number.isFinite(d) || d < 0.001 || !P().overlays.some((o) => o.kind === "video" && Math.abs(o.start - d) < 0.001)) return;
+  for (const o of P().overlays) { o.start = r3(o.start - d); o.end = r3(o.end - d); }
+  for (const a of P().audios || []) if (a.link == null) a.start = r3((a.start || 0) - d);
+  st.t = Math.max(0, st.t - d);
+}
 function deleteSel() {
   if (selItems().some((x) => x.locked)) { lockedNotifyV(); return; }
   if (st.msel.length > 1) {
     const ids = new Set(selOvIds());
     change(() => {
+      const h0 = headAt(), vid = [...selItems()].some((x) => x.kind === "video");
       P().overlays = P().overlays.filter((o) => !ids.has(o.id));
       P().audios = P().audios.filter((a) => !ids.has(a.link));
       normRows();
+      if (vid) packHead(h0);
       st.sel = null; st.msel = [];
     });
     st.cur = -1;
@@ -1078,6 +917,7 @@ function deleteSel() {
   }
   if (!st.sel) return;
   change(() => {
+      const h0 = headAt(), vid = [...selItems()].some((x) => x.kind === "video");
     if (st.sel.type === "clip") {
       P().clips = P().clips.filter((c) => c.id !== st.sel.id);
       P().audios = P().audios.filter((a) => a.link !== st.sel.id);
@@ -1086,6 +926,7 @@ function deleteSel() {
       P().overlays = P().overlays.filter((o) => o.id !== st.sel.id);
       P().audios = P().audios.filter((a) => a.link !== st.sel.id);
       normRows();
+      if (vid) packHead(h0);
     }
     st.sel = null;
   });
@@ -1231,7 +1072,7 @@ function frameRect() {
   const sr = $('[data-c="stage"]').getBoundingClientRect();
   const [W, H] = P().size;
   const z = st.vz.z;
-  const pad = 16 + frameHlPad(st.fhl) * 2;
+  const pad = 16 + frameHlPad(st.fhl) * 2 + (st.cropMode ? 44 : 0); // 切り取るときは、枠の角が画面の端に付かないように、まわりを空ける
   const k = Math.min((sr.width - pad) / W, (sr.height - pad) / H) * z;
   const fw = Math.max(1, W * k), fh = Math.max(1, H * k);
   return { fw, fh, k, left: (sr.width - fw) / 2 + st.vz.px, top: (sr.height - fh) / 2 + st.vz.py };
@@ -1255,7 +1096,7 @@ function setZoom(z, cx = null, cy = null) {
 function layoutFrame() {
   const f = $('[data-c="frame"]');
   const r = frameRect();
-  Object.assign(f.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.fw}px`, height: `${r.fh}px` });
+  for (const el of [f, $('[data-c="selfr"]')]) Object.assign(el.style, { left: `${r.left}px`, top: `${r.top}px`, width: `${r.fw}px`, height: `${r.fh}px` });
   return r;
 }
 function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
@@ -1267,7 +1108,7 @@ function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
   const win = $('[data-c="win"]'), v = vmain();
   const co = st.cropMode && st.sel?.type === "ov" ? findSel() : null;
   if (co?.kind === "video") { cropModeObj(co, r, win, v); return; }
-  if (!at || st.t > total() + 1e-6) { win.style.display = "none"; $('[data-c="wbox"]').style.display = "none"; $('[data-c="cropbox"]')?.remove(); return; }
+  if (!at || st.t > total() + 1e-6) { win.style.display = "none"; $('[data-c="wbox"]').style.display = "none"; dropCrop(); return; }
   win.style.display = "";
   const c = at.c;
   const kc = $('[data-c="keycv"]');
@@ -1281,22 +1122,22 @@ function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
     renderCrop(c, s0, win);
     return;
   }
-  $('[data-c="cropbox"]')?.remove();
+  dropCrop();
   const cr = c.crop || [0, 0, c.w, c.h];
   const tl = st.t - at.s, L = lenOf(c);
-  const { stt, dip, pin, pout } = lookAt(c, "clip", tl, L);
+  const { stt, dip, trs } = lookAt(c, "clip", tl, L);
   let s = Math.min(r.fw / cr[2], r.fh / cr[3]) * stt.s;
   const w0 = cr[2] * s, h0 = cr[3] * s;
   let [cx, cy] = slidePos(stt, stt.x * r.fw, stt.y * r.fh, w0, h0, r.fw, r.fh);
   let w, h;
   [cx, cy, w, h] = applyMotion(stt, cx, cy, w0, h0, r.fw, r.fh);
-  [cx, cy, w, h] = applyLoop(stt, c.loop, tl, cx, cy, w, h);
+  [cx, cy, w, h] = applyLoop(stt, c, tl, cx, cy, w, h);
   s *= w / Math.max(1e-6, w0);
   const tf = Math.abs(stt.rot) > 0.01 ? `rotate(${stt.rot}deg)` : "";
   Object.assign(win.style, {
     left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px`,
     transform: tf, opacity: clamp(stt.opacity, 0, 1),
-    clipPath: clipPathOf(c.tin, pin, w, h) || clipPathOf(c.tout, pout, w, h) || "", filter: fxFilter(stt, dip, r.fh),
+    clipPath: clipCss(trs, "clip", w, h, win), filter: fxFilter(stt, dip, r.fh),
   });
   Object.assign(v.style, { width: `${c.w * s}px`, height: `${c.h * s}px`, left: `${-cr[0] * s}px`, top: `${-cr[1] * s}px` });
   const eg = edgeOf(c), ebc = $('[data-c="ebc"]');
@@ -1311,6 +1152,7 @@ function placeMain(at = P().clips.length ? clipAt(st.t) : null) {
   if (csel) {
     if (!wb.firstChild) wb.innerHTML = bboxHtml("");
     Object.assign(wb.style, { display: "block", left: win.style.left, top: win.style.top, width: win.style.width, height: win.style.height, transform: tf });
+    rotInside(wb, cy + h / 2);
   } else wb.style.display = "none";
   const cadj = adjAt(c, tl);
   const casel = c.adjOff ? null : c.asel;
@@ -1456,7 +1298,9 @@ function drawEdgeBlur(cv, src, sr, w, h, r) {
 }
 function dipFilter(dip) {
   if (!dip || dip.amt <= 0.001) return "";
-  return dip.color === "#000" ? `brightness(${(1 - dip.amt).toFixed(3)})` : `brightness(${(1 + dip.amt * 3).toFixed(3)}) saturate(${(1 - dip.amt).toFixed(3)})`;
+  // 書き出しと同じ「元の色 × (1 - 量) + 色 × 量」になる組み合わせ
+  const p = Math.max(1e-4, 1 - dip.amt * dip.tone), u = clamp((1 - dip.amt) / p, 0, 1);
+  return `brightness(${u.toFixed(4)})${p < 0.9999 ? ` invert(1) brightness(${p.toFixed(4)}) invert(1)` : ""}`;
 }
 function drawPlain(cv, src, cr, w, h) {
   const kw = Math.max(2, Math.min(640, Math.round(w))), kh = Math.max(2, Math.round(kw * h / Math.max(1, w)));
@@ -1491,37 +1335,43 @@ function keyPixels(d, key) {
     d[i + 3] = Math.round(d[i + 3] * a);
   }
 }
+const dropCrop = () => { for (const q of ["cropbox", "cropdim"]) $(`[data-c="${q}"]`)?.remove(); };
 function renderCrop(c, s, win) {
   let box = $('[data-c="cropbox"]');
-  if (!st.cropMode || !st.sel || st.sel.id !== c.id) { box?.remove(); return; }
+  if (!st.cropMode || !st.sel || st.sel.id !== c.id) { dropCrop(); return; }
   if (!box) {
+    const dim = document.createElement("div");
+    dim.className = "cropdim"; dim.dataset.c = "cropdim"; dim.innerHTML = "<i></i><i></i><i></i><i></i>";
     box = document.createElement("div");
     box.className = "crop";
     box.dataset.c = "cropbox";
-    box.innerHTML = ["nw", "ne", "sw", "se"].map((h) => `<div class="h" data-h="${h}" style="${h[0] === "n" ? "top" : "bottom"}:-2px;${h[1] === "w" ? "left" : "right"}:-2px;cursor:${h === "nw" || h === "se" ? "nwse" : "nesw"}-resize"></div>`).join("");
-    $('[data-c="frame"]').appendChild(box);
+    box.innerHTML = `${bboxHtml("all")}<b class="cdim"></b>`;
+    $('[data-c="frame"]').append(dim, box);
     box.addEventListener("pointerdown", (e) => startCropDrag(e, e.target.dataset.h || "move"));
   }
   const cr = c.crop || [0, 0, c.w, c.h];
-  const wl = parseFloat(win.style.left), wt = parseFloat(win.style.top);
-  Object.assign(box.style, { left: `${wl + cr[0] * s}px`, top: `${wt + cr[1] * s}px`, width: `${cr[2] * s}px`, height: `${cr[3] * s}px` });
+  const wl = parseFloat(win.style.left), wt = parseFloat(win.style.top), px = (l, t, w, h) => ({ left: `${wl + l * s}px`, top: `${wt + t * s}px`, width: `${Math.max(0, w) * s}px`, height: `${Math.max(0, h) * s}px` });
+  Object.assign(box.style, px(...cr));
+  // 残さない所を暗くする(上・下・左・右)
+  [[0, 0, c.w, cr[1]], [0, cr[1] + cr[3], c.w, c.h - cr[1] - cr[3]], [0, cr[1], cr[0], cr[3]], [cr[0] + cr[2], cr[1], c.w - cr[0] - cr[2], cr[3]]].forEach((q, i) => Object.assign($('[data-c="cropdim"]').children[i].style, px(...q)));
   box._s = s;
-  if (!box.querySelector(".cdim")) box.insertAdjacentHTML("beforeend", '<b class="cdim"></b>');
   box.querySelector(".cdim").textContent = `${Math.round(cr[2])} × ${Math.round(cr[3])}`;
 }
 function startCropDrag(e, mode) {
   e.stopPropagation();
   e.preventDefault();
-  const c = findSel();
-  if (!c) return;
-  const box = $('[data-c="cropbox"]');
-  const s = box._s;
-  const isOv = st.sel?.type === "ov";
+  const c = findSel(), box = $('[data-c="cropbox"]');
+  if (!c || !box || e.button > 0 || box._drag) return;
+  const s = box._s, id = e.pointerId, isOv = st.sel?.type === "ov", win = $('[data-c="win"]');
   const IW = isOv ? c.vw || 16 : c.w, IH = isOv ? c.vh || 9 : c.h;
-  const wasFull = isOv && Math.abs((c.w || 0) - 1) < 0.02 && Math.abs((c.h || 0) - 1) < 0.02 && Math.abs((c.x ?? 0.5) - 0.5) < 0.02 && Math.abs((c.y ?? 0.5) - 0.5) < 0.02;
   const start = { x: e.clientX, y: e.clientY, cr: [...(c.crop || [0, 0, IW, IH])], before: snapshot() };
-  const move = (ev) => {
-    const dx = (ev.clientX - start.x) / s, dy = (ev.clientY - start.y) / s;
+  let at = null, raf = 0;
+  box._drag = true;
+  try { box.setPointerCapture(id); } catch { }
+  // 動かしている間は、枠と数字だけを 1 コマに 1 回書き換える(動画や設定の欄は触らない)
+  const put = () => {
+    raf = 0;
+    const dx = (at.x - start.x) / s, dy = (at.y - start.y) / s;
     let [x, y, w, h] = start.cr;
     if (mode === "move") { x = clamp(x + dx, 0, IW - w); y = clamp(y + dy, 0, IH - h); }
     else {
@@ -1530,35 +1380,48 @@ function startCropDrag(e, mode) {
       if (mode.includes("n")) { const ny = clamp(y + dy, 0, y + h - 16); h += y - ny; y = ny; }
       if (mode.includes("s")) h = clamp(h + dy, 16, IH - y);
     }
-    c.crop = [Math.round(x), Math.round(y), Math.round(w), Math.round(h)];
-    placeMain();
-    renderInspector();
+    const X = Math.round(x), Y = Math.round(y);
+    c.crop = [X, Y, Math.round(x + w) - X, Math.round(y + h) - Y];
+    renderCrop({ ...c, w: IW, h: IH }, s, win);
+    dragInspector();
   };
-  const up = () => {
-    window.removeEventListener("pointermove", move);
-    window.removeEventListener("pointerup", up);
-    if (!isOv) commit(start.before);
-    void wasFull;
-    refresh();
+  const move = (ev) => {
+    if (ev.pointerId !== id) return;
+    at = { x: ev.clientX, y: ev.clientY };
+    raf ||= requestAnimationFrame(put);
   };
-  window.addEventListener("pointermove", move);
-  window.addEventListener("pointerup", up);
+  const up = (ev) => {
+    if (ev.pointerId !== id) return;
+    for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) window.removeEventListener(n, f);
+    box._drag = false;
+    if (raf) { cancelAnimationFrame(raf); put(); }
+    if (!isOv) { commit(start.before); refresh(); }
+  };
+  for (const [n, f] of [["pointermove", move], ["pointerup", up], ["pointercancel", up]]) window.addEventListener(n, f);
 }
 function startCropMode(s) {
   if (st.playing) pause();
   st.cropMode = true;
-  st.cropStart = { before: snapshot(), id: s?.id, full: !!s && st.sel?.type === "ov" && Math.abs((s.w || 0) - 1) < 0.02 && Math.abs((s.h || 0) - 1) < 0.02 };
+  st.cropStart = { before: snapshot(), geo: s ? { x: s.x, y: s.y, w: s.w, h: s.h, crop: s.crop ? [...s.crop] : null, kf: (s.kf || []).map((q) => ({ ...q })) } : null, id: s?.id, full: !!s && st.sel?.type === "ov" && Math.abs((s.w || 0) - 1) < 0.02 && Math.abs((s.h || 0) - 1) < 0.02 };
   seekToSel();
   redrawInsp();
 }
-function applyCrop() {
+// 範囲を動かしたまま別の操作へ移ったときも、動かした範囲で切り取る(書き出し・再生・ほかの物を選ぶ・保存)
+function finishCrop() {
+  if (!st.cropMode) return;
+  if (st.cropStart && snapshot() !== st.cropStart.before) { applyCrop(); return; }
+  st.cropMode = false; st.cropStart = null;
+}
+// fit: 書き出す大きさ(アートボード)も、切り取った範囲に合わせる
+function applyCrop(fit = false) {
   const cs = st.cropStart;
   st.cropMode = false;
   st.cropStart = null;
   const o = cs ? P().overlays.find((x) => x.id === cs.id) : null;
   if (o && o.kind === "video") {
     cropAspect(o);
-    if (cs.full && o.crop) fitFirst(o);
+    if (fit) fitFirst(o);
+    else cropKeep(o, cs.geo);
   }
   if (cs) commit(cs.before);
   redrawInsp();
@@ -1578,6 +1441,19 @@ function cancelCrop() {
   const box = $('[data-c="insp"]');
   if (box) delete box.dataset.for;
   afterLoad();
+}
+// 切り取った範囲を、画面の同じ場所・同じ大きさのまま残す(書き出す大きさも、残った絵の大きさも変えない)
+function cropKeep(o, g0) {
+  if (!g0 || g0.x == null) return;
+  const [W, H] = P().size, a = g0.crop || [0, 0, o.vw || 16, o.vh || 9], b = o.crop || [0, 0, o.vw || 16, o.vh || 9];
+  const put = (t, q) => {
+    const w = q.w ?? g0.w, h = q.h ?? g0.h, r = ((q.rot ?? o.rot ?? 0) * Math.PI) / 180;
+    const dx = ((b[0] + b[2] / 2 - a[0] - a[2] / 2) / a[2]) * w * W * (o.flipH ? -1 : 1), dy = ((b[1] + b[3] / 2 - a[1] - a[3] / 2) / a[3]) * h * H * (o.flipV ? -1 : 1);
+    t.x = (q.x ?? g0.x) + (dx * Math.cos(r) - dy * Math.sin(r)) / W; t.y = (q.y ?? g0.y) + (dx * Math.sin(r) + dy * Math.cos(r)) / H;
+    t.w = (w * b[2]) / a[2]; t.h = (h * b[3]) / a[3];
+  };
+  put(o, g0);
+  for (const q of g0.kf) { const t = (o.kf || []).find((k) => Math.abs(k.t - q.t) < 1e-4); if (t && (q.w != null || q.x != null)) put(t, q); }
 }
 function cropAspect(o) {
   const [W, H] = P().size;
@@ -1680,7 +1556,7 @@ const PATH_HIT = 8;
 st.popt = { color: "#ffffff", alpha: 100, width: 1, feather: 0 };
 function startPathDraw(target = null) {
   if (st.pathDraw && target == null) { endPathDraw(); return; }
-  if (st.playing) togglePlay();
+  if (st.playing) pause();
   const cur = st.sel?.type === "ov" ? findSel() : null;
   const tg = target ?? (cur && (cur.kind === "image" || cur.kind === "video") ? cur.id : null);
   const keep = target == null ? st.pathKeep : null;
@@ -2024,7 +1900,7 @@ function renderOverlays() {
     el.className = `ov ${o.kind === "text" ? "txt" : ""} ${sel ? "sel" : ""} ${clips.hide.has(o.id) ? "chide" : ""} ${o.locked ? "locked" : ""}`;
     { const bm = blendOf(o); el.style.mixBlendMode = bm === "lighter" ? "plus-lighter" : bm; }
     const tl = clamp(st.t - o.start, 0, o.end - o.start);
-    const { stt, dip, pin, pout } = lookAt(o, "ov", tl, o.end - o.start);
+    const { stt, dip, trs } = lookAt(o, "ov", tl, o.end - o.start);
     if (o.kind === "text") {
       const px = stt.size * r.fh;
       const fil = el.querySelector(".tfil"), stk = el.querySelector(".tstk"), bg = el.querySelector(".tbg");
@@ -2032,6 +1908,7 @@ function renderOverlays() {
       el.style.textAlign = o.align === "left" || o.align === "right" ? o.align : "center";
       const lines = textLinesOf(o, fil, r);
       fil.style.fontSize = `${px}px`;
+      { const bw0 = Number(o.wrap) > 0 ? `${o.wrap * r.fw * (px / Math.max(1e-6, (Number(o.size) || 0.08) * r.fh))}px` : ""; if (fil.style.width !== bw0) fil.style.width = bw0; if (stk.style.width !== bw0) stk.style.width = bw0; }
       let k = stt._reveal == null ? Infinity : Math.floor(stt._reveal * lines.reduce((n, l) => n + [...l].length, 0) + 1e-9);
       const html = lines.map((l) => {
         const cs = [...l], n = clamp(k, 0, cs.length);
@@ -2060,7 +1937,7 @@ function renderOverlays() {
       let [cx, cy] = slidePos(stt, stt.x * r.fw, stt.y * r.fh, bw, bh, r.fw, r.fh);
       let w, h;
       [cx, cy, w, h] = applyMotion(stt, cx, cy, bw, bh, r.fw, r.fh);
-      if (!pcLoop(o)) [cx, cy, w, h] = applyLoop(stt, o.loop, tl, cx, cy, w, h);
+      [cx, cy, w, h] = applyLoop(stt, o, tl, cx, cy, w, h);
       const ks = w / Math.max(1e-6, bw);
       const fx = fxFilter(stt, dip, r.fh);
       stk.style.filter = [sb > 0.3 ? `blur(${sb.toFixed(2)}px)` : "", fx].filter(Boolean).join(" ");
@@ -2069,7 +1946,7 @@ function renderOverlays() {
       Object.assign(el.style, {
         left: `${cx}px`, top: `${cy}px`, width: "", height: "", opacity: clamp(stt.opacity, 0, 1),
         transform: `translate(-50%,-50%)${Math.abs(stt.rot) > 0.01 ? ` rotate(${stt.rot}deg)` : ""}${Math.abs(ks - 1) > 1e-4 ? ` scale(${ks})` : ""}`,
-        clipPath: (pcOn(o.tin, "text") ? "" : clipPathOf(o.tin, pin, bw, bh)) || (pcOn(o.tout, "text") ? "" : clipPathOf(o.tout, pout, bw, bh)) || "", filter: "",
+        clipPath: clipCss(trs, "text", bw, bh, el), filter: "",
       });
       const cvm = on && ovEdit?.id !== o.id && ((sw > 0 && ((Number(o.strokeGap) || 0) !== 0 || !!o.strokeFront)) || ((sw > 0 || shadow) && fa < 0.999) || !!stt._pc?.length || pcLoop(o));
       el.classList.toggle("cvm", cvm);
@@ -2079,13 +1956,13 @@ function renderOverlays() {
       let [cx, cy] = slidePos(stt, stt.x * r.fw, stt.y * r.fh, w0, h0, r.fw, r.fh);
       let w, h;
       [cx, cy, w, h] = applyMotion(stt, cx, cy, w0, h0, r.fw, r.fh);
-      [cx, cy, w, h] = applyLoop(stt, o.loop, tl, cx, cy, w, h);
+      [cx, cy, w, h] = applyLoop(stt, o, tl, cx, cy, w, h);
       Object.assign(el.style, { left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px`, opacity: 1,
         transform: Math.abs(stt.rot) > 0.01 ? `rotate(${stt.rot}deg)` : "", clipPath: "", filter: "" });
       const mode = ["pixel", "blur", "fill"].includes(o.mosaic) ? o.mosaic : "pixel";
       const blk = Math.max(2, clamp(Number(o.block ?? 0.03), 0.005, 0.2) * Math.min(r.fw, r.fh));
       const mzb = el.querySelector(".mzb"), mz = el.querySelector(".mz");
-      const cp = clipPathOf(o.tin, pin, w, h) || clipPathOf(o.tout, pout, w, h) || "";
+      const cp = clipCss(trs, "media", w, h, el);
       const eg = edgeOf(o);
       const ef = eg?.mode === "feather" ? clamp(Number(eg.size ?? 0.15), 0, 0.5) * Math.min(w, h) : 0;
       const fx = fxFilter(stt, dip, r.fh);
@@ -2103,11 +1980,11 @@ function renderOverlays() {
       let [cx, cy] = slidePos(stt, stt.x * r.fw, stt.y * r.fh, w0, h0, r.fw, r.fh);
       let w, h;
       [cx, cy, w, h] = applyMotion(stt, cx, cy, w0, h0, r.fw, r.fh);
-      [cx, cy, w, h] = applyLoop(stt, o.loop, tl, cx, cy, w, h);
+      [cx, cy, w, h] = applyLoop(stt, o, tl, cx, cy, w, h);
       Object.assign(el.style, {
         left: `${cx - w / 2}px`, top: `${cy - h / 2}px`, width: `${w}px`, height: `${h}px`, opacity: clamp(stt.opacity, 0, 1),
         transform: `${Math.abs(stt.rot) > 0.01 ? `rotate(${stt.rot}deg)` : ""}${VIDEO_WARP_ENABLED && o.warp ? ` ${warpMatrix3d(o, w, h, r)}` : ""}`.trim(),
-        clipPath: clipPathOf(o.tin, pin, w, h) || clipPathOf(o.tout, pout, w, h) || "", filter: "",
+        clipPath: clipCss(trs, "media", w, h, el), filter: "",
       });
       const m = el.querySelector(o.kind === "image" ? "img" : o.kind === "shape" ? "canvas.shp" : "video");
       const kc = el.querySelector(".kc"), eb = el.querySelector(".eb"), olc = el.querySelector(".olc");
@@ -2171,13 +2048,34 @@ function renderOverlays() {
         eb.style.display = "";
       } else eb.style.display = "none";
     }
-    visMask(el, o, stt, pin, pout, r);
-    if (sel) { if (!el.querySelector(".bb")) el.insertAdjacentHTML("beforeend", bboxHtml(o.kind === "text" ? "ew" : o.kind === "video" ? "" : "all")); }
-    else el.querySelector(".bb")?.remove();
+    visMask(el, o, stt, trs, r);
+    placeSelBox(o, el, sel);
     if (ovl.children[idx] !== el) ovl.insertBefore(el, ovl.children[idx] || null);
     idx++;
   }
   for (const [id, el] of st.ovEls) if (!alive.has(id)) { el.remove(); st.ovEls.delete(id); }
+  for (const b of [...$('[data-c="selfr"]').querySelectorAll(".selbx")]) if (![...alive].some((id) => String(id) === b.dataset.id)) b.remove();
+}
+// 選んだ物の枠とつまみは、画面の外で切れないように、画面の上の別の層に置く(画面いっぱいの動画でも、四隅のつまみをつかめる)
+function placeSelBox(o, el, sel) {
+  const lay = $('[data-c="selfr"]');
+  let b = [...lay.children].find((x) => x.dataset.id === String(o.id));
+  if (!sel || el.style.display === "none") { b?.remove(); return; }
+  if (!b) {
+    b = document.createElement("div");
+    b.className = "selbx";
+    b.dataset.id = o.id;
+    b.innerHTML = bboxHtml(o.kind === "text" ? "ew" : o.kind === "video" ? "" : "all");
+    b.addEventListener("pointerdown", (e) => { if (e.target.dataset?.h) startOvDrag(e, o.id, e.target.dataset.h); });
+    lay.appendChild(b);
+  }
+  const x = el.offsetLeft, y = el.offsetTop, w = el.offsetWidth, h = el.offsetHeight;
+  Object.assign(b.style, { left: `${x}px`, top: `${y}px`, width: `${w}px`, height: `${h}px`, transform: el.style.transform });
+  rotInside(b, y + h);
+}
+// 下に置く場所がないときは、回すつまみを枠の内側に置く
+function rotInside(b, bottom) {
+  b.querySelector(".bb")?.classList.toggle("rin", $('[data-c="selfr"]').offsetTop + bottom + 46 > $('[data-c="stage"]').clientHeight);
 }
 async function textToCharImages(o) {
   if (!o || o.kind !== "text") return;
@@ -2187,7 +2085,7 @@ async function textToCharImages(o) {
   const [W, H] = P().size, a = curAnim(o, "ov");
   const px = Math.max(6, Math.round((a.size ?? o.size ?? 0.08) * H));
   const cs = getComputedStyle(fil), font = `${cs.fontStyle} ${cs.fontWeight} ${px}px ${cs.fontFamily}`;
-  const t = { ...o, text: textLinesOf({ ...o, size: a.size ?? o.size }, fil, { fw: W, fh: H }).join("\n"), wrap: 0 };
+  const t = { ...o, text: textLinesOf({ ...o, size: a.size ?? o.size }, fil, { fw: W, fh: H }).join("\n"), wrap: 0, boxW: Number(o.wrap) > 0 ? o.wrap * W * ((a.size ?? o.size ?? 0.08) / (o.size || 0.08)) : 0 };
   const L = textLayout(measureCv, t, px, font, 0), lineH = px * 1.2;
   const items = textItems(measureCv, t, L, { fx: () => ({}), lineH });
   const n = items.length;
@@ -2214,7 +2112,7 @@ async function textToCharImages(o) {
     const r = ((a.rot || 0) * Math.PI) / 180, dx = x0 + bw / 2 - cw / 2, dy = y0 + bh / 2 - chh / 2;
     made.push({ k, value, bw, bh, x: (a.x * W + dx * Math.cos(r) - dy * Math.sin(r)) / W, y: (a.y * H + dx * Math.sin(r) + dy * Math.cos(r)) / H });
   }
-  const plain = (tr) => { const x = deep(tr); for (const key of ["perChar", "order", "stagger"]) delete x[key]; return x; };
+  const plain = (tr) => { const x = deep(tr); if (x.more) x.more = x.more.map((m) => (m.type === "typing" ? { type: "fade", dur: m.dur ?? 0.5 } : plain(m))); for (const key of ["perChar", "order", "stagger"]) delete x[key]; return x; };
   const gid = `g${Date.now().toString(36)}`, gset = {};
   change(() => {
     const r0 = rowOf(o);
@@ -2229,9 +2127,10 @@ async function textToCharImages(o) {
       for (const which of ["tin", "tout"]) {
         const tr = o[which];
         if (!tr?.type) continue;
-        im[which] = tr.type === "typing" ? { type: "fade", dur: tr.dur ?? 0.5 } : plain(tr);
+        im[which] = plain(tr); if (tr.type === "typing") im[which] = { type: "fade", dur: tr.dur ?? 0.5, more: im[which].more };
       }
-      if (o.loop?.type && !o.loop.perChar) im.loop = deep(o.loop);
+      const lps = loopList(o.loop).filter((x) => !x.perChar).map((x) => { const y = deep(x); delete y.more; return y; });
+      if (lps.length) im.loop = { ...lps[0], ...(lps.length > 1 ? { more: lps.slice(1) } : {}) };
       P().overlays.push(im);
     });
     (P().groups ||= {})[gid] = gset;
@@ -2249,8 +2148,8 @@ function visRect(cx, cy, w, h, tr) {
   const x0 = cx - w / 2 - v("visL") * w, y0 = cy - h / 2 - v("visT") * h, x1 = Math.max(x0, cx + w / 2 + v("visR") * w), y1 = Math.max(y0, cy + h / 2 + v("visB") * h);
   return [x0, y0, x1, y1, Math.min(clamp(Number(tr.visF ?? 0), 0, 1) * Math.min(w, h), (x1 - x0) / 2, (y1 - y0) / 2)];
 }
-function visMask(el, o, stt, pin, pout, r) {
-  const tr = pin != null && pin < 1 && o.tin?.vis ? o.tin : pout != null && pout < 1 && o.tout?.vis ? o.tout : null;
+function visMask(el, o, stt, trs, r) {
+  const tr = trs.find((x) => x.tr.vis)?.tr;
   const box = el.querySelector(".ovc") || el, S = box.style;
   if (!tr) { if (el._vis) { for (const k of ["mask-image", "mask-size", "mask-position", "mask-repeat", "mask-clip", "clip-path"]) S.removeProperty(k); el._vis = false; } return; }
   const bw = o.kind === "text" ? el.offsetWidth : stt.w * r.fw, bh = o.kind === "text" ? el.offsetHeight : stt.h * r.fh;
@@ -2279,9 +2178,9 @@ const measureCv = document.createElement("canvas").getContext("2d");
 function drawTextCanvas(cv, o, fil, lines, px, bw, bh, ks, stt, fx, tl = 0) {
   const cs = getComputedStyle(fil);
   const font = `${cs.fontStyle} ${cs.fontWeight} ${px}px ${cs.fontFamily}`;
-  const t = { ...o, text: lines.join("\n"), wrap: 0 };
+  const t = { ...o, text: lines.join("\n"), wrap: 0, boxW: Number(o.wrap) > 0 ? parseFloat(fil.style.width) || 0 : 0 };
   const L = textLayout(measureCv, t, px, font, 0);
-  const pcs = stt._pc?.length ? stt._pc : null, lp = pcLoop(o) ? o.loop : null, moving = !!(pcs || lp);
+  const pcs = stt._pc?.length ? stt._pc : null, moving = !!(pcs || pcLoop(o));
   const M = Math.ceil(Math.max(L.w - bw, L.h - bh, 0) / 2 + (moving ? 2 * px : 0) + 4);
   const cw = bw + 2 * M, chh = bh + 2 * M;
   const res = clamp((window.devicePixelRatio || 1) * Math.max(1, ks), 1, 4);
@@ -2292,7 +2191,7 @@ function drawTextCanvas(cv, o, fil, lines, px, bw, bh, ks, stt, fx, tl = 0) {
   g.setTransform(1, 0, 0, 1, 0, 0);
   g.clearRect(0, 0, W, H);
   g.setTransform(W / cw, 0, 0, H / chh, W / 2, H / 2);
-  drawTextAt(g, t, L, font, { noBg: true, lineH: px * 1.2, reveal: stt._reveal, margin: moving ? 2 * px : 0, fx: moving ? (i, n, it) => charFx(pcs || [], i, n, px, it, lp, tl) : null });
+  drawTextAt(g, t, L, font, { noBg: true, lineH: px * 1.2, reveal: stt._reveal, margin: moving ? 2 * px : 0, fx: moving ? (i, n, it) => charFx(pcs || [], i, n, px, it, o, tl) : null });
 }
 function textLinesOf(o, fil, r) {
   const text = String(o.text ?? "");
@@ -2318,7 +2217,9 @@ function syncOvVideo(o, v, on, tl) {
   if (Math.abs((v.currentTime || 0) - want) > 0.25 && v.readyState >= 1) v.currentTime = want;
   v.playbackRate = spd(o);
   v.muted = !o.audio;
-  v.volume = clamp(o.volume ?? 1, 0, 1);
+  const vg = clamp(o.volume ?? 1, 0, 4);
+  v.volume = Math.min(1, vg);
+  if (st.playing && o.audio) auFx(v, null, vg);
   if (st.playing && v.paused) v.play().catch(() => {});
   if (!st.playing && !v.paused) v.pause();
 }
@@ -2406,13 +2307,22 @@ function previewSnap(res, ev, box0, lines, rot, resize = true) {
 }
 const cShift = (res, s0, r) => (res.dcx || res.dcy ? { x: r3(s0.x + (res.dcx || 0) / r.fw), y: r3(s0.y + (res.dcy || 0) / r.fh) } : {});
 let ovEdit = null;
+// 文字の箱の大きさ(傾き・拡大の前)
+const ovTextBox = (id) => { const el = st.ovEls.get(id); return el && el.style.display !== "none" ? [el.offsetWidth, el.offsetHeight] : null; };
+// 文字や大きさを変える(fn)前と後で、左上(中央寄せは中央、右寄せは右)の場所を変えない。動き(キーフレーム)があれば全部同じだけずらす
+function keepOvEdge(o, fn) {
+  const a = ovTextBox(o.id), ok = fn(); if (!a || ok === false) return ok; renderOverlays(); const b = ovTextBox(o.id); if (!b) return ok;
+  const r = frameRect(), [dx, dy] = holdShift(o, a[0], a[1], b[0], b[1]); if (!dx && !dy) return ok;
+  for (const q of [o, ...(o.kf || [])]) { if (q.x != null) q.x = Math.round((q.x + dx / r.fw) * 1e6) / 1e6; if (q.y != null) q.y = Math.round((q.y + dy / r.fh) * 1e6) / 1e6; }
+  renderOverlays(); return ok;
+}
 function endOvTextEdit() {
   if (!ovEdit) return;
   const { fil, stk, before, ac } = ovEdit;
   ovEdit = null;
   ac.abort();
   fil.removeAttribute("contenteditable");
-  for (const x of [fil, stk]) { x.style.whiteSpace = ""; x.style.width = ""; x.style.cursor = ""; x.style.userSelect = ""; x.style.outline = ""; }
+  for (const x of [fil, stk]) { x.style.whiteSpace = ""; x.style.cursor = ""; x.style.userSelect = ""; x.style.outline = ""; }
   fil._h = null;
   if (snapshot() !== before) commit(before);
   refresh();
@@ -2437,7 +2347,11 @@ function beginOvTextEdit(id) {
   try { fil.contentEditable = "plaintext-only"; } catch { }
   if (fil.contentEditable !== "plaintext-only") fil.contentEditable = "true";
   fil.spellcheck = false;
-  fil.addEventListener("input", () => { o.text = fil.textContent.replace(/\u00a0/g, " "); st.dirty = true; renderOverlays(); }, sg);
+  let box = ovTextBox(id);
+  fil.addEventListener("input", () => {
+    o.text = fil.textContent.replace(/\u00a0/g, " "); st.dirty = true; renderOverlays();
+    const b = ovTextBox(id), r = frameRect(); if (box && b) { const [dx, dy] = holdShift(o, box[0], box[1], b[0], b[1]); if (dx || dy) { for (const q of [o, ...(o.kf || [])]) { if (q.x != null) q.x = Math.round((q.x + dx / r.fw) * 1e6) / 1e6; if (q.y != null) q.y = Math.round((q.y + dy / r.fh) * 1e6) / 1e6; } renderOverlays(); } } box = b || box;
+  }, sg);
   fil.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, (e.clipboardData?.getData("text/plain") || "").replace(/\r\n?/g, "\n")); }, sg);
   fil.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); endOvTextEdit(); } }, sg);
   fil.addEventListener("blur", () => setTimeout(() => { if (ovEdit?.fil === fil) endOvTextEdit(); }, 0), sg);
@@ -2463,7 +2377,7 @@ function startOvDrag(e, id, mode) {
   const el = st.ovEls.get(id);
   const br = el.getBoundingClientRect();
   const before = snapshot();
-  const box0 = elBox(el), lines = previewSnapLines(el);
+  const box0 = elBox(el), lines = previewSnapLines(el), tb0 = [el.offsetWidth, el.offsetHeight];
   bboxDrag(e, {
     cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: el.offsetWidth, h: el.offsetHeight, rot: s0.rot, handle: mode,
     onMove: (res, ev) => {
@@ -2472,12 +2386,16 @@ function startOvDrag(e, id, mode) {
       else if (res.rot != null) setAnim("ov", o, { rot: res.rot });
       else if (o.kind === "text") {
         if (res.k != null) setAnim("ov", o, { size: r3(clamp(s0.size * res.k, 0.005, 1)), ...cShift(res, s0, r) });
-        else if (res.w != null) { o.wrap = r3(clamp(res.w / r.fw, 0.05, 2)); setAnim("ov", o, cShift(res, s0, r)); }
+        else if (res.w != null) {
+          // つかんでいない側の辺と、上の辺は動かさない(箱の本当の大きさで計算する)
+          o.wrap = Math.round(clamp(res.w / r.fw, 0.03, 2) * 1e6) / 1e6; renderOverlays(); const b = ovTextBox(id) || [res.w, tb0[1]], a = ((s0.rot || 0) * Math.PI) / 180, sx = res.c ? 0 : res.handle === "w" ? -1 : 1, dx = (sx * (b[0] - tb0[0])) / 2, dy = (b[1] - tb0[1]) / 2;
+          setAnim("ov", o, { x: Math.round((s0.x + (dx * Math.cos(a) - dy * Math.sin(a)) / r.fw) * 1e6) / 1e6, y: Math.round((s0.y + (dx * Math.sin(a) + dy * Math.cos(a)) / r.fh) * 1e6) / 1e6 });
+        }
       } else if (res.k != null) setAnim("ov", o, { w: r3(clamp(s0.w * res.k, 0.01, 4)), h: r3(clamp(s0.h * res.k, 0.01, 4)), ...cShift(res, s0, r) });
       else if (res.w != null) { o.keepAspect = false; setAnim("ov", o, { w: r3(clamp(res.w / r.fw, 0.01, 4)), ...cShift(res, s0, r) }); }
       else if (res.h != null) { o.keepAspect = false; setAnim("ov", o, { h: r3(clamp(res.h / r.fh, 0.01, 4)), ...cShift(res, s0, r) }); }
       renderOverlays();
-      renderInspector();
+      dragInspector();
     },
     onEnd: () => { showSnapGuides($('[data-c="stage"]'), null); if (snapshot() !== before) commit(before); refresh(); },
   });
@@ -2513,7 +2431,7 @@ function startMultiOvDrag(e, id, mode) {
         setAnim("ov", o, vals);
       }
       renderOverlays();
-      renderInspector();
+      dragInspector();
     },
     onEnd: () => { showSnapGuides($('[data-c="stage"]'), null); if (snapshot() !== before) commit(before); refresh(); },
   });
@@ -2556,7 +2474,7 @@ function startClipDrag(e) {
       else if (res.rot != null) setAnim("clip", c, { rot: res.rot });
       else if (res.k != null) setAnim("clip", c, { s: r3(clamp(s0.s * res.k, 0.05, 8)), ...cShift(res, s0, r) });
       placeMain();
-      renderInspector();
+      dragInspector();
     },
     onEnd: () => { showSnapGuides($('[data-c="stage"]'), null); if (snapshot() !== before) commit(before); refresh(); },
   });
@@ -2579,6 +2497,97 @@ function syncMain(hard) {
   if (!st.playing && !v.paused) v.pause();
   placeMain(at);
 }
+function fxVoice(C) {
+  const node = C.createScriptProcessor(1024, 2, 2), N = 512, H = 128;
+  const win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos(2 * Math.PI * i / N));
+  const ch = [0, 1].map(() => ({ in: new Float32Array(N), out: new Float32Array(N), ready: new Float32Array(H) }));
+  const re = new Float32Array(N), im = new Float32Array(N);
+  const fft = () => {
+    for (let i = 1, j = 0; i < N; i++) {
+      let b = N >> 1;
+      for (; j & b; b >>= 1) j ^= b;
+      j |= b;
+      if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; }
+    }
+    for (let len = 2; len <= N; len <<= 1) for (let i = 0; i < N; i += len) for (let k = 0; k < len / 2; k++) {
+      const a = -2 * Math.PI * k / len, c = Math.cos(a), s = Math.sin(a), p = i + k, q = p + len / 2;
+      const x = re[q] * c - im[q] * s, y = re[q] * s + im[q] * c;
+      re[q] = re[p] - x; im[q] = im[p] - y; re[p] += x; im[p] += y;
+    }
+  };
+  let n = 0, vs = null;
+  node.pitch = 0; node.formant = 0; node.keep = true; node.robot = false;
+  node.onaudioprocess = (ev) => {
+    const src = [0, 1].map((c) => ev.inputBuffer.getChannelData(c)), dst = [0, 1].map((c) => ev.outputBuffer.getChannelData(c));
+    if (node.pitch || node.formant) (vs ||= new VoiceStream(C.sampleRate)).push(src[0], src[1], dst[0], dst[1], node.pitch, node.formant, node.keep);
+    else { vs = null; dst[0].set(src[0]); dst[1].set(src[1]); }
+    if (!node.robot) return;
+    for (let i = 0; i < src[0].length; i++) {
+      for (let c = 0; c < 2; c++) {
+        const b = ch[c];
+        b.in[N - H + n] = dst[c][i];
+        dst[c][i] = b.ready[n];
+      }
+      if (++n < H) continue;
+      n = 0;
+      for (const b of ch) {
+        for (let k = 0; k < N; k++) { re[k] = b.in[k] * win[k]; im[k] = 0; }
+        fft();
+        for (let k = 0; k < N; k++) { re[k] = Math.hypot(re[k], im[k]); im[k] = 0; }
+        fft();
+        for (let k = 0; k < N; k++) b.out[k] += re[k] / N * win[k] / 1.5;
+        b.ready.set(b.out.subarray(0, H));
+        b.out.copyWithin(0, H); b.out.fill(0, N - H);
+        b.in.copyWithin(0, H);
+      }
+    }
+  };
+  return node;
+}
+const EQ_FREQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+// 声の感じ: [キー, 名前, 高さ(半音), トーン(半音)]
+const VOICES = [["up", "声を高くする", 1, 0.5], ["down", "声を低くする", -1, -0.5], ["", "そのまま", 0, 0], ["thin", "高く細い声", 3, 2], ["deep", "低く太い声", -4, -3], ["gas", "ヘリウムガスの声", 0, 7], ["giant", "巨人の声", -9, -7]];
+const EQ_PRESETS = [
+  ["flat", "フラット", [0, 0, 0, 0, 0, 0, 0, 0, 0, 0]], ["bass", "低音を強く", [7, 6, 5, 3, 1, 0, 0, 0, 0, 0]],
+  ["treble", "高音を強く", [0, 0, 0, 0, 0, 1, 3, 5, 6, 7]], ["vocal", "声を聞きやすく", [-3, -2, -1, 1, 3, 4, 4, 2, 0, -1]],
+  ["loud", "ドンシャリ", [6, 5, 3, 0, -2, -2, 0, 3, 5, 6]], ["soft", "やわらかく", [2, 2, 1, 0, 0, -1, -2, -3, -4, -5]],
+];
+let userEq = null, userEqTimer = 0;
+api.fetchApi("/cca_generator/videoedit_eq").then((r) => r.json()).then((j) => { userEq ||= j.custom || null; }).catch(() => {});
+function saveUserEq(custom) {
+  userEq = custom;
+  clearTimeout(userEqTimer);
+  userEqTimer = setTimeout(() => api.fetchApi("/cca_generator/videoedit_eq", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ custom: userEq }) }).catch((e) => console.warn(e)), 400);
+}
+function auFx(el, fx, g = 1) {
+  const on = g > 1 || (fx && (fx.reverb || fx.echo || fx.bass || fx.treble || fx.tone || fx.pitch || fx.formant || EQ_FREQ.some((_, i) => fx["eq" + i])));
+  if (!on && !el._fx) return;
+  try {
+    const C = (st.actx ||= new AudioContext());
+    if (C.state === "suspended") C.resume().catch(() => {});
+    let n = el._fx;
+    if (!n) {
+      const src = C.createMediaElementSource(el), bass = C.createBiquadFilter(), treb = C.createBiquadFilter(), hp = C.createBiquadFilter(), lp = C.createBiquadFilter(), dry = C.createGain(), out = C.createGain(), px = fxVoice(C);
+      bass.type = "lowshelf"; bass.frequency.value = 200; treb.type = "highshelf"; treb.frequency.value = 3000; hp.type = "highpass"; lp.type = "lowpass";
+      const dl = C.createDelay(2), fb = C.createGain(), ew = C.createGain(), cv = C.createConvolver(), rw = C.createGain(), len = C.sampleRate * 2.2, ir = C.createBuffer(2, len, C.sampleRate);
+      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
+      cv.buffer = ir; dl.delayTime.value = 0.35;
+      const eq = EQ_FREQ.map((hz, i) => { const q = C.createBiquadFilter(); q.type = i === 0 ? "lowshelf" : i === 9 ? "highshelf" : "peaking"; q.frequency.value = hz; q.Q.value = 1.1; return q; });
+      for (let i = 0; i < 9; i++) eq[i].connect(eq[i + 1]);
+      src.connect(px); px.connect(eq[0]); eq[9].connect(bass); bass.connect(treb); treb.connect(hp); hp.connect(lp); lp.connect(dry); dry.connect(out);
+      lp.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(ew); ew.connect(out); lp.connect(cv); cv.connect(rw); rw.connect(out); out.connect(C.destination);
+      n = el._fx = { eq, px, bass, treb, hp, lp, fb, ew, rw, out };
+    }
+    const f = fx || {}, tone = f.tone || "";
+    n.px.pitch = clamp(+f.pitch || 0, -24, 24); n.px.formant = clamp(+f.formant || 0, -12, 12); n.px.keep = f.vkeep !== false; n.px.robot = tone === "robot";
+    n.eq.forEach((q, i) => { q.gain.value = clamp(+f["eq" + i] || 0, -12, 12); });
+    n.bass.gain.value = +f.bass || 0; n.treb.gain.value = +f.treble || 0;
+    n.hp.frequency.value = tone === "phone" ? 400 : tone === "radio" ? 250 : 10;
+    n.lp.frequency.value = tone === "phone" ? 3200 : tone === "radio" ? 5000 : tone === "muffle" ? 700 : 22000;
+    const e = (+f.echo || 0) / 100, r = (+f.reverb || 0) / 100;
+    n.fb.gain.value = e * 0.45; n.ew.gain.value = e * 0.6; n.rw.gain.value = r * 0.8; n.out.gain.value = Math.max(1, g);
+  } catch {}
+}
 function syncAudio(hard) {
   const alive = new Set();
   for (const a of P().audios || []) {
@@ -2590,12 +2599,13 @@ function syncAudio(hard) {
     const v = audioView(a), len = audioLen(a);
     const on = st.playing && st.t >= v.start && st.t < v.start + len;
     if (!on) { if (!el.paused) el.pause(); continue; }
-    let g = a.mute ? 0 : clamp(volAt(a, st.t - v.start), 0, 1);
+    let g = a.mute ? 0 : clamp(volAt(a, st.t - v.start), 0, 4);
     if (a.fadeIn > 0) g *= clamp((st.t - v.start) / a.fadeIn, 0, 1);
     if (a.fadeOut > 0) g *= clamp((v.start + len - st.t) / a.fadeOut, 0, 1);
-    el.volume = g;
+    el.volume = Math.min(1, g);
     el.playbackRate = v.speed;
     el.preservesPitch = a.keepPitch !== false;
+    auFx(el, a.fx, g);
     const want = v.in + (st.t - v.start) * v.speed;
     if (el.readyState >= 1 && (hard || Math.abs(el.currentTime - want) > 0.25)) el.currentTime = want;
     if (el.paused) el.play().catch(() => {});
@@ -2631,8 +2641,8 @@ function syncInspectorAnim() {
 function play() {
   if (!P().clips.length && !P().overlays.length && !(P().audios || []).length) return;
   if (st.t >= total() - 0.02) st.t = 0;
+  finishCrop();
   st.playing = true;
-  st.cropMode = false;
   st.clock = { t0: performance.now(), s0: st.t };
   $('[data-c="play"]').textContent = "⏸ 停止";
   syncAll(true);
@@ -2675,9 +2685,9 @@ function renderTimeline() {
   const deco = (it, len) => {
     let h = "";
     for (const k of it.kf || []) if (k.t >= -1e-6 && k.t <= len + 1e-6) h += `<i class="kfm" style="left:${k.t * st.pxs}px"></i>`;
-    if (it.tin?.type) h += `<i class="trm l" style="width:${Math.min(len, it.tin.dur || 0.5) * st.pxs}px"></i>`;
-    if (it.tout?.type) h += `<i class="trm r" style="width:${Math.min(len, it.tout.dur || 0.5) * st.pxs}px"></i>`;
-    if (it.loop?.type) h += `<i class="lpm" title="${esc(T("ずっと動かす: {0}", T(LOOP_NAMES[it.loop.type])))}">∿</i>`;
+    if (it.tin?.type) h += `<i class="trm l" style="width:${Math.min(len, Math.max(...trList(it.tin).map((x) => Number(x.dur) || 0.5), 0)) * st.pxs}px"></i>`;
+    if (it.tout?.type) h += `<i class="trm r" style="width:${Math.min(len, Math.max(...trList(it.tout).map((x) => Number(x.dur) || 0.5), 0)) * st.pxs}px"></i>`;
+    if (it.loop?.type) h += `<i class="lpm" title="${esc(T("ずっと動かす: {0}", loopList(it.loop).map((x) => T(LOOP_NAMES[x.type])).join("・")))}">∿</i>`;
     return h;
   };
   const lockedOf = (type, id) => !!(type === "clip" ? P().clips.find((c) => c.id === id) : type === "au" ? (P().audios || []).find((a) => a.id === id) : P().overlays.find((o) => o.id === id))?.locked;
@@ -2804,9 +2814,9 @@ function startBlockDrag(e) {
   const gOf = P().overlays.find((x) => x.id === id)?.gid, grpOnly = !!gOf && selOvs().every((x) => x.gid === gOf);
   const egroup = type === "ov" && edge && !grpOnly && st.msel.length > 1 && st.msel.includes(id) ? selOvs() : null;
   if (!group && !egroup) st.msel = [];
+  finishCrop();
   st.sel = { type, id };
-  st.cropMode = false;
-  const before = snapshot();
+  const before = snapshot(), head0 = headAt();
   const x0 = e.clientX, y0 = e.clientY;
   const item = type === "clip" ? P().clips.find((c) => c.id === id) : type === "au" ? P().audios.find((a) => a.id === id) : P().overlays.find((o) => o.id === id);
   if (type === "au" && item.link != null) { refresh(); return; }
@@ -2842,7 +2852,7 @@ function startBlockDrag(e) {
       showStretch(ev, item);
       renderTimeline();
       renderOverlays();
-      renderInspector();
+      dragInspector();
       return;
     }
     tg = edge || type === "au" || group ? null : layerTarget(ev, type, item);
@@ -2943,7 +2953,7 @@ function startBlockDrag(e) {
     }
     renderTimeline();
     renderOverlays();
-    renderInspector();
+    dragInspector();
     if (tg) showMark(tg, tg.bad || tg.label, !!tg.bad); else hideMark();
   };
   const up = () => {
@@ -2954,6 +2964,7 @@ function startBlockDrag(e) {
     $('[data-c="dhint"]').classList.remove("stretch");
     st.gorig = null;
     if (tg && !group) applyLayer(type, item, tg);
+    if (edge === "l" && (item.kind === "video" || item.link != null)) packHead(head0);
     commit(before);
     st.cur = -1;
     refresh();
@@ -3125,7 +3136,7 @@ const FDEF = { colorA: 1, strokeWidth: 0.08, strokeGap: 0, "tin.stagger": 0.7, "
 const FRANGE = { x: [-1, 2], y: [-1, 2], s: [0.01, 8], w: [0.01, 4], h: [0.01, 4], size: [0.005, 1], rot: [-3600, 3600], opacity: [0, 1],
   colorA: [0, 1], strokeWidth: [0, 0.5], strokeGap: [-1, 1], strokeDx: [-1, 1], strokeDy: [-1, 1], strokeAlpha: [0, 1], bgAlpha: [0, 1], bgPadX: [0, 3], bgPadY: [0, 3], bgOffX: [-3, 3], bgOffY: [-3, 3],
   "tin.stagger": [0, 0.95], "tout.stagger": [0, 0.95], ...Object.fromEntries(["visT", "visB", "visL", "visR"].flatMap((x) => [[`tin.${x}`, [-0.5, 5]], [`tout.${x}`, [-0.5, 5]]])), "tin.visF": [0, 1], "tout.visF": [0, 1],
-  volume: [0, 2], speed: [0.05, 16], fadeIn: [0, 600], fadeOut: [0, 600], "key.tol": [0, 1], "key.soft": [0.001, 1], "tin.dur": [0.05, 30], "tout.dur": [0.05, 30],
+  volume: [0, 4], speed: [0.05, 16], fadeIn: [0, 600], fadeOut: [0, 600], "key.tol": [0, 1], "key.soft": [0.001, 1], "tin.dur": [0.05, 30], "tout.dur": [0.05, 30],
   bgRadius: [0, 1], wrap: [0, 2], "loop.speed": [0.1, 5], "loop.amt": [0, 3], strokeBlur: [0, 0.5], "edge.size": [0.01, 0.5], "edge.amt": [0.1, 3], block: [0.005, 0.2],
   "mask.size": [0.05, 3], "mask.x": [-1, 1], "mask.y": [-1, 1], "mask.rot": [-360, 360], "mask.radius": [0, 1], "mask.points": [3, 12], "mask.feather": [0, 0.5],
   "mask.spinSpeed": [-5, 5], "mask.swing": [0, 180], "mask.pulseSpeed": [0.05, 5], "mask.pulseAmt": [0, 0.9],
@@ -3143,8 +3154,8 @@ const TRANS_FLAGS = { wipe_h: ["flipH"], wipe_v: ["flipV"], slide_h: ["flipH"], 
 const DIR_TYPES = ["drop", "bungee", "rise", "tumble", "drift", "stagger"];
 const DIR_NAMES = { top: "上", bottom: "下", left: "左", right: "右" };
 const LOOP_NAMES = { sway: "ゆらゆら", pendulum: "ふりこ", jiggle: "ぷるぷる", spin: "ぐるぐる", breeze: "なびく", hop: "ぴょこぴょこ", float: "ふわふわ", wave: "うねうね", shake: "ガタガタ",
-  beat: "ドキドキ", breathe: "すーはー", blink: "ぴかぴか", flicker: "チカチカ", focus: "ぼんやり ⇄ くっきり" };
-const LOOP_GROUPS = [["回る・ゆれる", ["sway", "pendulum", "jiggle", "spin", "breeze"]], ["上下・左右に動く", ["hop", "float", "wave", "shake"]], ["大きさが変わる", ["beat", "breathe"]], ["光り方・ぼかし", ["blink", "flicker", "focus"]]];
+  beat: "ドキドキ", pulse: "ビート", breathe: "すーはー", blink: "ぴかぴか", flicker: "チカチカ", focus: "ぼんやり ⇄ くっきり" };
+const LOOP_GROUPS = [["回る・ゆれる", ["sway", "pendulum", "jiggle", "spin", "breeze"]], ["上下・左右に動く", ["hop", "float", "wave", "shake"]], ["大きさが変わる", ["pulse", "beat", "breathe"]], ["光り方・ぼかし", ["blink", "flicker", "focus"]]];
 const PIN_NAMES = { "": "おまかせ", c: "真ん中", t: "上", b: "下", l: "左", r: "右" };
 const ANIM_ALL = new Set(["x", "y", "s", "w", "h", "size", "rot", "opacity"]);
 function selStart(s, type = st.sel?.type) { return type === "clip" ? starts()[P().clips.indexOf(s)] : type === "au" ? audioView(s).start : s.start; }
@@ -3164,23 +3175,27 @@ function showVal(k, v) {
   return PCT.has(k) ? r3(v * 100) : k === "rot" ? r3(v) : r3(v);
 }
 const ORDER_OPTS = [["fwd", "順番(前から)"], ["rev", "順番(後ろから)"], ["rand", "順番(ばらばら)"], ["sync", "同時"]];
-function transBox(s, which, title) {
-  const tr = s[which];
+// n: 何番目の効果か(0 = 1 つ目)。欄には data-n を付けて、2 つ目からは more の中へ書く
+const withN = (h, n) => (n ? h.replace(/ data-k="/g, ` data-n="${n}" data-k="`) : h);
+const powerRows = (which, x, fields, pc) => Object.entries(fields).map(([k, [label, , min, max, step, unit]]) => num(`${which}.${k}`, esc(T(which === "tout" ? label.replace("始めから見える量", "最後まで見える量").replace("始めの", "終わりの") : label)), r3(fxValue(x, which, k, pc) * unit), r3(min * unit), r3(max * unit), step)).join("");
+function transItem(s, which, tr, n) {
   const flags = TRANS_FLAGS[tr?.type] || [];
   const isText = s.kind === "text";
   const groups = TRANS_GROUPS.map(([g, ts]) => {
     const list = ts.filter((t) => isText || t !== "typing");
     return `<optgroup label="${esc(T(g))}">${list.map((t) => `<option value="${t}" ${tr?.type === t ? "selected" : ""}>${esc(T(TRANS_NAMES[t]))}</option>`).join("")}</optgroup>`;
   }).join("");
-  let h = `<div class="trbox"><b>${title}</b><label class="fl">効果<select data-k="${which}.type"><option value="">使わない</option>${groups}</select></label>`;
+  let h = `<label class="fl">${n ? esc(T("効果 {0}", n + 1)) : "効果"}<select data-k="${which}.type"><option value="">${n ? esc(T("外す")) : "使わない"}</option>${groups}</select></label>`;
   if (tr?.type) {
-    h += num(`${which}.dur`, "長さ(秒)", r3(tr.dur ?? 0.5), 0.05, 30, 0.05);
+    h += num(`${which}.dur`, "長さ(秒)", r3(tr.dur ?? 0.5), 0.05, 30, 0.05) + easeRow(which, tr);
     if (DIR_TYPES.includes(tr.type)) {
       const d = DIR_VEC[tr.dir] ? tr.dir : MOTION_DIR[tr.type];
       h += `<label class="fl">向き<select data-k="${which}.dir" title="入るときはその向きから入り、出るときはその向きへ出ていきます">${Object.entries(DIR_NAMES).map(([k, v]) => `<option value="${k}" ${d === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>`;
     } else if (!MOTION_IN.includes(tr.type) && tr.type !== "blur") {
       h += `<div class="row ckrow">${chk(`${which}.flipH`, "左右反転", tr.flipH, flags.includes("flipH") ? "" : "disabled")}${chk(`${which}.flipV`, "上下反転", tr.flipV, flags.includes("flipV") ? "" : "disabled")}${chk(`${which}.rev`, "効果反転(中から外 ⇄ 外から中)", tr.rev, flags.includes("rev") ? "" : "disabled")}</div>`;
     }
+    const pc = isText && !!tr.perChar && PER_CHAR.includes(tr.type);
+    h += powerRows(which, tr, transFields(tr, pc), pc);
     if (isText && PER_CHAR.includes(tr.type)) {
       h += chk(`${which}.perChar`, "一文字ずつ動かす", tr.perChar, `title="${esc(T("文字を 1 文字ずつ、少しずつずらして動かします"))}"`);
       if (tr.perChar) {
@@ -3200,7 +3215,17 @@ function transBox(s, which, title) {
     }
     if (tr.type !== "blur") h += chk(`${which}.blur`, "ぼかしも重ねる(入るときは ぼかし → 鮮明、出るときは 鮮明 → ぼかし)", tr.blur);
   }
-  return `${h}</div>`;
+  return withN(h, n);
+}
+const EASE_NAMES = { smooth: "なめらか(始めと終わりがゆっくり)", linear: "等倍", in: "次第に早く", out: "次第に遅く" };
+function easeRow(which, x) {
+  const cur = EASES.includes(x.ease) ? x.ease : easeDef(which, x);
+  return `<label class="fl">${esc(T("変化の方法"))}<select data-k="${which}.ease" title="${esc(T(which === "loop" ? "1 回の動きの中で、速さがどう変わるか" : "始めから終わりまでに、速さがどう変わるか"))}">${EASES.map((k) => `<option value="${k}" ${cur === k ? "selected" : ""}>${esc(T(EASE_NAMES[k]))}</option>`).join("")}</select></label>`;
+}
+const addBtn = (which, label) => `<button data-a="fxadd" data-w="${which}">＋ ${esc(T(label))}</button>`;
+function transBox(s, which, title) {
+  const first = s[which], more = first?.type ? first.more || [] : [];
+  return `<div class="trbox"><b>${title}</b>${transItem(s, which, first, 0)}${more.map((x, i) => `<div class="fxmore">${transItem(s, which, x, i + 1)}</div>`).join("")}${first?.type ? addBtn(which, "効果を追加") : ""}</div>`;
 }
 function edgeSec(s) {
   const e = s.edge || {};
@@ -3308,13 +3333,23 @@ function clipSec(s) {
     <div class="note">その時刻に見えている、すぐ下のレイヤー(画像・動画・文字。下のレイヤーも「下のレイヤーで切り抜く」なら、さらに下)の透明でない所を使います。下のレイヤーを動かすと、抜く形も動きます。</div>`;
   return sec("cl", `下のレイヤーで切り抜く${on ? " ●" : ""}`, h, on && st.secOpen.cl !== false);
 }
-function loopSec(s) {
-  const lp = s.loop || {};
+// ループの始まり(in)と終わり(out)。再生位置で「開始」「終了」を押して決める。いくつでも作れる
+function loopIoRows(s, lp, n) {
+  if (!lp?.type) return "";
+  const s0 = selStart(s, st.sel.type), len = selLen(s, st.sel.type), tm = (v) => r3(s0 + clamp(v, 0, len)).toFixed(2);
+  const L = loopRanges(s, lp, n);
+  return `<div class="row"><button data-a="lpin" data-w="${n}" title="${esc(T("再生位置から動き始めます(in)。何回でも足せます"))}">${esc(T("⇤ 開始(in)"))}</button><button data-a="lpout" data-w="${n}" title="${esc(T("再生位置で動きを止めます(out)"))}">${esc(T("終了(out) ⇥"))}</button></div>
+    ${L.length ? `<div class="kfl">${L.map((q, i) => (q[0] >= len || (q[1] != null && q[1] <= 0) ? "" : `<div class="kfrow" style="color:var(--text,#e9e1bd)"><span>in ${tm(q[0])}</span><span>${q[1] == null ? "out ―" : `out ${tm(q[1])}`} ${esc(T("秒"))}</span><button data-a="lpgo" data-w="${n}" data-i="${i}" title="${esc(T("この始まりの時刻へ移る"))}">${esc(T("移る"))}</button><button data-a="lpdel" data-w="${n}" data-i="${i}">${esc(T("消す"))}</button></div>`)).join("")}</div>` : `<div class="note">${esc(T("今は最初から最後まで動きます"))}</div>`}`;
+}
+function loopItem(s, lp, n) {
   const groups = LOOP_GROUPS.map(([g, ts]) => `<optgroup label="${esc(T(g))}">${ts.map((t) => `<option value="${t}" ${lp.type === t ? "selected" : ""}>${esc(T(LOOP_NAMES[t]))}</option>`).join("")}</optgroup>`).join("");
-  let h = `<label class="fl">動き<select data-k="loop.type"><option value="">使わない</option>${groups}</select></label>`;
+  let h = `<label class="fl">${n ? esc(T("動き {0}", n + 1)) : "動き"}<select data-k="loop.type"><option value="">${n ? esc(T("外す")) : "使わない"}</option>${groups}</select></label>${loopIoRows(s, lp, n)}`;
   if (lp.type) {
-    h += `${num("loop.speed", "速さ(倍)", r3(lp.speed ?? 1), 0.1, 5, 0.1)}${num("loop.amt", "強さ(%)", r3((lp.amt ?? 1) * 100), 0, 300, 10)}
-      <label class="fl">支点<select data-k="loop.pin" title="回る・大きさが変わるときの中心">${Object.entries(PIN_NAMES).map(([k, v]) => `<option value="${k}" ${(lp.pin || "") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>`;
+    h += (lp.type === "pulse"
+      ? num("loop.bpm", esc(T("テンポ(BPM)")), r3(lp.bpm ?? 120), 10, 400, 1, `title="${esc(T("1 分間に何回打つか。動画全体の時刻で打つので、ほかのレイヤーのビートともそろいます"))}"`) + num("loop.ofs", esc(T("打ち始めをずらす(秒)")), r3(lp.ofs ?? 0), -10, 10, 0.01)
+      : num("loop.speed", "速さ(倍)", r3(lp.speed ?? 1), 0.1, 5, 0.1))
+      + (["shake", "flicker"].includes(lp.type) ? "" : easeRow("loop", lp)) + num("loop.amt", esc(T("全体の強さ(%)")), r3((lp.amt ?? 1) * 100), 0, 300, 10) + powerRows("loop", lp, loopFields(lp), false)
+      + `<label class="fl">支点<select data-k="loop.pin" title="回る・大きさが変わるときの中心">${Object.entries(PIN_NAMES).map(([k, v]) => `<option value="${k}" ${(lp.pin || "") === k ? "selected" : ""}>${v}</option>`).join("")}</select></label>`;
     if (lp.type === "spin") h += `<label class="fl">回る向き<select data-k="loop.dir"><option value="cw" ${lp.dir !== "ccw" ? "selected" : ""}>右回り</option><option value="ccw" ${lp.dir === "ccw" ? "selected" : ""}>左回り</option></select></label>`;
     if (s.kind === "text") {
       h += chk("loop.perChar", "一文字ずつ動かす", lp.perChar, `title="${esc(T("文字を 1 文字ずつ、少しずつ遅らせて動かします(波のように)"))}"`);
@@ -3325,7 +3360,12 @@ function loopSec(s) {
       }
     }
   }
-  h += `<div class="note">表示している間、ずっとくり返します。入る・出るのトランジションや、キーフレームの動きと一緒に使えます。</div>`;
+  return withN(h, n);
+}
+function loopSec(s) {
+  const lp = s.loop || {}, more = lp.type ? lp.more || [] : [];
+  const h = `${loopItem(s, lp, 0)}${more.map((x, i) => `<div class="fxmore">${loopItem(s, x, i + 1)}</div>`).join("")}${lp.type ? addBtn("loop", "動きを追加") : ""}
+    <div class="note">表示している間、ずっとくり返します。入る・出るのトランジションや、キーフレームの動きと一緒に使えます。</div>`;
   return sec("lp", `ずっと動かす(ループ)${lp.type ? " ●" : ""}`, h, !!lp.type && st.secOpen.lp !== false);
 }
 function transSec(s) {
@@ -3357,7 +3397,7 @@ function kfSec(s, type) {
   return sec("kf", `動き(キーフレーム)<span data-kfn>${kf.length ? ` ◆${kf.length}` : ""}</span>`, `<div class="note">再生位置に、今の位置・大きさ・回転・不透明度を「◆ 記録」します。時刻を変えてもう一つ記録すると、その間をなめらかに動きます。
     キーフレームがあるときは、プレビューや上の欄で変えると、再生位置のキーフレームに入ります(無ければ作ります)。</div>
     <div class="row" style="margin-top:4px"><button data-a="kfadd">◆ 再生位置に記録</button><button data-a="kfclear" ${kf.length ? "" : "disabled"}>すべて消す</button></div>
-    <label class="fl">動き方<select data-k="kfEase" title="なめらか: ゆっくり動き始めて、ゆっくり止まる。一定の速さ: 同じ速さで動く"><option value="smooth" ${s.kfEase !== "linear" ? "selected" : ""}>なめらか</option><option value="linear" ${s.kfEase === "linear" ? "selected" : ""}>一定の速さ</option></select></label>
+    <label class="fl">動き方<select data-k="kfEase" title="なめらか: ゆっくり動き始めて、ゆっくり止まる。一定の速さ: 同じ速さで動く"><option value="smooth" ${["linear", "in", "out"].includes(s.kfEase) ? "" : "selected"}>なめらか</option><option value="linear" ${s.kfEase === "linear" ? "selected" : ""}>一定の速さ</option><option value="in" ${s.kfEase === "in" ? "selected" : ""}>次第に早く</option><option value="out" ${s.kfEase === "out" ? "selected" : ""}>次第に遅く</option></select></label>
     <div class="kfl" data-kfl>${kfListHtml(s, type)}</div>`, kf.length > 0 && st.secOpen.kf !== false);
 }
 function keySec(s, type) {
@@ -3408,6 +3448,16 @@ function tplSelect(s) {
     <button data-a="tpldel" ${st.tplSel ? "" : "disabled"} title="選んでいるテンプレートを消します(おすすめは隠します)">🗑 消す</button>
     ${S.hidden?.length ? `<button data-a="tplunhide" title="隠したおすすめを戻します">↺ おすすめを戻す(${S.hidden.length})</button>` : ""}</div>`;
 }
+// ドラッグの途中: 設定の欄は作り直さず、数字だけを 1 コマに 1 回書き換える(作り直すと重く、欄の高さやタブも動いて見える)。離したときに refresh() で全部を描き直す
+let inspRaf = 0;
+function dragInspector() {
+  inspRaf ||= requestAnimationFrame(() => {
+    inspRaf = 0;
+    const box = $('[data-c="insp"]'), s = findSel(), k = s && `${st.sel.type}${s.id}`;
+    if (!s || (box.dataset.for !== k && box.dataset.for !== `${k}p`)) { renderInspector(); return; }
+    for (const el of box.querySelectorAll("[data-k]")) if (el !== document.activeElement) setField(el, s);
+  });
+}
 function renderInspector() {
   const box = $('[data-c="insp"]');
   markTools();
@@ -3438,7 +3488,7 @@ function renderInspector() {
       ${num("speed", "速さ(%)", r3(spd(s) * 100), 5, 1600, 5)}
       <div class="note">100% がそのまま。200% で 2 倍速(長さは半分)、50% でゆっくり(長さは 2 倍)。タイムラインの「⇔ 伸縮」をオンにして(または Shift を押しながら)端をドラッグしても変えられます。
         つながっている音声も同じ速さになります(音の高さは音声の設定で)。</div>
-      ${la ? `<div class="row" style="margin-top:6px"><button data-a="selau" title="この動画の音(音声の段)を選んで、音量などを変えます">🔊 この動画の音を調節</button></div>` : ""}`);
+      ${la ? `<div class="row" style="margin-top:6px"><button data-a="selau" title="この動画の音(音声の段)を選んで、音量などを変えます">🔊 この動画の音を調節</button><button data-a="auonly" title="映像を外して、この動画の音だけを音声の段に残します">🎵 音だけにする</button></div>` : ""}`);
     h += sec("crop", "画面を切り取る", `<div class="row"><button data-a="crop" class="${st.cropMode ? "on" : ""}">▭ 画面で範囲を指定</button><button data-a="uncrop">切り取りを外す</button></div>
       <div class="xy" style="margin-top:4px">${["x", "y", "w", "h"].map((k, i) => `<input type="number" data-k="crop${i}" value="${cr[i]}" title="${["左", "上", "幅", "高さ"][i]}(px)">`).join("")}</div>
       <div class="note">左・上・幅・高さ(元の動画の画素)。切り取った範囲は、書き出す大きさに合わせて拡大・縮小します。</div>`);
@@ -3450,7 +3500,7 @@ function renderInspector() {
     if (linked) h += `<div class="note">🔗 動画とつながっています(置く所・使う所・速さは動画と同じ)。切り離すと、音だけを別に動かせます。</div>
       <div class="row" style="margin-top:4px"><button data-a="unlink">切り離す</button><button data-a="selclip">つながっている動画を選ぶ</button></div>`;
     const vk = s.vkf || [];
-    h += sec("au", "音量", `${num("volume", vk.length ? "音量(%・再生位置)" : "音量(%)", r3(volAt(s, st.t - v.start) * 100), 0, 200, 5)}
+    h += sec("au", "音量", `${num("volume", vk.length ? "音量(%・再生位置)" : "音量(%)", r3(volAt(s, st.t - v.start) * 100), 0, 400, 5)}
       <div class="vmeter" data-c="vmeter" title="${esc(T("再生位置の音の大きさ(音量・フェードを掛けたあと)。白い線は一番大きい所"))}"><i></i><b></b><span></span></div>
       ${chk("mute", "無音にする(ミュート)", s.mute)}
       <div class="note">音声が全部無音(またはミュート)なら、音の無いファイルで書き出します。</div>
@@ -3458,13 +3508,26 @@ function renderInspector() {
     h += sec("kf", `音量の動き(キーフレーム)<span data-kfn>${vk.length ? ` ◆${vk.length}` : ""}</span>`, `<div class="note">再生位置に、今の音量を「◆ 記録」します。時刻を変えてもう一つ記録すると、その間で音量が変わります。
       キーフレームがあるときは、上の「音量」を変えると、再生位置のキーフレームに入ります(無ければ作ります)。タイムラインの音声の段に、黄色い線で出ます。</div>
       <div class="row" style="margin-top:4px"><button data-a="vkadd">◆ 再生位置に記録</button><button data-a="vkclear" ${vk.length ? "" : "disabled"}>すべて消す</button></div>
-      <label class="fl">動き方<select data-k="vkEase" title="なめらか: ゆっくり変わり始めて、ゆっくり止まる。一定の速さ: 同じ速さで変わる"><option value="smooth" ${s.vkEase !== "linear" ? "selected" : ""}>なめらか</option><option value="linear" ${s.vkEase === "linear" ? "selected" : ""}>一定の速さ</option></select></label>
+      <label class="fl">動き方<select data-k="vkEase" title="なめらか: ゆっくり変わり始めて、ゆっくり止まる。一定の速さ: 同じ速さで変わる"><option value="smooth" ${["linear", "in", "out"].includes(s.vkEase) ? "" : "selected"}>なめらか</option><option value="linear" ${s.vkEase === "linear" ? "selected" : ""}>一定の速さ</option><option value="in" ${s.vkEase === "in" ? "selected" : ""}>次第に早く</option><option value="out" ${s.vkEase === "out" ? "selected" : ""}>次第に遅く</option></select></label>
       <div class="kfl">${vk.map((q, i) => `<div class="kfrow"><span>◆ ${r3(v.start + q.t).toFixed(2)} ${T("秒")}</span><span class="kv">${T("音量")} ${Math.round(q.v * 100)}%</span>
         <button data-a="vkgo" data-i="${i}" title="${T("このキーフレームの時刻へ移る")}">${T("移る")}</button><button data-a="vkdel" data-i="${i}">${T("消す")}</button></div>`).join("") || `<div class="note">${T("まだありません")}</div>`}</div>`, vk.length > 0 && st.secOpen.kf !== false);
     h += sec("main", "置く所・使う所・速さ", `${num("start", "置く時刻(秒)", r3(v.start), 0, 99999, 0.01, dis)}
       ${num("in", "元の音声のどこから(秒)", r3(v.in), 0, s.dur || 99999, 0.01, dis)}${num("out", "元の音声のどこまで(秒)", r3(v.out), 0, s.dur || 99999, 0.01, dis)}
       ${num("speed", "速さ(%)", r3(v.speed * 100), 5, 1600, 5, dis)}${chk("keepPitch", "速さを変えても音の高さを保つ(タイムストレッチ)", s.keepPitch !== false)}
       <div class="note">高さを保たないと、速くすると高い声、遅くすると低い声になります。</div>`);
+    { const fx = s.fx || {}, fr = (k, l, mn, mx, stp, tip = "") => `<label class="fl" ${tip ? `title="${esc(T(tip))}"` : ""}>${T(l)}<input type="range" data-k="fx.${k}" min="${mn}" max="${mx}" step="${stp}" value="${fx[k] ?? 0}"><input type="number" data-k="fx.${k}" min="${mn}" max="${mx}" step="${stp}" value="${fx[k] ?? 0}"></label>`;
+      h += sec("voice", T("声の高さ・トーン"), `<label class="fl">${T("声の感じ")}<select data-k="fx.vp">${VOICES.map(([k, l]) => `<option value="${k}" ${(fx.vp || (fx.pitch || fx.formant ? "custom" : "")) === k ? "selected" : ""}>${T(l)}</option>`).join("")}<option value="custom" ${fx.vp === "custom" || (!fx.vp && (fx.pitch || fx.formant)) ? "selected" : ""}>${T("自分で調整")}</option></select></label>
+        ${fr("pitch", "声の高さ(半音)", -24, 24, 0.1, "長さは変えずに、音の高さだけを上げ下げします")}${fr("formant", "声のトーン(太い ⇔ 細い)", -12, 12, 0.1, "声の高さは変えずに、響き(フォルマント)だけを変えます。下げると太く大人っぽい声、上げると細く子どもっぽい声になります")}
+        ${chk("fx.vkeep", T("高さを変えても、声の太さを保つ"), fx.vkeep !== false)}
+        <div class="note">${T("外すと、テープの早回しのように、高さと一緒に太さも変わります(楽器や効果音に向いています)。")}</div>`, !!(fx.pitch || fx.formant));
+      h += sec("aufx", "音の効果", `${fr("reverb", "残響(リバーブ・%)", 0, 100, 1, "広い部屋やホールで鳴っているような響きを足します")}${fr("echo", "やまびこ(エコー・%)", 0, 100, 1, "少し遅れて同じ音が返ってきます")}
+        ${fr("bass", "低音(dB)", -30, 30, 1)}${fr("treble", "高音(dB)", -15, 15, 1)}
+        <label class="fl">${T("音の色")}<select data-k="fx.tone">${[["", "そのまま"], ["phone", "電話の声"], ["radio", "ラジオ"], ["muffle", "こもった音(壁の向こう)"], ["robot", "ロボット"]].map(([v, l]) => `<option value="${v}" ${(fx.tone || "") === v ? "selected" : ""}>${T(l)}</option>`).join("")}</select></label>
+        <label class="fl">${T("イコライザー")}<select data-k="fx.eqp">${EQ_PRESETS.map(([k, l]) => `<option value="${k}" ${(fx.eqp || "flat") === k ? "selected" : ""}>${T(l)}</option>`).join("")}<option value="custom" ${fx.eqp === "custom" ? "selected" : ""}>${T("自分で調整")}</option></select></label>
+        ${EQ_FREQ.map((hz, i) => fr("eq" + i, hz < 1000 ? `${hz}Hz` : `${hz / 1000}kHz`, -12, 12, 1)).join("")}
+        ${chk("fx.norm", "音量をそろえる(ノーマライズ)", !!fx.norm)}
+        <div class="note">${T("音量をそろえるは、書き出したファイルで効きます(再生中の確認ではかかりません)。")}</div>`, !!Object.keys(fx).length);
+    }
   } else if (s.kind === "text") {
     h = `<h4>文字</h4>`;
     h += textSectionsHtml(s, {
@@ -3495,8 +3558,8 @@ function renderInspector() {
   } else {
     h = `<h4>${s.kind === "image" ? "画像" : "動画"}: ${esc(s.name)}</h4>`;
     if (s.kind === "video") h += sec("main", "使う所・速さ・音", `${num("in", "元の動画のどこから(秒)", s.in, 0, s.dur, 0.01)}${num("speed", "速さ(%)", r3(spd(s) * 100), 5, 1600, 5)}
-      ${P().audios.some((a) => a.link === s.id) ? `<div class="row" style="margin-top:6px"><button data-a="selau" title="この動画の音(音声の段)を選んで、音量などを変えます">🔊 この動画の音を調節</button></div>`
-    : `${chk("audio", "音を入れる", s.audio)}${num("volume", "音量(%)", r3((s.volume ?? 1) * 100), 0, 200, 5)}`}`);
+      ${P().audios.some((a) => a.link === s.id) ? `<div class="row" style="margin-top:6px"><button data-a="selau" title="この動画の音(音声の段)を選んで、音量などを変えます">🔊 この動画の音を調節</button><button data-a="auonly" title="映像を外して、この動画の音だけを音声の段に残します">🎵 音だけにする</button></div>`
+    : `${chk("audio", "音を入れる", s.audio)}${num("volume", "音量(%)", r3((s.volume ?? 1) * 100), 0, 400, 5)}`}`);
     if (s.kind === "video") {
       const cr = s.crop || [0, 0, s.vw || 16, s.vh || 9];
       h += sec("crop", "画面を切り取る", `<div class="row">${st.cropMode
@@ -3504,7 +3567,7 @@ function renderInspector() {
         : `<button data-a="crop">▭ 画面で範囲を指定</button><button data-a="uncrop">切り取りを外す</button>`}</div>
       <div class="xy" style="margin-top:4px">${["x", "y", "w", "h"].map((k, i) => `<input type="number" data-k="crop${i}" value="${cr[i]}" title="${["左", "上", "幅", "高さ"][i]}(px)">`).join("")}</div>
       <div class="row" style="margin-top:6px"><button data-a="fitcrop" title="書き出す動画の大きさを、この動画(切り取った範囲)と同じにして、画面いっぱいに置きます">⤢ 書き出す大きさをこの範囲に合わせる</button></div>
-      <div class="note">${st.cropMode ? "枠の角・中をドラッグして範囲を決め、「✂ この範囲で切り取る」(Enter)で切り取ります。「やめる」(Esc)で指定する前に戻ります。" : "左・上・幅・高さ(元の動画の画素)。「▭ 画面で範囲を指定」で、画面の枠を動かして決められます。"}</div>
+      <div class="note">${st.cropMode ? "枠の角・辺・中をドラッグして範囲を決め、「✂ この範囲で切り取る」(Enter)で切り取ります。「やめる」(Esc)で指定する前に戻ります。" : "左・上・幅・高さ(元の動画の画素)。「▭ 画面で範囲を指定」で、画面の枠を動かして決められます。"}</div>
       <div class="note">切り取ると、幅はそのままで縦横比が合います。画面いっぱいの動画を切り取ったときは、書き出す大きさも切り取った範囲になります。</div>`);
     }
     h += posSec(s, type, timeRows(s)) + adjSec(s) + edgeSec(s) + maskSec(s) + clipSec(s) + olSec(s) + keySec(s, type) + kfSec(s, type) + transSec(s) + loopSec(s);
@@ -3516,8 +3579,14 @@ function renderInspector() {
   st.secs?.insp.rerendered();
   updateMeter();
 }
+// 2 つ目からの効果(data-n)を、1 つ目と同じ名前の欄として読み書きするための入れ物
+function fxAt(s, k, n) { const a = k.split(".")[0]; return { kind: s.kind, [a]: s[a]?.more?.[n - 1] || null }; }
+const FX_KEY = /^(tin|tout|loop)\.(sz|ang|op0|dst|bnc|cnt|dens|rv|bl|mx|my|op|b2|len|rate)$/;
 function setField(el, s) {
   const k = el.dataset.k;
+  if (el.dataset.n) s = fxAt(s, k, Number(el.dataset.n));
+  if (/\.ease$/.test(k)) { const a = k.split(".")[0], o = s[a] || {}; el.value = EASES.includes(o.ease) ? o.ease : easeDef(a, o); return; }
+  if (FX_KEY.test(k)) { const [a, b] = k.split("."), o = s[a] || {}, pc = pcOn(o, s.kind), v = fxValue(o, a, b, pc), f = (a === "loop" ? loopFields(o) : transFields(o, pc))[b]; if (f) el.value = r3(v * f[5]); return; }
   if (el.dataset.f !== undefined) return;
   if (/^crop\d$/.test(k)) el.value = (s.crop || (st.sel?.type === "ov" ? [0, 0, s.vw || 16, s.vh || 9] : [0, 0, s.w, s.h]))[Number(k[4])];
   else if (k === "font") el.value = s.font || "";
@@ -3530,8 +3599,79 @@ function setField(el, s) {
     else el.value = showVal(k, v);
   }
 }
+// ループの始まりと終わりは、ループごとに別。前の版で作った物は、キーフレームの印(k.lp / k.lpm)で持っている
+const clearLoop = (s, lp) => { for (const q of s.kf || []) { if (!loopMark(q, lp)) continue; if (!lp?.id) { delete q.lp; continue; } q.lpm = { ...q.lpm }; delete q.lpm[lp.id]; if (!Object.keys(q.lpm).length) delete q.lpm; } };
+const loopId = () => "l" + Math.random().toString(36).slice(2, 8);
+function loopRanges(s, lp, n) {
+  const io = loopIo(lp); if (io) return io.map((q) => [...q]);
+  const L = n && !lp?.id ? [] : (s.kf || []).filter((q) => loopMark(q, lp)).sort((a, b) => a.t - b.t), out = [];
+  if (L.length && loopMark(L[0], lp) === "off") out.push([0, null]);
+  for (const q of L) { const z = out[out.length - 1]; if (z && z[1] == null) z[1] = q.t; if (loopMark(q, lp) === "on") out.push([q.t, null]); }
+  return out;
+}
+const loopAt = (s, n) => (n ? s.loop?.more?.[n - 1] : s.loop);
+function putLoopRanges(s, n, L) {
+  const lp = loopAt(s, n); if (!lp) return;
+  clearLoop(s, lp);
+  const v = { ...lp, io: L.sort((a, b) => a[0] - b[0]) }; if (!L.length) delete v.io;
+  if (n) { const more = [...s.loop.more]; more[n - 1] = v; s.loop = { ...s.loop, more }; } else s.loop = v;
+}
+// 開始: 動いている所の中なら、その始まりを移す。ほかは、新しい始まりを足す。終了: すぐ前の始まりの終わりにする(始まりが無ければ、最初から)
+function loopMarkAt(s, type, n, out) {
+  const len = selLen(s, type), t = r3(st.t - selStart(s, type));
+  if (t < -0.001 || t > len + 0.001) { ctx.notify(T("再生位置を、このレイヤーがある所に合わせてください"), "error"); return; }
+  const L = loopRanges(s, loopAt(s, n), n), p = L.filter((q) => q[0] < t - 0.005).pop();
+  if (out) {
+    if (L.some((q) => Math.abs(q[0] - t) <= 0.005)) { ctx.notify(T("終了は、開始より後ろの時刻で押してください"), "error"); return; }
+    if (p) p[1] = t; else if (t > 0.005) L.push([0, t]); else { ctx.notify(T("ここでは決められません。再生位置を、レイヤーの途中に合わせてください"), "error"); return; }
+  } else {
+    if (t >= len - 0.005) { ctx.notify(T("ここでは決められません。再生位置を、レイヤーの途中に合わせてください"), "error"); return; }
+    if (L.some((q) => Math.abs(q[0] - t) <= 0.005)) return;
+    if (p && (p[1] == null || p[1] > t + 0.005)) p[0] = t; else L.push([t, null]);
+  }
+  change(() => putLoopRanges(s, n, L));
+}
+function setLoop(s, type, n, v) {
+  const more = [...(s.loop?.more || [])], cur = n ? more[n - 1] : s.loop;
+  if (n && !cur) return false;
+  let lp = cur?.type ? cur : null; if (n && lp && !lp.id) lp = { ...lp, id: loopId() };
+  if (!v) { // 外す。1 つ目を外したら、2 つ目を 1 つ目にする(始まりと終わりは、そのループの物のまま)
+    if (lp) clearLoop(s, lp);
+    if (n) more.splice(n - 1, 1);
+    else { const x = more.shift(); s.loop = x ? { id: loopId(), ...x } : null; if (!x) return true; }
+    s.loop = { ...s.loop, more }; if (!more.length) delete s.loop.more; return true;
+  }
+  const keep = { speed: 1, amt: 1, ...(lp || {}) }; if (lp && lp.type !== v) for (const x of Object.keys(keep)) if (x === "ease" || FX_KEY.test(`loop.${x}`)) delete keep[x]; // 効果を変えたら、前の効果の強さは残さない
+  if (!lp) clearLoop(s, null);
+  lp = { ...keep, type: v };
+  st.secOpen.lp = true;
+  if (n) { more[n - 1] = lp; s.loop = { ...s.loop, more }; } else s.loop = lp;
+  return true;
+}
 function applyField(s, type, k, el) {
-  if (k === "vkEase") { s.vkEase = el.value === "linear" ? "linear" : "smooth"; return true; }
+  if (k === "loop.type") return setLoop(s, type, Number(el.dataset?.n) || 0, el.value);
+  if (el.dataset?.n) {
+    const n = Number(el.dataset.n), a = k.split(".")[0], x = fxAt(s, k, n), more = [...(s[a]?.more || [])];
+    if (!s[a] || !applyField(x, type, k, { value: el.value, checked: el.checked, type: el.type, tagName: el.tagName, dataset: {} })) return false;
+    if (x[a]?.type) more[n - 1] = x[a]; else more.splice(n - 1, 1);
+    s[a] = { ...s[a], more };
+    if (!more.length) delete s[a].more;
+    return true;
+  }
+  if (/^(tin|tout|loop)\.type$/.test(k) && !el.value) { // 1 つ目を外したら、2 つ目を 1 つ目にする
+    const a = k.split(".")[0], [x, ...rest] = s[a]?.more || [];
+    if (x) { s[a] = { ...x, ...(rest.length ? { more: rest } : {}) }; return true; }
+  }
+  if (/^(tin|tout|loop)\.type$/.test(k)) { // 効果を変えたら、前の効果の強さは残さない
+    const a = k.split(".")[0]; if (s[a] && s[a].type !== el.value) { s[a] = { ...s[a] }; for (const x of Object.keys(s[a])) if (x === "ease" || FX_KEY.test(`${a}.${x}`)) delete s[a][x]; }
+  }
+  if (FX_KEY.test(k)) {
+    const [a, b] = k.split("."), v = Number(el.value), o = s[a]; if (el.value === "" || Number.isNaN(v) || !o) return false;
+    const f = (a === "loop" ? loopFields(o) : transFields(o, pcOn(o, s.kind)))[b]; if (!f) return false;
+    s[a] = { ...o, [b]: Math.round(clamp(v / f[5], f[2], f[3]) * 1e5) / 1e5 };
+    return true;
+  }
+  if (k === "vkEase") { s.vkEase = EASES.includes(el.value) ? el.value : "smooth"; return true; }
   if (k.startsWith("grp.")) {
     if (!s.gid) return false;
     const [, which, f] = k.split("."), g = ((P().groups ||= {})[s.gid] ||= {}), x = (g[which] = { order: "fwd", stagger: 0.7, ...(g[which] || {}) });
@@ -3574,11 +3714,6 @@ function applyField(s, type, k, el) {
     if (el.value) st.secOpen.eg = true;
     return true;
   }
-  if (k === "loop.type") {
-    s.loop = el.value ? { speed: 1, amt: 1, ...(s.loop || {}), type: el.value } : null;
-    if (el.value) st.secOpen.lp = true;
-    return true;
-  }
   if (k === "mask.shape") {
     const was = s.mask?.shape;
     s.mask = SHAPE_KEYS.has(el.value) || (el.value === "path" && s.mask?.pts?.length) ? { ...MASK_DEF, ...(s.mask || {}), shape: el.value } : null;
@@ -3611,6 +3746,10 @@ function applyField(s, type, k, el) {
   if (k === "ol.on") {
     s.ol = el.checked ? { w: 0.01, blur: 0, color: "#ffffff", alpha: 1, ...(s.ol || {}), on: true } : s.ol ? { ...s.ol, on: false } : null;
     if (el.checked) st.secOpen.ol = true;
+    return true;
+  }
+  if (/^(tin|tout|loop)\.ease$/.test(k)) { // 初めの方法のときは書かない
+    s[a] = { ...(s[a] || {}), ease: el.value }; if (el.value === easeDef(a, s[a])) delete s[a].ease;
     return true;
   }
   if (k === "loop.pin" || k === "loop.dir") { s.loop = { ...(s.loop || {}), [b]: el.value || undefined }; return true; }
@@ -3673,17 +3812,22 @@ function onInspectorInput(e) {
   if (!k || !s) return;
   const type = st.sel.type;
   const before = snapshot();
-  if (!applyField(s, type, k, el)) return;
+  if (!(type === "ov" && s.kind === "text" && ["text", "size", "font", "wrap"].includes(k) ? keepOvEdge(s, () => applyField(s, type, k, el)) : applyField(s, type, k, el))) return;
+  if (k === "fx.vp") { const v = VOICES.find((x) => x[0] === el.value); if (v) { s.fx.pitch = v[2]; s.fx.formant = v[3]; delete s.fx.vkeep; } }
+  if (k === "fx.pitch" || k === "fx.formant") { s.fx.vp = "custom"; const q = el.closest("details")?.querySelector('[data-k="fx.vp"]'); if (q) q.value = "custom"; }
+  if (k === "fx.eqp") { const p = EQ_PRESETS.find((x) => x[0] === el.value); const g = p ? p[2] : userEq; if (g) g.forEach((v, i) => { s.fx["eq" + i] = v; }); }
+  else if (/^fx\.eq\d$/.test(k)) { s.fx.eqp = "custom"; saveUserEq(EQ_FREQ.map((_, i) => +s.fx["eq" + i] || 0)); }
+  if (k.startsWith("fx.")) for (const o of el.closest("label")?.querySelectorAll("input") || []) if (o !== el && o.dataset.k === k) o.value = el.value;
   if (type === "ov" && s.gid && /^(tin|tout)\./.test(k)) { const w = k.split(".")[0]; for (const m of P().overlays) if (m !== s && m.gid === s.gid) { if (s[w]) m[w] = deep(s[w]); else delete m[w]; } }
   commit(before);
   if (type === "clip") st.cur = -1;
-  const rebuild = (el.tagName === "SELECT" && (k === "key.mode" || k === "edge.mode" || k === "mosaic" || k === "shape" || k === "alt" || k === "mask.alt" || /\.type$/.test(k) || k === "mask.shape" || k === "mask.spin" || k === "mask.pulse")) || k === "ol.on" || /^(tin|tout|loop)\.(perChar|order|vis)$/.test(k) || /^grp\.(tin|tout)\.order$/.test(k);
+  const rebuild = (el.tagName === "SELECT" && (k === "fx.eqp" || k === "fx.vp" || k === "key.mode" || k === "edge.mode" || k === "mosaic" || k === "shape" || k === "alt" || k === "mask.alt" || /\.type$/.test(k) || k === "mask.shape" || k === "mask.spin" || k === "mask.pulse")) || k === "ol.on" || /^(tin|tout|loop)\.(perChar|order|vis)$/.test(k) || /^grp\.(tin|tout)\.order$/.test(k);
   if (rebuild) delete $('[data-c="insp"]').dataset.for;
   refresh(!rebuild);
   if (!rebuild) syncKfList(s, type);
   if (type === "clip") seek(st.t);
 }
-function kfAction(a, s, i) {
+async function kfAction(a, s, i) {
   const type = st.sel.type;
   const s0 = selStart(s, type), len = selLen(s, type);
   if (a === "kfgo") { const k = s.kf?.[i]; if (k) seek(s0 + k.t); return; }
@@ -3693,8 +3837,9 @@ function kfAction(a, s, i) {
     change(() => {
       const cur = curAnim(s, type);
       const ad = (type === "clip" || ["image", "video"].includes(s.kind)) ? adjRaw(s, tl) : null;
+      const kq0 = (s.kf || []).find((k) => Math.abs(k.t - tl) < 0.03), lp0 = kq0?.lp, lpm0 = kq0?.lpm;
       s.kf = (s.kf || []).filter((k) => Math.abs(k.t - tl) >= 0.03);
-      s.kf.push({ t: tl, ...cur, ...(adjOn(ad) || adjKfOn(s) ? { adj: { ...(ad || {}) } } : {}) });
+      s.kf.push({ t: tl, ...cur, ...(lp0 ? { lp: lp0 } : {}), ...(lpm0 ? { lpm: lpm0 } : {}), ...(adjOn(ad) || adjKfOn(s) ? { adj: { ...(ad || {}) } } : {}) });
       s.kf.sort((x, y) => x.t - y.t);
     });
     st.secOpen.kf = true;
@@ -3708,7 +3853,7 @@ function kfAction(a, s, i) {
     return;
   }
   if (a === "kfclear") {
-    if (!confirm(T("キーフレームをすべて消しますか? (今の再生位置の位置・大きさなどが残ります)"))) return;
+    if (!await confirm(T("キーフレームをすべて消しますか? (今の再生位置の位置・大きさなどが残ります)"))) return;
     change(() => { Object.assign(s, curAnim(s, type)); s.kf = []; });
   }
 }
@@ -3746,6 +3891,7 @@ function applyTemplate(v) {
   change(() => {
     const style = { ...it.style };
     Object.assign(s, STYLE_RESET, style);
+    if (style?.font === "") delete s.font;  // 「(標準)」のフォントで保存したテンプレート
     if (style.size != null && s.kf?.length) for (const k of s.kf) k.size = style.size;
   });
   delete $('[data-c="insp"]').dataset.for;
@@ -3757,11 +3903,12 @@ async function templateAction(a, btn) {
   try {
     if (a === "tplsave") {
       if (!s || s.kind !== "text") return;
-      const name = (prompt("テンプレートの名前", "") || "").trim();
+      const name = (await prompt("テンプレートの名前", "") || "").trim();
       if (!name) return;
-      if (st.styles?.user.some((x) => x.name === name) && !confirm(T("「{0}」はもうあります。上書きしますか?", name))) return;
+      if (st.styles?.user.some((x) => x.name === name) && !await confirm(T("「{0}」はもうあります。上書きしますか?", name))) return;
       const style = {};
       for (const k of STYLE_KEYS) if (s[k] != null && s[k] !== "") style[k] = s[k];
+      style.font = s.font || "";  // フォントは「(標準)」(空)も入れる。当てはめたときに、そのフォントにする
       await postStyles({ action: "save", name, style });
       st.tplSel = `u:${name}`;
       ctx.notify(T("テンプレート「{0}」を保存しました", name), "info", btn);
@@ -3769,10 +3916,10 @@ async function templateAction(a, btn) {
       const it = findTemplate(st.tplSel);
       if (!it) return;
       if (it.user) {
-        if (!confirm(T("テンプレート「{0}」を消しますか?", it.name))) return;
+        if (!await confirm(T("テンプレート「{0}」を消しますか?", it.name))) return;
         await postStyles({ action: "delete", name: it.name });
       } else {
-        if (!confirm(T("おすすめ「{0}」を一覧から隠しますか? (「おすすめを戻す」で戻せます)", T(it.name)))) return;
+        if (!await confirm(T("おすすめ「{0}」を一覧から隠しますか? (「おすすめを戻す」で戻せます)", T(it.name)))) return;
         await postStyles({ action: "hide", name: it.name });
       }
       st.tplSel = "";
@@ -3819,6 +3966,12 @@ function onInspectorAction(e) {
   if (a === "crop") { if (st.cropMode) cancelCrop(); else startCropMode(s); return; }
   else if (a === "cropok") { applyCrop(); return; }
   else if (a === "cropno") { cancelCrop(); return; }
+  else if (a === "fxadd") {
+    const w = (btn || e.target.closest("[data-a]")).dataset.w;
+    const nl = { id: loopId(), type: "sway", speed: 1, amt: 1 };
+    change(() => { if (s[w]) s[w] = { ...s[w], more: [...(s[w].more || []), w === "loop" ? nl : { type: s[w].type === "fade" ? "zoom" : "fade", dur: s[w].dur ?? 0.5 }] }; if (s.gid && w !== "loop") for (const m of P().overlays) if (m !== s && m.gid === s.gid) m[w] = deep(s[w]); });
+    redrawInsp(); return;
+  }
   else if (a === "uncrop") { change(() => { s.crop = null; if (type === "ov") cropAspect(s); }); st.cropMode = false; }
   else if (a === "here") change(() => { const d = s.end - s.start; s.start = r3(st.t); s.end = r3(st.t + d); });
   else if (a === "toend") change(() => { s.end = r3(Math.max(s.start + MIN_LEN, total())); });
@@ -3834,7 +3987,13 @@ function onInspectorAction(e) {
       Object.assign(s, { x: 0.5, y: 0.5, w, h, rot: 0, opacity: 1, kf: [] });
     } else Object.assign(s, { x: 0.5, y: 0.5, s: 1, rot: 0, opacity: 1, kf: [] });
   });
-  else if (a === "fitcrop") change(() => { fitFirst(s); });
+  else if (a === "lpin" || a === "lpout") { loopMarkAt(s, type, Number(btn.dataset.w) || 0, a === "lpout"); redrawInsp(); return; }
+  else if (a === "lpgo" || a === "lpdel") {
+    const n = Number(btn.dataset.w) || 0, i = Number(btn.dataset.i), L = loopRanges(s, loopAt(s, n), n); if (!L[i]) return;
+    if (a === "lpgo") { seek(r3(selStart(s, type) + Math.max(0, L[i][0]))); return; }
+    L.splice(i, 1); change(() => putLoopRanges(s, n, L)); redrawInsp(); return;
+  }
+  else if (a === "fitcrop") { if (st.cropMode) applyCrop(true); else change(() => { fitFirst(s); }); }
   else if (a === "redrawpath") startPathDraw(s.id);
   else if (a === "ruleadd" || a === "ruledel") {
     const pre = btn.dataset.pre || "", i = Number(btn.dataset.i ?? -1);
@@ -3851,6 +4010,7 @@ function onInspectorAction(e) {
   else if (a === "vkgo") { const q = (s.vkf || [])[Number(btn.dataset.i)]; if (q) { if (st.playing) pause(); seek(audioView(s).start + q.t); } return; }
   else if (a === "selau") { const la = P().audios.find((x) => x.link === s.id); if (la) st.sel = { type: "au", id: la.id }; }
   else if (a === "selclip") { if (s.link != null) st.sel = P().overlays.some((o) => o.id === s.link) ? { type: "ov", id: s.link } : { type: "clip", id: s.link }; }
+  else if (a === "auonly") { const la = P().audios.find((x) => x.link === s.id); if (!la) return; change(() => { const v = audioView(la); Object.assign(la, { link: null, start: v.start, in: v.in, out: v.out, speed: v.speed }); if (type === "clip") P().clips = P().clips.filter((c) => c !== s); else P().overlays = P().overlays.filter((o) => o !== s); st.sel = { type: "au", id: la.id }; }); }
   else if (a === "unlink") change(() => { const v = audioView(s); Object.assign(s, { link: null, start: v.start, in: v.in, out: v.out, speed: v.speed }); });
   else if (a === "eyedrop") {
     st.eyedrop = !st.eyedrop;
@@ -3879,14 +4039,19 @@ function seekToSel() {
 }
 
 function refresh(keepInspector = false) {
+  if (st.cropMode && st.cropStart && st.sel?.id !== st.cropStart.id) finishCrop();
+  $('[data-c="frame"]')?.classList.toggle("cropping", st.cropMode);
   const vids = P().overlays.filter((o) => o.kind === "video").sort((a, b) => a.start - b.start);
   const has = P().overlays.length > 0;
+  const p0 = P(), snd = !has && !(p0.clips || []).length && (p0.audios || []).some((a) => a.src);
+  if (snd && !["mp3", "wav"].includes(p0.format)) { p0.autoFrom = p0.format || "mp4"; p0.format = "mp3"; }
+  else if (!snd && p0.autoFrom) { if (p0.format === "mp3") p0.format = p0.autoFrom; delete p0.autoFrom; }
   $('[data-c="empty"]').style.display = has ? "none" : "";
   $('[data-c="name"]').textContent = has ? `${vids.length ? `${vids[0].name}${vids.length > 1 ? ` + ${vids.length - 1}` : ""}` : T("文字・画像だけ")}${st.dirty ? " *" : ""}` : "";
   $('[data-c="undo"]').disabled = !st.undo.length;
   $('[data-c="redo"]').disabled = !st.redo.length;
   const ex = $('[data-c="export"]');
-  ex.disabled = !has || st.busy;
+  ex.disabled = !(has || (["mp3", "wav"].includes(P().format) && (P().audios || []).some((a) => a.src && !a.mute))) || st.busy;
   ex.textContent = T("🎬 書き出す({0})", FMT_LABEL[P().format] || "MP4");
   $('[data-c="play"]').disabled = !(total() > 0);
   $('[data-c="split"]').disabled = !has && !(P().audios || []).length;
@@ -3962,6 +4127,14 @@ function fontOptions(cur) {
 function fontCss(key) {
   const f = key && st.fonts?.find((x) => x.key === key);
   if (!f) return { fontFamily: "", fontWeight: "", fontStyle: "" };
+  if (f.css) {
+    if (!document.querySelector(`link[data-cca-gf="${CSS.escape(f.css)}"]`)) {
+      const l = document.createElement("link"); l.rel = "stylesheet"; l.href = f.css; l.dataset.ccaGf = f.css; document.head.appendChild(l);
+      l.onload = () => { document.fonts.load(`${f.weight || 400} 16px "${f.family}"`).then(() => fontChanged()).catch(() => {}); };
+      if (!st.gfWatch) { st.gfWatch = true; document.fonts.addEventListener?.("loadingdone", () => fontChanged()); }
+    }
+    return { fontFamily: `"${f.family}", sans-serif`, fontWeight: String(f.weight || 400), fontStyle: "normal" };
+  }
   if (!/\.ttc(#\d+)?$/i.test(f.key)) {
     let face = st.fontFaces.get(f.key);
     if (!face) {
@@ -4114,10 +4287,10 @@ function pick(kind) {
       document.body.appendChild(m);
     }
     const base = () => (kind === "image" ? st.media.images : kind === "audio" ? [...(st.media.audios || []), ...st.media.videos] : st.media.videos);
-    const listOf = () => [...new Set([...(ctx?.galleryFiles ? ctx.galleryFiles(kind === "image" ? "image" : "video") : []), ...base()])];
+    const listOf = () => [...new Set([...(ctx?.galleryFiles ? (kind === "audio" ? [...ctx.galleryFiles("audio"), ...ctx.galleryFiles("video")] : ctx.galleryFiles(kind)) : []), ...base()])];
     let list = listOf();
     m.innerHTML = `<div class="pb"><div class="ph2"><b>${kind === "image" ? "画像を選ぶ" : kind === "audio" ? "音声を選ぶ(音声ファイル・音のある動画)" : "動画を選ぶ"}</b>
-      <input data-f placeholder="絞り込み(文字を入力)"><button data-rf title="保存先(output)と input のファイルの一覧を読み直して、最新にします">更新</button><button data-up>挿入</button><button data-x>閉じる</button></div>
+      <input data-f placeholder="絞り込み(文字を入力)"><button data-rf title="保存先(output)と input のファイルの一覧を読み直して、最新にします">更新</button><button data-up>端末から選択</button><button data-x>閉じる</button></div>
       <div class="ls" data-ls></div></div>`;
     const ls = m.querySelector("[data-ls]");
     let loading = false;
@@ -4171,7 +4344,7 @@ function projectJson() {
   return JSON.stringify({
     size: p.size, fps: p.fps, bg: p.bg || "black", format: p.format || "mp4",
     out_prefix: pre ?? undefined,
-    export: { fps: Number(ex.fps) || 0, loop: Number(ex.loop) || 0, quality: Number(ex.quality) || 85, lossless: !!ex.lossless },
+    export: { fps: Number(ex.fps) || 0, loop: Number(ex.loop) || 0, quality: Number(ex.quality) || 85, lossless: !!ex.lossless, kbps: Number(ex.kbps) || 192 },
     clips: p.clips.map((c) => ({ src: c.src, in: c.in, out: c.out, crop: c.crop, speed: spd(c), x: c.x, y: c.y, s: c.s, rot: c.rot, opacity: c.opacity,
       kf: c.kf?.length ? c.kf : undefined, kfEase: c.kfEase, tin: c.tin || undefined, tout: c.tout || undefined, key: c.key || undefined, loop: c.loop?.type ? c.loop : undefined,
       edge: c.edge?.mode ? c.edge : undefined, adj: c.adj || undefined, adjOff: c.adjOff || undefined, asel: c.asel || undefined })),
@@ -4184,11 +4357,11 @@ function projectJson() {
     audios: (p.audios || []).map((a) => {
       const v = audioView(a);
       return { src: a.src, start: r3(v.start), in: r3(v.in), out: r3(v.out), speed: v.speed, volume: a.volume ?? 1, mute: !!a.mute,
-        keepPitch: a.keepPitch !== false, fadeIn: a.fadeIn || 0, fadeOut: a.fadeOut || 0, vkf: a.vkf?.length ? a.vkf : undefined, vkEase: a.vkEase || undefined };
+        keepPitch: a.keepPitch !== false, fadeIn: a.fadeIn || 0, fadeOut: a.fadeOut || 0, vkf: a.vkf?.length ? a.vkf : undefined, vkEase: a.vkEase || undefined, fx: a.fx && Object.keys(a.fx).length ? a.fx : undefined };
     }),
   });
 }
-const FMT_LABEL = { mp4: "MP4", webm: "WebM", webp: "WebP", gif: "GIF" };
+const FMT_LABEL = { mp4: "MP4", webm: "WebM", webp: "WebP", gif: "GIF", mp3: "MP3", wav: "WAV" };
 function renderExportOpts() {
   const p = P(), f = p.format || "mp4", ex = p.export || {};
   const box = $('[data-c="expopts"]');
@@ -4198,16 +4371,18 @@ function renderExportOpts() {
     if (f === "webp") h += `<label class="fl">画質(1〜100)<input type="number" data-e="quality" min="1" max="100" step="1" value="${ex.quality ?? 85}"></label>
       <label class="ck"><input type="checkbox" data-e="lossless" ${ex.lossless ? "checked" : ""}><span>ロスレス(劣化なし・ファイルが大きい)</span></label>`;
     if (f === "webp" || f === "gif") h += `<label class="fl">ループ回数<input type="number" data-e="loop" min="0" max="1000" step="1" value="${ex.loop ?? 0}" title="0 = ずっと繰り返す"></label>`;
-    h += `<label class="fl">書き出す fps<input type="number" data-e="fps" min="0" max="120" step="1" value="${ex.fps || 0}" title="0 = 上の fps と同じ"></label>`;
+    if (f === "mp3") h += `<label class="fl">音質<select data-e="kbps">${[128, 192, 256, 320].map((k) => `<option value="${k}" ${(ex.kbps || 192) === k ? "selected" : ""}>${k} kbps</option>`).join("")}</select></label>`;
+    if (f !== "mp3" && f !== "wav") h += `<label class="fl">書き出す fps<input type="number" data-e="fps" min="0" max="120" step="1" value="${ex.fps || 0}" title="0 = 上の fps と同じ"></label>`;
     box.innerHTML = h;
     box.dataset.sig = sig;
   }
   const notes = [];
   if (f === "mp4" && p.bg === "transparent") notes.push("MP4 は透明にできないので、背景は黒になります。透明にするなら WebM・WebP・GIF を選んでください。");
   if (f === "webp" || f === "gif") notes.push("WebP・GIF には音が入りません。");
+  if (f === "mp3" || f === "wav") notes.push("音声の段の音(動画の音も含む)だけを書き出します。映像は入りません。");
   if (f === "gif") notes.push("GIF は 256 色で、半透明は透明か不透明のどちらかになります。書き出す fps を 10〜15 にすると軽くなります(50 まで)。");
   if (f === "webm" && p.bg === "transparent") notes.push("透明な WebM は、対応したソフト(ブラウザ・動画編集ソフトなど)で透けて見えます。");
-  if (f !== "mp4" && p.bg !== "transparent") notes.push("背景を「透明」にすると、動画を小さくした所や、背景を透明にした所が透けます。");
+  if (f !== "mp4" && f !== "mp3" && f !== "wav" && p.bg !== "transparent") notes.push("背景を「透明」にすると、動画を小さくした所や、背景を透明にした所が透けます。");
   $('[data-c="fmtnote"]').innerHTML = notes.map((n) => esc(T(n))).join("<br>");
 }
 async function openWatermarkVideo(btn) {
@@ -4228,7 +4403,8 @@ async function openWatermarkVideo(btn) {
 }
 let exportId = null;
 async function exportVideo(btn) {
-  if ((!P().clips.length && !P().overlays.length) || st.busy) return;
+  finishCrop();
+  if ((!P().clips.length && !P().overlays.length && !(P().audios || []).some((a) => a.src)) || st.busy) return;
   pause();
   st.busy = true;
   const busy = $('[data-c="busy"]');
@@ -4406,7 +4582,7 @@ function bind() {
     const v = el.type === "checkbox" ? el.checked : Number(el.value);
     if (el.type !== "checkbox" && (el.value === "" || Number.isNaN(v))) return;
     const b = snapshot();
-    P().export = { ...(P().export || {}), [k]: el.type === "checkbox" ? v : clamp(v, Number(el.min), Number(el.max)) };
+    P().export = { ...(P().export || {}), [k]: el.type === "checkbox" || el.tagName === "SELECT" ? v : clamp(v, Number(el.min), Number(el.max)) };
     commit(b);
     refresh(true);
   };
@@ -4469,7 +4645,7 @@ function bind() {
     window.getSelection?.()?.removeAllRanges();
     leaveField();
     if (e.target.closest(".blk")) startBlockDrag(e);
-    else { st.sel = null; st.cropMode = false; refresh(); }
+    else { finishCrop(); st.sel = null; refresh(); }
   });
   $('[data-c="stage"]').addEventListener("pointerdown", (e) => {
     if (!st.eyedrop) return;
@@ -4484,7 +4660,7 @@ function bind() {
     setZoom(st.vz.z * (e.deltaY < 0 ? 1.15 : 1 / 1.15), e.clientX, e.clientY);
   }, { passive: false });
   stage.addEventListener("pointerdown", (e) => {
-    const onBg = e.button === 0 && st.vz.z > 1.001 && !e.target.closest('[data-c="frame"], .ov, .crop, .wbox, button, input, select');
+    const onBg = e.button === 0 && st.vz.z > 1.001 && !e.target.closest('[data-c="frame"], .ov, .crop, .selfr, button, input, select');
     if (!(e.button === 1 || e.button === 2 || onBg)) return;
     e.preventDefault();
     e.stopPropagation();
@@ -4500,7 +4676,7 @@ function bind() {
   $('[data-c="zout"]').onclick = () => setZoom(st.vz.z / 1.25);
   $('[data-c="zfit"]').onclick = () => setZoom(1);
   stage.addEventListener("pointerdown", (e) => {
-    if (e.target.closest(".ov, .crop, .wbox")) return;
+    if (st.cropMode || e.target.closest(".ov, .crop, .selfr")) return;
     if (st.sel?.type === "ov" || st.msel.length) { st.sel = null; st.msel = []; refresh(); }
   });
   window.addEventListener("copy", (e) => {
@@ -4630,6 +4806,7 @@ function histThumb() {
   }, bg === "transparent");
 }
 function histSave(auto = false, btn = null) {
+  finishCrop();
   const run = async () => {
     if (!histHas()) { if (!auto) ctx.notify(T("まだ何も入っていません"), "info", btn); return null; }
     const snap = snapshot();
@@ -4658,7 +4835,7 @@ function histSave(auto = false, btn = null) {
 }
 function histTimer(on) {
   clearInterval(st.hist.timer);
-  st.hist.timer = on ? setInterval(() => { if (ui?.classList.contains("open") && !st.busy && !st.drag) histSave(true); }, HIST_EVERY) : null;
+  st.hist.timer = on ? setInterval(() => { if (ui?.classList.contains("open") && !st.busy && !st.drag && !st.cropMode) histSave(true); }, HIST_EVERY) : null;
 }
 async function histList() {
   pause();
@@ -4671,7 +4848,7 @@ async function histList() {
 async function histOpen(entry) {
   const p = entry?.data;
   if (!p || !Array.isArray(p.overlays)) throw new Error(T("一時保存の中身を読めませんでした"));
-  if (entry.id !== st.hist.sid && (await histSave(true)) === false && !confirm("今の編集を自動保存できませんでした。それでも開きますか?")) return false;
+  if (entry.id !== st.hist.sid && (await histSave(true)) === false && !await confirm("今の編集を自動保存できませんでした。それでも開きますか?")) return false;
   pause();
   p.audios = Array.isArray(p.audios) ? p.audios : [];
   p.bg = p.bg || "black";
@@ -4708,7 +4885,7 @@ async function close(force = false) {
     keep = a === "keep";
   }
   const saved = keep ? await histSave(true) : null;
-  if (!force && keep && saved === false && !confirm("一時保存できませんでした。それでも閉じますか?")) return;
+  if (!force && keep && saved === false && !await confirm("一時保存できませんでした。それでも閉じますか?")) return;
   if (saved) ctx.notify(T("編集の内容を一時保存しました(🕘 履歴から開き直せます)"), "info");
   pause();
   histTimer(false);
@@ -4719,8 +4896,8 @@ export async function openVideoEditor(opts) {
   ctx = opts;
   if (!ui) build();
   if (ui.classList.contains("open")) {
-    if (st.dirty && !confirm("書き出していない変更があります。別の動画を開きますか? (今の内容は 🕘 履歴に自動保存されます)")) return;
-    if ((await histSave(true)) === false && !confirm("自動保存できませんでした。それでも続けますか?")) return;
+    if (st.dirty && !await confirm("書き出していない変更があります。別の動画を開きますか? (今の内容は 🕘 履歴に自動保存されます)")) return;
+    if ((await histSave(true)) === false && !await confirm("自動保存できませんでした。それでも続けますか?")) return;
   }
   pause();
   ui.classList.add("open");

@@ -1,0 +1,1 @@
+export default () => ["shoulderbag", "body", "ショルダーバッグ", "chest", "#8a5f3c", (k, d, m) => k.G(k.Tube([[d.neR * 1.6, d.chest * 1.0, 0], [0, d.chest * 0.55, d.chD * 1.1], [-d.chW * 1.1, -d.chest * 0.6, d.chD * 0.4]], 0.006, m), k.B(d.u * 0.8, d.u * 0.6, d.u * 0.2, m, -d.chW * 1.15, -d.chest * 0.85, d.chD * 0.2))];

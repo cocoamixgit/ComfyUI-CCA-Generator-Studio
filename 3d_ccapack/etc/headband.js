@@ -1,0 +1,1 @@
+export default () => ["headband", "head", "カチューシャ", "head", "#2b2b2b", (k, d, m) => { const t = k.Tor(1, 0.03, m, d.hc[0], d.hc[1], d.hc[2] - d.hd * 0.1, 0.3, Math.PI / 2, 0, Math.PI); t.scale.set(d.ha * 1.1, d.hb * 1.1, d.hd * 1.1); t.rotation.set(-0.35, Math.PI / 2, 0); return t; }];

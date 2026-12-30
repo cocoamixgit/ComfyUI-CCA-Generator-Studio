@@ -1,0 +1,1 @@
+export default () => ["eardrop", "face", "しずくのイヤリング", "head", "#7fd6ff", (k, d, m) => k.G(k.S(d.hb * 0.05, m, d.ha * 1.0, d.hc[1] - d.hb * 0.42, d.hc[2] - d.hd * 0.05, 1, 1.5, 1), k.C(0.002, 0.002, d.hb * 0.15, k.M("#e6c34d", "金具", { m: 0.8 }), d.ha * 1.0, d.hc[1] - d.hb * 0.3, d.hc[2] - d.hd * 0.05, 6)), { lr: 1 }];

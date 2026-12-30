@@ -1,9 +1,9 @@
-// Books: PDF (drawn by pdf.js, Mozilla, Apache License 2.0; web/lib/pdfjs), EPUB and CBZ (served from the zip by the viewer).
+// Books: PDF (drawn by pdf.js, Mozilla, Apache License 2.0; third_party/pdfjs), EPUB and CBZ (served from the zip by the viewer).
 // A book is shown like a folder of pages, and can be read in the book view (page turning, spreads, binding direction).
 import { $, esc, T, jget, fileUrl, thumbUrl, setting, saveSetting, dialog, toast, clamp } from "./vw_util.js";
 
 // ---------------------------------------------------------------- PDF
-const LIB = "/extensions/cca/lib/pdfjs/";
+const LIB = "/cca_generator/third_party/pdfjs/";
 let libP = null;
 async function loadPdfLib() {
   let m;
@@ -14,7 +14,7 @@ async function loadPdfLib() {
     catch (e2) {
       let why = e2?.message || "";
       try { const r = await fetch(LIB + "pdf.min.mjs", { cache: "no-store" }); why = `HTTP ${r.status} ${r.headers.get("content-type") || ""}`.trim(); } catch (e3) { why = e3?.message || why; }
-      throw new Error(T("PDF を表示する部品(pdf.js)を読み込めませんでした({0})。CCA Generator のフォルダの web/lib/pdfjs に pdf.min.mjs があるか確かめ、無いときは CCA Generator の zip を入れ直してください。", why));
+      throw new Error(T("PDF を表示する部品(pdf.js)を読み込めませんでした({0})。CCA Generator のフォルダの third_party/pdfjs に pdf.min.mjs があるか確かめ、無いときは CCA Generator の zip を入れ直してください。", why));
     }
   }
   m.GlobalWorkerOptions.workerSrc = LIB + "pdf.worker.min.mjs";

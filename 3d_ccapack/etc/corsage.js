@@ -1,0 +1,1 @@
+export default () => ["corsage", "body", "コサージュ", "chest", "#ff8fb1", (k, d, m) => k.G(...Array.from({ length: 6 }, (_, i) => { const a = (i / 6) * Math.PI * 2; return k.S(d.u * 0.07, m, -d.chW * 0.5 + Math.cos(a) * d.u * 0.07, d.chest * 0.78 + Math.sin(a) * d.u * 0.07, d.chD * 1.05, 1, 1, 0.4); }))];

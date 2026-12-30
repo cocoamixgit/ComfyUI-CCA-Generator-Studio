@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["icecream", "hand", "アイスクリーム", "hand*", "#f7d6e0", (k, d, m) => inHand(k, d, k.G(k.K(d.hand * 0.22, d.hand * 0.9, k.M("#d9a066", "コーン"), 0, 0, 0, 16, Math.PI), k.S(d.hand * 0.25, m, 0, d.hand * 0.5, 0)), "y"), { lr: 1 }];

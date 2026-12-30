@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["bookh", "hand", "本", "hand*", "#4f81bd", (k, d, m) => inHand(k, d, k.G(k.B(d.hand * 0.9, d.hand * 0.15, d.hand * 1.2, m), k.B(d.hand * 0.86, d.hand * 0.13, d.hand * 1.15, k.M("#f6f2e6", "紙"), d.hand * 0.03, 0, 0))), { lr: 1 }];

@@ -1,0 +1,1 @@
+export default () => ["beanie", "head", "ニット帽", "head", "#5a7d5a", (k, d, m) => { const g = k.G(); const c = k.mesh(new k.THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.55), m); c.scale.set(d.ha * 1.14, d.hb * 1.12, d.hd * 1.14); g.add(c, k.S(d.hb * 0.15, m, 0, d.hb * 1.12, 0)); g.position.set(...d.hc); g.rotation.x = -0.15; return g; }];

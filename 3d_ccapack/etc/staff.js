@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["staff", "hand", "杖", "hand*", "#7a5a3c", (k, d, m) => inHand(k, d, k.G(k.C(d.hand * 0.06, d.hand * 0.06, d.H * 0.9, m, 0, d.H * 0.1, 0, 10), k.mesh(new k.THREE.OctahedronGeometry(d.hand * 0.3), k.M("#7fd6ff", "宝石", { r: 0.1 }), 0, d.H * 0.58, 0)), "y"), { lr: 1 }];

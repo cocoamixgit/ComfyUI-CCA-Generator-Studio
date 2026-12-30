@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>CCA 3D ゲーム</title>
+<style>
+  html, body { margin: 0; height: 100%; overflow: hidden; background: #1d1f24; color: #eee; font: 14px/1.5 system-ui, "Segoe UI", "Hiragino Sans", "Yu Gothic UI", sans-serif; }
+  canvas { display: block; width: 100%; height: 100%; }
+  .bar { position: fixed; left: 8px; top: 8px; display: flex; gap: 6px; flex-wrap: wrap; align-items: center; z-index: 2; }
+  .bar button, .bar label { background: rgba(20, 22, 28, 0.78); color: #f2f2f2; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px; padding: 5px 10px; font: inherit; cursor: pointer; }
+  .bar button.on { background: #b3343c; border-color: #ff8a90; }
+  .help { position: fixed; left: 8px; bottom: 8px; background: rgba(20, 22, 28, 0.72); padding: 6px 10px; border-radius: 6px; font-size: 12px; z-index: 2; max-width: 70vw; }
+  .msg { position: fixed; left: 50%; top: 48px; transform: translateX(-50%); background: rgba(20, 22, 28, 0.85); padding: 6px 14px; border-radius: 6px; z-index: 3; display: none; }
+  .msg.on { display: block; }
+  .cfg { position: fixed; left: 50%; top: 50%; transform: translate(-50%, -50%); max-height: 90vh; overflow: auto; background: #1d1f24; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 8px; padding: 10px 14px; z-index: 4; }
+  .cfg .hd { display: flex; flex-direction: column; margin-bottom: 6px; } .cfg .hd span { font-size: 12px; opacity: 0.8; }
+  .cfg table { border-collapse: collapse; } .cfg th, .cfg td { padding: 2px 4px; text-align: left; } .cfg td.na { opacity: 0.5; text-align: center; }
+  .cfg button { background: rgba(255, 255, 255, 0.08); color: #f2f2f2; border: 1px solid rgba(255, 255, 255, 0.25); border-radius: 6px; padding: 3px 8px; font: inherit; cursor: pointer; min-width: 92px; }
+  .cfg button.on { background: #b3343c; border-color: #ff8a90; }
+  .cfg .row { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+</style>
+</head>
+<body>
+<canvas id="cv"></canvas>
+<div class="bar">
+  <label title="3D 編集の「🕹 ゲーム」で送ったシーン、または 3D 編集から保存したシーン(.json)を開きます">📂 シーンを開く<input id="open" type="file" accept=".json" hidden></label>
+  <button id="rec" title="動かした動きを記録します。もう一度押すとやめます">⏺ 記録</button>
+  <button id="save" title="最後に記録した動きをファイル(.ccamotion.json)に保存します。3D 編集の「📂 動きを取り込む」で使えます">💾 動きを保存</button>
+  <button id="cfgbtn" title="キー・ゲームパッドの割り当てと、カメラの速さ・上下反転を変えます">⚙ 操作の設定</button>
+  <button id="who" title="動かす人物を替えます">👤 人物を替える</button>
+</div>
+<div class="help" id="help"></div>
+<div class="cfg" id="cfg" hidden></div>
+<div class="msg" id="msg"></div>
+<script type="module" src="/g/game.js"></script>
+</body>
+</html>

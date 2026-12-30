@@ -1,0 +1,1 @@
+export default ({ inHand }) => ["mugh", "hand", "マグカップ", "hand*", "#f4f1ea", (k, d, m) => inHand(k, d, k.G(k.Lathe([[0, 0], [d.hand * 0.32, 0], [d.hand * 0.32, d.hand * 0.75], [d.hand * 0.29, d.hand * 0.75], [d.hand * 0.29, 0.005], [0, 0.005]], m, 24, 0, -d.hand * 0.35, 0)), "y"), { lr: 1 }];

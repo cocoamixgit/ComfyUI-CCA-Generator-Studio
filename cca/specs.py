@@ -155,6 +155,14 @@ BASES = {
         image_roles={"I2V": ("最初のフレーム", "途中のフレーム(任意)", "最後のフレーム(任意)"),
                      "R2V": ("参照画像", "参照画像(任意)")},
     ),
+    "Irodori-TTS": dict(
+        loader="audio", kind="audio", tasks=["TTS", "TTD", "TTC"], gen="irodori", needs_node="IrodoriTTSGenerate",
+        negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False,
+        labels={"TTS": {"positive": "読み上げるテキスト", "positive_ph": "読み上げる日本語を書きます。[whisper] のような英語のタグや <whisper>…</whisper> で話し方を指定できます"},
+                "TTD": {"positive": "読み上げるテキスト", "negative": "声の説明", "positive_ph": "読み上げる日本語を書きます。[whisper] のような英語のタグで話し方を指定できます",
+                        "negative_ph": "どんな声か。例: 落ち着いた低めの声の大人の男性"},
+                "TTC": {"positive": "読み上げるテキスト", "positive_ph": "参照音声の声で読み上げる日本語を書きます"}},
+    ),
     "HeartMuLa": dict(
         loader="audio", kind="audio", tasks=["T2M"], gen="heartmula", needs_node="FL_HeartMuLa_Sampler",
         negative=False, turbo=False, steps=False, cfg=True, sampler=False, denoise=False,
@@ -187,10 +195,15 @@ BASES = {
         negative=False, turbo=False, steps=True, cfg=True, sampler=False, denoise=False,
         labels={"*": {"steps": "ステップ数", "cfg": "リップシンクの強さ"}},
     ),
+    "Poiko3D_cocoamix": dict(
+        loader="3d", kind="3d", tasks=["I23D"], gen="chara3d", label="っぽい子3D(CCAオリジナル)", needs_node=None, output="3d",
+        negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False, max_images={"I23D": 1},
+        image_roles={"I23D": ("キャラクターの絵",)},
+    ),
     "TRELLIS.2": dict(
         loader="3d", kind="3d", tasks=["I23D"], gen="trellis2", needs_node="Trellis2Conditioning", output="3d",
-        negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False, max_images={"I23D": 1},
-        image_roles={"I23D": ("3D にする画像",)},
+        negative=False, turbo=False, steps=False, cfg=False, sampler=False, denoise=False, max_images={"I23D": 8},
+        image_roles={"I23D": ("3D にする画像(正面)", "左側面(任意)", "背面(任意)", "右側面(任意)") + ("ほかの向き(任意)",) * 4},
         lists={"clip_name": "clip_visions", "clip_name_2": "bg_models"},
         labels={"*": {"unet_name": "モデル", "vae_name": "形の VAE", "audio_vae_name": "色の VAE",
                       "clip_name": "画像エンコーダー", "clip_name_2": "背景除去モデル"}},
@@ -236,10 +249,12 @@ TYPE_NOTES = {
     "HeartMuLa": "スタイルと歌詞から歌入りの曲を作る(最長 4 分)",
     "ACE-Step 1.5": "曲の説明と歌詞から曲を作る・速い(Turbo は 8 ステップ)",
     "Qwen3-TTS": "テキスト読み上げ・声を文章で指定・ボイスクローン(10 言語)",
+    "Irodori-TTS": "日本語の読み上げ・声を文章で指定・ボイスクローン(タグで話し方を指定。最長 60 秒)",
     "RVC": "ボイスチェンジ: 音声の声を、RVC で学習した声に変える(Qwen3-TTS の結果にも使える)",
     "LatentSync 1.6": "リップシンク: 動画の人物の口の動きを音声に合わせて作り直す",
     "SenseNova-U1.6": "文章で細かく書く・参照画像 10 枚までで編集・追加ノード ComfyUI-SenseNova-U1 が必要",
-    "TRELLIS.2": "画像 1 枚から、色付きの 3D モデル(GLB)を作る",
+    "Poiko3D_cocoamix": "これはAIモデルではなく、画像を識別して作成するものです",
+    "TRELLIS.2": "画像 1 枚(4 面図なら 4 枚)から、色付きの 3D モデル(GLB)を作る",
     "Unlimited-SVG": "画像を SVG(線と面のデータ)にする・i2i 専用・追加ノード ComfyUI-UnlimitedSVG が必要",
 }
 TURBO_NOTE = "{base} を少ないステップで速く(Turbo LoRA が必要)"
@@ -529,6 +544,7 @@ TYPE_DEFAULTS.update({
 })
 TASK_DEFAULTS.update({
     "Qwen3-TTS": {t: _p(1, 1.0, "euler", "simple", 1.0, 512, 512) for t in ("TTS", "TTD", "TTC")},
+    "Irodori-TTS": {t: _p(1, 1.0, "euler", "simple", 1.0, 512, 512) for t in ("TTS", "TTD", "TTC")},
     "RVC": {"VC": _p(1, 1.0, "euler", "simple", 1.0, 512, 512)},
     "LatentSync 1.6": {"LIP": _p(20, 1.5, "euler", "simple", 1.0, 512, 512)},
     "HeartMuLa": {"T2M": _p(1, 1.5, "euler", "simple", 1.0, 512, 512)},
@@ -537,6 +553,7 @@ TASK_DEFAULTS.update({
     "SenseNova-U1.6 Turbo": {t: _p(8, 1.0, "euler", "simple", 1.0, 2048, 2048) for t in ("T2I", "I2I")},
     "Unlimited-SVG": {"I2I": _p(1, 1.0, "euler", "simple", 1.0, 2048, 2048)},
     "TRELLIS.2": {"I23D": _p(12, 7.5, "euler", "normal", 1.0, 1024, 1024)},
+    "Poiko3D_cocoamix": {"I23D": _p(1, 1.0, "euler", "normal", 1.0, 1024, 1024)},
 })
 
 VIDEO_DEFAULTS = {"Wan2.2 14B": (81, 16), "Wan2.2 5B": (121, 24), "MiniMax H3": (124, 24),
@@ -607,6 +624,7 @@ ALL_WIDGETS = [
     "sn_passes", "sn_pe",
     "vram_mode",
     "prism_quality", "gpu_gb", "cpu_gb", "prism_audio_unet", "prism_bridge_unet",
+    "refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file",
 ]
 
 LABELS = {
@@ -633,6 +651,9 @@ LABELS = {
     **{f"image_{i}": f"入力画像{i} (任意)" for i in range(4, MAX_IMAGE_SLOTS + 1)},
     "clip_name_2": "テキストエンコーダー 2(CLIP-L)", "latent_upscale_name": "潜在アップスケーラー",
     "layout_boxes": "枠で配置を指定",
+    "refer_enable": "参照画像を使う", "refer_image": "参照画像", "refer_use": "使い方", "refer_subject": "何の画像か(英語)", "refer_strength": "参照の強さ",
+    "refer_image_2": "参照画像2", "refer_use_2": "使い方(2 枚目)", "refer_subject_2": "何の画像か(英語・2 枚目)", "refer_image_3": "参照画像3", "refer_use_3": "使い方(3 枚目)", "refer_subject_3": "何の画像か(英語・3 枚目)",
+    "refer_pose": "ポーズ(OpenPose の画像)", "refer_pose_strength": "ポーズの強さ", "refer_file": "使うファイル", "refer_pose_file": "使うファイル(ポーズ)",
     "negw_enable": "マイナスプロンプトを使う", "negw_strength": "打ち消しの強さ",
     "regional_enable": "範囲別指定を使う", "regional_mode": "区切り方",
     "regional_ratio": "区切りの比率", "regional_common": "各場所のプロンプトの前に、メインのプロンプトを付ける",
@@ -678,14 +699,17 @@ def visible_widgets(model_type, task):
     info = TYPE_INFO[model_type]
     if info.get("gen") == "usvg":
         return ["model_type", "task", "image", "clip_name", "seed"]
+    if info.get("gen") == "chara3d":
+        return ["model_type", "task", "image"]
     if info["kind"] == "3d":
-        return ["model_type", "task", "image", "unet_name", "vae_name", "audio_vae_name", "clip_name", "clip_name_2", "seed"]
+        return ["model_type", "task"] + ["image"] + [f"image_{i}" for i in range(2, info["max_images"].get("I23D", 1) + 1)] + [
+            "unet_name", "vae_name", "audio_vae_name", "clip_name", "clip_name_2", "seed"]
     if info["kind"] == "audio":
         g = info["gen"]
         v = ["model_type", "task"]
-        if g in ("qwen_tts", "heartmula", "ace"):
+        if g in ("qwen_tts", "irodori", "heartmula", "ace"):
             v.append("positive")
-        if (g == "qwen_tts" and task in ("TTS", "TTD")) or g in ("heartmula", "ace"):
+        if (g == "qwen_tts" and task in ("TTS", "TTD")) or (g == "irodori" and task == "TTD") or g in ("heartmula", "ace"):
             v.append("negative")
         if g == "ace":
             v += ["unet_name", "unet_dtype", "clip_name", "clip_name_2", "vae_name", "steps", "cfg", "sampler_name", "scheduler"]
@@ -767,6 +791,9 @@ def visible_widgets(model_type, task):
     if adv_supported(model_type, task):
         v += ["negw_preset", "negw_enable", "negw_method", "negw_strength", "negw_turbo_gain", "regional_enable", "regional_preset", "regional_common",
               "regional_switch", "regional_feather", "regional_margin"]
+    from .refer import refer_supported
+    if refer_supported(model_type, task):
+        v += ["refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file"]
     v += ["image_output_prefix", "video_output_prefix"]
     if loader == "prism" and info["is_turbo"]:
         # FreeVideo: the steps, CFG and shift come from the quality; the GPU / CPU memory is split by the two limits
@@ -1432,6 +1459,73 @@ TTS_DESIGN_SET += [
     ("早口の若い女性", "", "A fast-talking young woman's voice, bright and excited."),
     ("落ち着いた医師", "", "A calm, reassuring doctor's voice, clear and kind."),
 ]
+IRODORI_TTS_SET = [
+    ("吾輩は猫である(夏目漱石)", "吾輩は猫である。名前はまだ無い。[after a breath]どこで生れたかとんと見当がつかぬ。何でも薄暗いじめじめした所でニャーニャー泣いていた事だけは記憶している。", "落ち着いた男性の声で、少し偉そうに、ゆっくりと語る"),
+    ("坊っちゃん(夏目漱石)", "親譲りの無鉄砲で小供の時から損ばかりしている。小学校に居る時分学校の二階から飛び降りて一週間ほど腰を抜かした事がある。[sigh]", "若い男性が、威勢よく早口で、少しぶっきらぼうに話す"),
+    ("草枕(夏目漱石)", "山路を登りながら、こう考えた。<slow>智に働けば角が立つ。情に棹させば流される。意地を通せば窮屈だ。</slow>[sigh]とかくに人の世は住みにくい。", "物思いにふける男性の声で、静かに、ゆっくりと"),
+    ("こころ(夏目漱石)", "私はその人を常に先生と呼んでいた。だからここでもただ先生と書くだけで本名は打ち明けない。[after a breath]これは世間を憚かる遠慮というよりも、その方が私にとって自然だからである。", "穏やかな青年の声で、思い出を語るように静かに"),
+    ("夢十夜(夏目漱石)", "こんな夢を見た。腕組をして枕元に坐っていると、仰向に寝た女が、<whisper>静かな声でもう死にますと云う。</whisper>", "低く静かな声で、夢の中のように、ゆっくりと語る"),
+    ("羅生門(芥川龍之介)", "ある日の暮方の事である。一人の下人が、羅生門の下で雨やみを待っていた。[after a breath]広い門の下には、この男のほかに誰もいない。", "落ち着いた男性のナレーション。低めの声で、重々しく"),
+    ("蜘蛛の糸(芥川龍之介)", "ある日の事でございます。御釈迦様は極楽の蓮池のふちを、独りでぶらぶら御歩きになっていらっしゃいました。[gently]池の中に咲いている蓮の花は、みんな玉のようにまっ白で。", "やさしい女性の声で、子どもに読み聞かせるように、ゆっくりと"),
+    ("杜子春(芥川龍之介)", "或春の日暮です。唐の都洛陽の西の門の下に、ぼんやり空を仰いでいる、一人の若者がありました。[listlessly]若者は名を杜子春といって、元は金持の息子でした。", "語り手の落ち着いた声で、少し物悲しく"),
+    ("鼻(芥川龍之介)", "禅智内供の鼻と云えば、池の尾で知らない者はない。長さは五六寸あって上唇の上から顋の下まで下っている。[giggle]", "語り手が、少しおかしそうに、軽い調子で話す"),
+    ("トロッコ(芥川龍之介)", "小田原熱海間に、軽便鉄道敷設の工事が始まったのは、良平の八つの年だった。<fast>良平は毎日村外れへ、その工事を見物に行った。</fast>", "懐かしむような男性の声で、穏やかに"),
+    ("高瀬舟(森鴎外)", "高瀬舟は京都の高瀬川を上下する小舟である。徳川時代に京都の罪人が遠島を申し渡されると、本人の親類が牢屋敷へ呼び出されて、そこで暇乞をすることを許された。", "低く落ち着いた男性の声で、淡々と語る"),
+    ("舞姫(森鴎外)", "石炭をば早や積み果てつ。中等室の卓のほとりはいと静にて、熾熱燈の光の晴れがましきも徒なり。[sigh]", "沈んだ青年の声で、静かに、ゆっくりと"),
+    ("方丈記(鴨長明)", "ゆく河の流れは絶えずして、しかももとの水にあらず。よどみに浮かぶうたかたは、かつ消えかつ結びて、久しくとどまりたるためしなし。", "年配の男性の声で、静かに、しみじみと朗読する"),
+    ("平家物語", "<slow>祇園精舎の鐘の声、諸行無常の響きあり。</slow>娑羅双樹の花の色、盛者必衰の理をあらはす。おごれる人も久しからず、ただ春の夜の夢のごとし。", "琵琶法師のように、低く重々しく、ゆっくりと語る"),
+    ("枕草子(清少納言)", "春はあけぼの。やうやう白くなりゆく山ぎは、すこしあかりて、紫だちたる雲のほそくたなびきたる。[dreamily]夏は夜。月のころはさらなり。", "上品な女性の声で、うっとりと、やわらかく"),
+    ("徒然草(吉田兼好)", "つれづれなるままに、日暮らし硯にむかひて、心にうつりゆくよしなしごとを、そこはかとなく書きつくれば、[giggle]あやしうこそものぐるほしけれ。", "落ち着いた男性の声で、少し自嘲気味に"),
+    ("奥の細道(松尾芭蕉)", "月日は百代の過客にして、行きかふ年もまた旅人なり。舟の上に生涯をうかべ、馬の口とらへて老いをむかふる者は、日々旅にして旅をすみかとす。", "旅人のような男性の声で、遠くを見るように、ゆっくりと"),
+    ("竹取物語", "今は昔、竹取の翁といふものありけり。野山にまじりて竹を取りつつ、よろづのことに使ひけり。[after a breath]その竹の中に、もと光る竹なむ一筋ありける。", "やさしい語り手の声で、昔話を聞かせるように"),
+    ("桃太郎", "むかしむかし、あるところに、おじいさんとおばあさんがありました。おじいさんは山へしば刈りに、おばあさんは川へ洗濯に行きました。[energetically]すると、大きな桃が、どんぶらこ、どんぶらこと流れてきました。", "明るい女性の声で、子どもに読み聞かせるように、楽しそうに"),
+    ("学問のすゝめ(福沢諭吉)", "<emphasis>天は人の上に人を造らず人の下に人を造らずと言えり。</emphasis>されば天より人を生ずるには、万人は万人みな同じ位にして、生まれながら貴賤上下の差別なく。", "演説する男性の声で、力強く、はっきりと"),
+    ("こら、罪人ども(蜘蛛の糸)", "[shout]こら、罪人ども。この蜘蛛の糸は己のものだぞ。お前たちは一体誰に尋いて、のぼって来た。[forcefully]下りろ。下りろ。", "必死な男性の声で、荒々しく叫ぶ"),
+    ("坂本龍馬の手紙", "日本を今一度せんたくいたし申候事ニいたすべくとの神願ニて候。[giggle]", "明るい青年の声で、意気込んで、少し楽しそうに"),
+    ("寿限無(落語)", "[in a breathless rush]寿限無、寿限無、五劫のすりきれ、海砂利水魚の水行末、雲来末、風来末、食う寝るところに住むところ、やぶらこうじのぶらこうじ。", "落語家のように、テンポよく、一気にまくしたてる"),
+    ("外郎売(歌舞伎)", "拙者親方と申すは、お立合の中に御存知のお方もござりましょうが、お江戸を発って二十里上方、相州小田原一色町をお過ぎなされて、青物町を登りへおいでなさるれば。", "張りのある男性の声で、口上のように朗々と"),
+    ("ささやく(夢十夜)", "<whisper>百年待っていて下さい。百年、私の墓の傍に坐って待っていて下さい。きっと逢いに来ますから。</whisper>", "女性が、消え入りそうな声で、静かにささやく"),
+    ("泣きながら(杜子春)", "[sobbing softly]お母さん。お父さん。[after a breath]杜子春は思わず、こう叫びました。", "感情のこもった若い男性の声で、震えながら"),
+    ("叫ぶ(羅生門)", "[shout]何をしていた。云え。云わぬと、これだぞよ。", "怒った男性の声で、荒々しく、大きな声で"),
+    ("冷たく(坊っちゃん)", "[coldly]おれは江戸っ子だ。生れ落ちてから嘘をついた事は一度もない。", "冷たく突き放すような若い男性の声で"),
+    ("ためらいがちに(こころ)", "[hesitantly]先生、私は、[after a breath]あなたの過去が知りたいのです。", "遠慮がちな青年の声で、小さく、ためらいながら"),
+    ("あくび(吾輩は猫である)", "[yawn]吾輩は人間と同居して彼等を観察すればするほど、彼等は我儘なものだと断言せざるを得ないようになった。", "眠そうな声で、だるそうに、ゆっくりと"),
+]
+
+IRODORI_TTS_SET_EN = [
+    ("To be, or not to be (Hamlet)", "To be, or not to be, that is the question: <slow>whether 'tis nobler in the mind to suffer the slings and arrows of outrageous fortune,</slow> or to take arms against a sea of troubles, and by opposing end them.", "A thoughtful man speaking slowly and quietly, lost in thought."),
+    ("Romeo, Romeo (Romeo and Juliet)", "[dreamily]O Romeo, Romeo, wherefore art thou Romeo? Deny thy father and refuse thy name; or, if thou wilt not, be but sworn my love, and I'll no longer be a Capulet.", "A young woman, soft and longing, speaking gently."),
+    ("Tomorrow, and tomorrow (Macbeth)", "[listlessly]Tomorrow, and tomorrow, and tomorrow, creeps in this petty pace from day to day, to the last syllable of recorded time.", "A tired, weary man, speaking slowly and heavily."),
+    ("Friends, Romans (Julius Caesar)", "<emphasis>Friends, Romans, countrymen, lend me your ears;</emphasis> I come to bury Caesar, not to praise him. The evil that men do lives after them.", "A powerful orator addressing a crowd, loud and clear."),
+    ("Once more unto the breach (Henry V)", "[forcefully]Once more unto the breach, dear friends, once more; or close the wall up with our English dead!", "A commander rallying his soldiers, forceful and passionate."),
+    ("All the world's a stage (As You Like It)", "All the world's a stage, and all the men and women merely players. They have their exits and their entrances, and one man in his time plays many parts.", "A calm older man, slightly amused, speaking slowly."),
+    ("A horse! (Richard III)", "[shout]A horse! a horse! my kingdom for a horse!", "A desperate king in a panic, shouting."),
+    ("Shall I compare thee (Sonnet 18)", "Shall I compare thee to a summer's day? Thou art more lovely and more temperate. Rough winds do shake the darling buds of May.", "A gentle man reciting poetry, warm and tender."),
+    ("Gettysburg Address (Lincoln)", "Four score and seven years ago our fathers brought forth on this continent, a new nation, conceived in Liberty, and dedicated to the proposition that all men are created equal.", "A dignified man giving a solemn speech, slow and steady."),
+    ("Give me liberty (Patrick Henry)", "Is life so dear, or peace so sweet, as to be purchased at the price of chains and slavery? <stress>I know not what course others may take; but as for me, give me liberty, or give me death!</stress>", "A passionate speaker, rising to a forceful climax."),
+    ("A Tale of Two Cities (Dickens)", "It was the best of times, it was the worst of times, it was the age of wisdom, it was the age of foolishness, it was the epoch of belief, it was the epoch of incredulity.", "A calm narrator, clear and measured."),
+    ("Bah! Humbug! (A Christmas Carol)", "[discontentedly]Bah! Humbug! If I could work my will, every idiot who goes about with Merry Christmas on his lips should be boiled with his own pudding.", "A grumpy old man, irritated and sharp."),
+    ("God bless us (A Christmas Carol)", "[energetically]God bless us, every one! And so, as Tiny Tim observed, God bless Us, Every One!", "A cheerful child, bright and happy."),
+    ("Please, sir (Oliver Twist)", "[hesitantly]Please, sir, I want some more.", "A small, timid boy speaking in a thin voice."),
+    ("Pride and Prejudice (Austen)", "It is a truth universally acknowledged, that a single man in possession of a good fortune, must be in want of a wife. [giggle]", "A witty woman narrating with light amusement."),
+    ("Call me Ishmael (Moby-Dick)", "Call me Ishmael. Some years ago, never mind how long precisely, having little or no money in my purse, and nothing particular to interest me on shore, I thought I would sail about a little and see the watery part of the world.", "A sailor telling a story, relaxed and conversational."),
+    ("Curiouser and curiouser (Alice)", "[in a panic]Curiouser and curiouser! Now I'm opening out like the largest telescope that ever was! Goodbye, feet!", "A young girl, surprised and excited, speaking quickly."),
+    ("Off with her head! (Alice)", "[shout]Off with her head! Off with his head! Off with all their heads!", "A furious queen, shouting angrily."),
+    ("Jabberwocky (Lewis Carroll)", "'Twas brillig, and the slithy toves did gyre and gimble in the wabe: all mimsy were the borogoves, and the mome raths outgrabe.", "A playful storyteller, rhythmic and mysterious."),
+    ("All children grow up (Peter Pan)", "All children, except one, grow up. [after a breath]They soon know that they will grow up.", "A gentle narrator, warm and a little wistful."),
+    ("No place like home (The Wizard of Oz)", "[gently]No matter how dreary and gray our homes are, we people of flesh and blood would rather live there than in any other country, be it ever so beautiful. There is no place like home.", "A sincere young girl, soft and earnest."),
+    ("Eliminate the impossible (Sherlock Holmes)", "How often have I said to you that when you have eliminated the impossible, whatever remains, however improbable, must be the truth?", "A confident detective, calm and slightly smug."),
+    ("Children of the night (Dracula)", "<whisper>Listen to them, the children of the night. What music they make!</whisper>", "A sinister old count, low and eerie."),
+    ("I am no bird (Jane Eyre)", "[with emphasis]I am no bird; and no net ensnares me: I am a free human being with an independent will.", "A determined young woman, firm and strong."),
+    ("Reader, I married him (Jane Eyre)", "Reader, I married him. [giggle]A quiet wedding we had: he and I, the parson and clerk, were alone present.", "A happy woman, quietly joyful."),
+    ("Mirror, mirror (Snow White)", "[coldly]Mirror, mirror, on the wall, who in this land is fairest of all?", "A proud, cold queen speaking slowly."),
+    ("Little pig, let me come in", "[teasingly]Little pig, little pig, let me come in. [shout]Then I'll huff, and I'll puff, and I'll blow your house in!", "A sly wolf, teasing and then shouting."),
+    ("What big eyes you have (Red Riding Hood)", "[hesitantly]Grandmother, what big eyes you have! [after a breath]All the better to see you with, my dear.", "A small girl, curious and a little scared."),
+    ("Tom! (Tom Sawyer)", "[shout]Tom! [after a breath]No answer. [shout]Tom! [after a breath]No answer. What's gone with that boy, I wonder?", "An exasperated old woman calling out."),
+    ("Boats against the current (The Great Gatsby)", "<slow>So we beat on, boats against the current, borne back ceaselessly into the past.</slow>", "A reflective man speaking softly and slowly."),
+]
+
+
 TTC_TEXT_SET = [
     ("自己紹介", "はじめまして。今日はよろしくお願いします。"),
     ("朝のあいさつ", "おはようございます。今日もいい一日になりますように。"),
@@ -1536,13 +1630,109 @@ SENSENOVA_EDIT_SET = [
     ("色味を整える", "Adjust the color grading to a soft, warm and slightly faded film look. Keep the content unchanged."),
 ]
 
+# 2D のキャラクター画像から 3D を作る下ごしらえ(T ポーズ・4 面図)。{img} は、モデルごとの画像の呼び方に置き換える。
+#  側面の左右は、キャラクターから見た左右(左側面 = 顔が画像の左を向く)
+#  _KEEP3D: 服装は「clothes」の一語だと簡単にされたり変えられたりするので、入力画像をただ 1 つの手本と決めて、部位ごとに写させる
+_KEEP3D = ("Use {img} as the only design reference and copy the outfit exactly, garment by garment, from the headwear down to the shoes: "
+           "the same garments and accessories, the same shape, length and layering, the same colors, patterns, trim, buttons and ribbons. "
+           "Do not redesign, simplify, recolor, add or leave out any part of the outfit, and keep one-sided details on the same side of the body. "
+           "Also keep the same face, hairstyle, hair color, body proportions and art style.")
+_VIEWS3D = "Every view shows the same outfit with every garment, accessory, color and pattern matching. Continue the clothes naturally on the parts that {img} does not show."
+_SHOT3D = "Show the whole body from head to toe, centered, with a small margin on every side, camera at chest height, no perspective distortion. Flat even lighting, no cast shadows, plain white background, no extra objects, no text."
+_TPOSE = "standing in a T-pose, both arms stretched straight out to the sides at shoulder height, palms facing down, fingers together, legs straight and slightly apart, feet pointing forward"
+_APOSE = "standing in an A-pose, both arms straight and lowered about 45 degrees away from the body, palms facing the thighs, fingers slightly spread, legs straight and slightly apart, feet pointing forward"
+CHARA3D_SET = [
+    ("3D 用: T ポーズにする", f"Redraw the character of {{img}} as a full-body front view, {_TPOSE}, looking straight at the camera with a calm face and closed mouth. {_KEEP3D} Naturally complete any part that is not visible. {_SHOT3D}"),
+    ("3D 用: A ポーズにする", f"Redraw the character of {{img}} as a full-body front view, {_APOSE}, looking straight at the camera with a calm face and closed mouth. {_KEEP3D} Naturally complete any part that is not visible. {_SHOT3D}"),
+    ("3D 用: 4 面図を 1 枚に並べる", f"Create a character turnaround sheet of the character of {{img}}. {_KEEP3D} Draw exactly four full-body views in one row, evenly spaced and not overlapping, in this order from left to right: front view, left side view (exact 90-degree profile, face pointing to the left edge of the image), back view (seen from directly behind), right side view (exact 90-degree profile, face pointing to the right edge of the image). In every view the character is the same size, stands on the same ground line and is {_APOSE}. {_VIEWS3D} Orthographic views, no perspective. Flat even lighting, no cast shadows, plain white background, no text, no labels, no frames."),
+    ("3D 用: 4 面図(T ポーズ)を 1 枚に並べる", f"Create a character turnaround sheet of the character of {{img}}. {_KEEP3D} Draw exactly four full-body views in one row, evenly spaced and not overlapping, in this order from left to right: front view, left side view (exact 90-degree profile, face pointing to the left edge of the image), back view (seen from directly behind), right side view (exact 90-degree profile, face pointing to the right edge of the image). In every view the character is the same size, stands on the same ground line and is {_TPOSE}; in the side views the arm points straight at the viewer. {_VIEWS3D} Orthographic views, no perspective. Flat even lighting, no cast shadows, plain white background, no text, no labels, no frames."),
+    ("3D 用: 左側面を作る", f"Turn the character of {{img}} to show only the left side: a full-body side view, exact 90-degree profile, the face pointing to the left edge of the image. Keep exactly the same pose, size and height in the image. {_KEEP3D} {_SHOT3D}"),
+    ("3D 用: 背面を作る", f"Turn the character of {{img}} to show only the back: a full-body view from directly behind, the face is not visible. Keep exactly the same pose, size and height in the image. {_KEEP3D} Draw the back of the hair and the clothes so that they match the front. {_SHOT3D}"),
+    ("3D 用: 右側面を作る", f"Turn the character of {{img}} to show only the right side: a full-body side view, exact 90-degree profile, the face pointing to the right edge of the image. Keep exactly the same pose, size and height in the image. {_KEEP3D} {_SHOT3D}"),
+    ("3D 用: 顔の 4 面図を 1 枚に並べる", f"Create a head turnaround sheet of the character of {{img}}. Use {{img}} as the only design reference and keep the same face, eyes, hairstyle, hair color, headwear, hair accessories, collar, colors and art style. Draw exactly four views of the head and neck in one row, evenly spaced, in this order from left to right: front view, left side view (profile facing the left edge of the image), back view, right side view (profile facing the right edge of the image). The head has the same size and height in every view, with a calm face and closed mouth. Orthographic views, no perspective. Flat even lighting, no cast shadows, plain white background, no text, no labels, no frames."),
+    ("3D 用: 眼鏡・持ち物を外す", "Remove the glasses, the held items and any object that floats around the character of {img}. Naturally draw the parts that were hidden behind them. Keep the face, the hairstyle, the clothes, the pose, the colors and the art style unchanged."),
+    ("3D 用: 影とつやを消して平らな色にする", "Remove all shading, cast shadows and highlights from the character of {img} and leave only flat base colors with clean line art. Keep the shapes, the colors, the pose and the framing unchanged. Plain white background."),
+    ("3D の画面をイラストに描き直す", "Redraw the rough 3D render of {img} as a clean finished anime illustration with natural line art, soft shading and beautiful eyes. Fix broken fingers, jagged edges and holes. Keep the pose, the camera angle, the composition, the character design and the colors."),
+]
+
+
+# 3 面図(正面・横・背面)。3D 用とは別の、キャラクターの設定画。
+_THREE = ("exactly three full-body views in one row, evenly spaced and not overlapping, in this order from left to right: "
+          "front view, side view (exact 90-degree profile, face pointing to the left edge of the image), back view (seen from directly behind)")
+_STAND = "the same size, on the same ground line, standing upright in a relaxed natural pose with the arms slightly away from the body so that the whole outfit is visible"
+_PLAIN = "Shown from head to toe, eye-level camera, no perspective distortion, flat even lighting, plain white background, no text, no labels, no frames."
+SHEET3_NAME = "3面図(正面・横・背面)"
+SHEET3_EDIT = f"Create a character design sheet of the character of {{img}}. {_KEEP3D} Draw {_THREE}. In every view the character is {_STAND}. {_VIEWS3D} {_PLAIN}"
+SHEET3_T2I = f"A character design sheet with {_THREE}. In every view it is the same character, {_STAND}. The face, the hairstyle and every garment, accessory, color and pattern match between the views. {_PLAIN}"
+SHEET3_TAG = "character sheet, reference sheet, turnaround, multiple views, same character, front view, from side, profile, from behind, full body, standing, arms at sides, simple background, white background, "
+SHEET3_KREA = (SHEET3_NAME + "(ノイズ 0.8〜0.95・服装は文でも書き足す)", SHEET3_T2I + " The same hairstyle, outfit and colors as the input image.")
+
+# Qwen 用の T ポーズ。「T-pose」の一語だけだと腕が下がって A ポーズになるので、ポーズを先頭に置いて、腕の高さ・角度・全体の形を文で決める。
+#  元の絵の腕の形を写さないこと、両手の先まで画面に入るように引くことも書く(縦長の絵では、腕を広げる場所が無くて下がりやすい)
+_TPOSE_Q = ("a strict T-pose: both arms are raised to shoulder height and stretched straight out to the left and to the right, each arm is perfectly horizontal and makes a 90-degree angle with the torso, "
+            "the shoulders, elbows, wrists and fingertips of both arms lie on one straight horizontal line, the elbows are fully straight, the palms face down with the fingers together, "
+            "the hands are at the same height as the shoulders and far away from the hips, the legs are straight and slightly apart, the feet point forward, and the whole silhouette forms the capital letter T")
+_NOPOSE_Q = "Take only the character design from {img}, not the pose: do not copy the arm position of {img}. Zoom out until both outstretched hands are completely inside the image, with empty white space beyond the fingertips."
+QWEN_TPOSE = {
+    "3D 用: T ポーズにする": f"Change the pose of the character of {{img}} to {_TPOSE_Q}. {_NOPOSE_Q} Full-body front view, looking straight at the camera with a calm face and closed mouth. {_KEEP3D} Naturally complete any part that is not visible. {_SHOT3D} Both arms are horizontal at shoulder height.",
+    "3D 用: 4 面図(T ポーズ)を 1 枚に並べる": f"Create a character turnaround sheet of the character of {{img}} in a T-pose. In every view the character is in {_TPOSE_Q}. {_NOPOSE_Q} {_KEEP3D} Draw exactly four full-body views in one row, evenly spaced with enough room for the outstretched arms, the hands of neighboring views do not touch, in this order from left to right: front view, left side view (exact 90-degree profile, face pointing to the left edge of the image, the arm points straight at the viewer), back view (seen from directly behind), right side view (exact 90-degree profile, face pointing to the right edge of the image, the arm points straight at the viewer). In every view the character is the same size and stands on the same ground line. {_VIEWS3D} Orthographic views, no perspective. Flat even lighting, no cast shadows, plain white background, no text, no labels, no frames.",
+}
+
+
+def _chara3d(img, over=None):
+    return [(n, (over or {}).get(n, t).replace("{img}", img)) for n, t in [(SHEET3_NAME, SHEET3_EDIT)] + CHARA3D_SET]
+
+
+# MOSS の公式の編集 LoRA(Moss-Image-Edit 形式)では、文を読む側に画像が渡らない(画像は、写す側にだけ渡る)。
+#  「Picture 1 の人物」と書いても通じないので、LoRA の学習と同じ「Change only … Keep …」の形で書き、髪型・服装は文でも伝える
+#  {look}: 元の画像から読み取った髪型・服装の説明が入る所(読み取らないときは空になる)
+_MOSS_KEEP = "Keep the same character, face, hairstyle, hair color, clothes, accessories, colors and art style unchanged.{look}"
+
+
+def _moss_view(what):
+    return f"Change only the viewing direction: show the same character {what}. Keep the same pose, size and height in the image. {_MOSS_KEEP} {_SHOT3D}"
+
+
+def _moss_sheet(views, more):
+    return f"Change only the layout: show the same character as a character turnaround sheet with exactly {views}. {_MOSS_KEEP} {more} The hair, every garment, every accessory and every color match between the views. {_PLAIN}"
+
+
+_FOUR = ("four full-body views in one row, evenly spaced and not overlapping, in this order from left to right: front view, "
+         "left side view (exact 90-degree profile, face pointing to the left edge of the image), back view (seen from directly behind), "
+         "right side view (exact 90-degree profile, face pointing to the right edge of the image)")
+_SAME = "Every view has the same size and the same ground line."
+MOSS_CHARA3D_SET = [
+    (SHEET3_NAME, _moss_sheet(_THREE[len("exactly "):], f"In every view the character is {_STAND}.")),
+    ("3D 用: T ポーズにする", f"Change only the pose: the same character is now {_TPOSE}, full-body front view, looking straight at the camera. {_MOSS_KEEP} {_SHOT3D}"),
+    ("3D 用: A ポーズにする", f"Change only the pose: the same character is now {_APOSE}, full-body front view, looking straight at the camera. {_MOSS_KEEP} {_SHOT3D}"),
+    ("3D 用: 4 面図を 1 枚に並べる", _moss_sheet(_FOUR, f"{_SAME} In every view the character is {_APOSE}.")),
+    ("3D 用: 4 面図(T ポーズ)を 1 枚に並べる", _moss_sheet(_FOUR, f"{_SAME} In every view the character is {_TPOSE}.")),
+    ("3D 用: 左側面を作る", _moss_view("only from the left side, a full-body side view in exact 90-degree profile, the face pointing to the left edge of the image")),
+    ("3D 用: 背面を作る", _moss_view("only from directly behind, a full-body back view, the face is not visible")),
+    ("3D 用: 右側面を作る", _moss_view("only from the right side, a full-body side view in exact 90-degree profile, the face pointing to the right edge of the image")),
+    ("3D 用: 顔の 4 面図を 1 枚に並べる", _moss_sheet(_FOUR.replace("full-body views", "views of the head and neck"), "Every view has the same size and the same eye level.").replace("Shown from head to toe, eye-level", "Eye-level")),
+    ("3D 用: 眼鏡・持ち物を外す", "Remove only the glasses, the held items and any object that floats around the character. Draw the parts that were hidden behind them naturally. Keep the character, face, hairstyle, clothes, pose, colors and art style unchanged."),
+    ("3D 用: 影とつやを消して平らな色にする", "Remove only the shading, the cast shadows and the highlights, and leave flat base colors with clean line art on a plain white background. Keep the character, the shapes, the colors, the pose and the framing unchanged."),
+    ("3D の画面をイラストに描き直す", "Change only the rendering style: from a rough 3D render to a clean finished anime illustration with natural line art, soft shading and beautiful eyes. Fix broken fingers, jagged edges and holes. Keep the character, pose, camera angle, composition and colors unchanged."),
+]
+
+
+# Krea2 の画像→画像は、文を読んで描き直す方式(編集の指示ではない)なので、できあがりの絵を文で説明する。ノイズの強さは 0.75〜0.9 にする
+KREA_CHARA3D_SET = [
+    ("3D 用: T ポーズにする(ノイズ 0.75〜0.9)", f"A full-body front view of an anime character, {_TPOSE}, looking straight at the camera with a calm face, the same hairstyle, clothes and colors as the input image. {_SHOT3D}"),
+    ("3D 用: 4 面図を 1 枚に並べる(ノイズ 0.8〜0.95)", f"A character turnaround sheet with exactly four full-body views of the same anime character in one row, from left to right: front view, left side view, back view, right side view. The same size and ground line in every view, {_APOSE}, the same hairstyle, outfit and colors as the input image, with every garment and accessory matching between the views. Orthographic views, flat even lighting, plain white background, no text."),
+]
+
+
 BUILTIN_PRESETS = (
     _set(["SD1.5", "SDXL", "Illustrious", "Anima"], [], TAG_SET)
+    + _set(["SD1.5", "SDXL", "Illustrious", "Anima"], ["T2I"], [(SHEET3_NAME, SHEET3_TAG)])
+    + _set(["MOSS", "Krea2", "Qwen Image", "MiniMax-H3-Image", "FLUX.2 Klein", "FLUX.3 Klein", "SenseNova-U1.6"], ["T2I"], [(SHEET3_NAME, SHEET3_T2I)])
     + _set(["MOSS", "Krea2", "Qwen Image", "MiniMax-H3-Image"], ["T2I"], NATURAL_SET)
-    + _set(["Krea2"], ["I2I"], NATURAL_SET)
-    + _set(["MOSS"], ["I2I"], MOSS_EDIT_SET, NEG_QUALITY)
-    + _set(["Qwen Image"], ["I2I"], QWEN_EDIT_SET)
-    + _set(["MiniMax-H3-Image"], ["I2I"], MINIMAX_EDIT_SET)
+    + _set(["Krea2"], ["I2I"], [SHEET3_KREA] + KREA_CHARA3D_SET + NATURAL_SET)
+    + _set(["MOSS"], ["I2I"], MOSS_EDIT_SET + MOSS_CHARA3D_SET, NEG_QUALITY)
+    + _set(["Qwen Image"], ["I2I"], QWEN_EDIT_SET + _chara3d("the first image", QWEN_TPOSE))
+    + _set(["MiniMax-H3-Image"], ["I2I"], MINIMAX_EDIT_SET + _chara3d("<Picture 1>"))
     + _set(["Wan2.2 14B", "Wan2.2 5B"], ["T2V"], T2V_SET, NEG_WAN)
     + _set(["MiniMax H3"], ["T2V"], T2V_SET)
     + _set(["Wan2.2 14B"], ["I2V"], I2V_SET, NEG_WAN)
@@ -1550,10 +1740,10 @@ BUILTIN_PRESETS = (
     + _set(["MiniMax H3"], ["I2V"], H3_I2V_SET)
     + _set(["MiniMax H3"], ["R2V"], R2V_SET)
     + _set(["FLUX.2 Klein", "FLUX.3 Klein"], ["T2I"], FLUX_T2I_SET)
-    + _set(["FLUX.2 Klein"], ["I2I"], FLUX2_EDIT_SET)
-    + _set(["FLUX.3 Klein"], ["I2I"], FLUX3_EDIT_SET)
+    + _set(["FLUX.2 Klein"], ["I2I"], FLUX2_EDIT_SET + _chara3d("image 1"))
+    + _set(["FLUX.3 Klein"], ["I2I"], FLUX3_EDIT_SET + _chara3d("<ref_image_0>"))
     + _set(["SenseNova-U1.6"], ["T2I"], NATURAL_SET)
-    + _set(["SenseNova-U1.6"], ["I2I"], SENSENOVA_EDIT_SET)
+    + _set(["SenseNova-U1.6"], ["I2I"], SENSENOVA_EDIT_SET + _chara3d("the image"))
     + _set(["LTX-2.5"], ["T2V"], LTX_T2V_SET)
     + _set(["LTX-2.5"], ["I2V"], LTX_I2V_SET)
     + _set(["Kandinsky 6"], ["T2V"], K6_T2V_SET, K6_NEG)
@@ -1563,6 +1753,10 @@ BUILTIN_PRESETS = (
     + _set(["Qwen3-TTS"], ["TTS"], TTS_STYLE_SET)
     + _set(["Qwen3-TTS"], ["TTD"], TTS_DESIGN_SET)
     + _set(["Qwen3-TTS"], ["TTC"], TTC_TEXT_SET)
+    + [dict(name=n, bases=["Irodori-TTS"], tasks=["TTS"], positive=t, negative="", style=st, lang=lg)
+       for lg, items in (("ja", IRODORI_TTS_SET), ("en", IRODORI_TTS_SET_EN)) for n, t, st in items]
+    + _set(["Irodori-TTS"], ["TTD"], TTS_DESIGN_SET)
+    + _set(["Irodori-TTS"], ["TTC"], TTC_TEXT_SET)
     + _set(["HeartMuLa", "ACE-Step 1.5"], ["T2M"], MUSIC_SET)
     + _set(["ACE-Step 1.5"], ["T2M"], ACE_ONLY_SET)
 )

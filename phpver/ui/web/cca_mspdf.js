@@ -71,7 +71,7 @@ function texts(pg, base, out) {
     if (cs.visibility === "hidden" || cs.display === "none") continue;
     const fs = parseFloat(cs.fontSize) || 12, col = rgb(cs.color) || { c: "#000000", a: 1 }, bold = (parseInt(cs.fontWeight, 10) || 400) >= 600;
     const vert = /^vertical/.test(cs.writingMode), emph = cs.textEmphasisStyle && cs.textEmphasisStyle !== "none";
-    const flags = (vert ? 1 : 0) | (bold ? 2 : 0) | (/italic|oblique/.test(cs.fontStyle) ? 4 : 0) | (vert && cs.textOrientation === "sideways" ? 8 : 0);
+    const flags = (vert ? 1 : 0) | (bold ? 2 : 0) | (/italic|oblique/.test(cs.fontStyle) ? 4 : 0) | (vert && cs.textOrientation === "sideways" ? 8 : 0) | (parseFloat(cs.webkitTextStrokeWidth) > 0 ? 16 : 0);
     let i = 0;
     for (const ch of s) {
       const len = ch.length;

@@ -114,7 +114,7 @@ async function saveEditor(btn) {
   const name = normName($("#cca-wc-name").value);
   if (!name) { ctx.notify("置き換え元の文(__名前__)を入れてください", "error", btn); return; }
   const other = items.find((x) => x.name === name);
-  if (other && name !== editing && !confirm(T("{0} はもうあります。上書きしますか?", tok(name)))) return;
+  if (other && name !== editing && !await confirm(T("{0} はもうあります。上書きしますか?", tok(name)))) return;
   try {
     const j = await post("/cca_generator/wildcards/save", { name, lines: $("#cca-wc-lines").value, old: editing || null });
     await load();
@@ -127,7 +127,7 @@ async function deleteEditor(btn) {
   const it = items.find((x) => x.name === editing);
   if (!it) return;
   const msg = it.builtin ? T("おすすめの {0} を一覧から外しますか?(「消したおすすめを戻す」で戻せます)", tok(it.name)) : T("{0} を削除しますか?", tok(it.name));
-  if (!confirm(msg)) return;
+  if (!await confirm(msg)) return;
   try {
     await post("/cca_generator/wildcards/delete", { name: it.name });
     closeEditor();
@@ -162,7 +162,7 @@ export function setupWildcards(c) {
   $("#cca-wc-del").onclick = (e) => deleteEditor(e.currentTarget);
   $("#cca-wc-revert").onclick = async (e) => {
     const btn = e.currentTarget;
-    if (!editing || !confirm(T("{0} の中身を、おすすめの内容に戻しますか?", tok(editing)))) return;
+    if (!editing || !await confirm(T("{0} の中身を、おすすめの内容に戻しますか?", tok(editing)))) return;
     try { await post("/cca_generator/wildcards/delete", { name: editing, revert: true }); const nm = editing; await load(); openEditor(nm); } catch (err) { ctx.notify(`${T("戻せませんでした")}: ${err.message}`, "error", btn); }
   };
   $("#cca-wc-unhide").onclick = async (e) => {

@@ -1,0 +1,1 @@
+export default () => ["bandana", "head", "バンダナ", "head", "#c0392b", (k, d, m) => { const c = k.mesh(new k.THREE.SphereGeometry(1, 32, 16, 0, Math.PI * 2, 0, Math.PI * 0.42), m); c.scale.set(d.ha * 1.1, d.hb * 1.1, d.hd * 1.1); c.position.set(...d.hc); c.rotation.x = -0.35; return c; }];

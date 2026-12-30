@@ -27,6 +27,10 @@ DEFAULTS = {
                       max_new_tokens=2048, do_sample=False, top_p=0.9, top_k=50, temperature=0.9, repetition_penalty=1.0,
                       unload_models=True, ref_audio="", ref_text="", x_vector_only=False, voice="", save_voice="",
                       stt_model="small", stt_lang="auto", inst_char="", inst_style="", rvc_on=False, **RVC_DEF),
+    "Irodori-TTS": dict(COMMON, model_name="Irodori-TTS-v5-Small", ref_audio="", style="", tag_power="", seconds=0.0, duration_scale=1.0, steps=40,
+                        cfg_text=3.0, cfg_tag=5.0, cfg_reference=5.0, cfg_caption=3.0, cfg_style=5.0, device="auto", precision="fp32",
+                        codec_device="cpu", attention="auto", long_generation=False, chunk_max_chars=80, pause_ms=250,
+                        unload_models=False, rvc_on=False, **RVC_DEF),
     "RVC": dict(COMMON, audio="", **RVC_DEF),
     "LatentSync 1.6": dict(video="", audio="", length_mode="normal", silent_padding=0.5),
     "HeartMuLa": dict(COMMON, duration=60, temperature=1.0, top_k=50, model_version="3B", memory_mode="auto", precision="auto",
@@ -36,23 +40,39 @@ DEFAULTS = {
     "TRELLIS.2": dict(faces=700000, texture=4096, ss_steps=12, ss_cfg=7.5, shape_steps=20, shape_cfg=7.5, tex_steps=12, tex_cfg=1.0,
                       metal_mode="fixed", metallic=0.0, rough_mode="model", roughness=0.5, up_steps=12, ss_shift=5.0, ss_rescale=0.7, shape_rescale=0.5,
                       crop_pad=1.1, crop_bg="black", remesh_res=768, remesh_smooth=20, remesh_small=0.01, crease=180.0, uv_pad=1, uv_weld=0.0002,
-                      normal_res=2048, cage=0.05, ao_res=1024, ao_samples=64, ao_dist=0.71, ao_strength=1.0, ao_bias=0.01),
+                      normal_res=2048, cage=0.05, ao_res=1024, ao_samples=64, ao_dist=0.71, ao_strength=1.0, ao_bias=0.01,
+                      mv_mode="average", mv_front=1.0, mv_other=0.7, mv_use="all", sheet_order="flbr"),
 }
+DEFAULTS["Poiko3D_cocoamix"] = dict(base="")
 DEFAULTS["Unlimited-SVG"] = dict(temperature=0.0, max_tokens=30000, image_size=2048, crop_to_aspect=False, top_p=1.0, top_k=0,
                                  repetition_penalty=1.0, no_repeat_ngram_size=0, auto_close_svg=True, prompt="")
-GEN = {"Unlimited-SVG": "usvg", "Qwen3-TTS": "qwen_tts", "RVC": "rvc", "LatentSync 1.6": "latentsync", "HeartMuLa": "heartmula", "ACE-Step 1.5": "ace", "TRELLIS.2": "trellis2"}
+GEN = {"Unlimited-SVG": "usvg", "Qwen3-TTS": "qwen_tts", "Irodori-TTS": "irodori", "RVC": "rvc", "LatentSync 1.6": "latentsync", "HeartMuLa": "heartmula", "ACE-Step 1.5": "ace", "TRELLIS.2": "trellis2", "Poiko3D_cocoamix": "chara3d"}
 LIP_FPS = 25.0
+# Irodori-TTS の「タグの効き方」。参照音声はその話し方ごと写るので、強めるときは参照音声の効きを下げる(配布元の docs/inference.md の案内に合わせた値)
+TAG_POWER = {"weak": {"cfg_tag": 3.0, "cfg_reference": 5.0}, "std": {"cfg_tag": 5.0, "cfg_reference": 5.0},
+             "strong": {"cfg_tag": 7.0, "cfg_reference": 3.0}, "max": {"cfg_tag": 9.0, "cfg_reference": 2.0}}
+TAG_POWER_DEF = {"TTS": "std", "TTD": "strong", "TTC": "strong"}
+
+
+def tag_power(o, task):
+    """選んだ「タグの効き方」の値を入れる。前の版で数値を自分で変えていたときは、その数値のまま使う"""
+    d = DEFAULTS["Irodori-TTS"]
+    k = o.get("tag_power") or ("custom" if any(o[x] != d[x] for x in TAG_POWER["std"]) else TAG_POWER_DEF.get(task, "std"))
+    return {**o, **TAG_POWER.get(k, {}), "tag_power": k}
+
 INSTRUMENTAL = "[Instrumental]"
 
 
 def spec():
-    return {"defaults": DEFAULTS, "gen": GEN, "choices": {
+    return {"defaults": DEFAULTS, "gen": GEN, "tag_power": TAG_POWER, "tag_power_def": TAG_POWER_DEF, "choices": {
         "language": QWEN_LANGS, "speaker": QWEN_SPEAKERS, "attention": QWEN_ATTN, "stt_model": WHISPER_MODELS,
         "stt_lang": WHISPER_LANGS, "ace_language": ACE_LANGS, "keyscale": ACE_KEYS, "format": FORMATS, "mp3q": MP3_QUALITY,
         "timesig": ["2", "3", "4", "6"], "length_mode": ["normal", "pingpong", "loop_to_audio"],
         "memory_mode": ["auto", "normal", "low", "ultra"], "hm_precision": ["auto", "fp32", "fp16", "bf16"],
-        "precision": ["bf16", "fp16", "fp32"], "model_size": ["0.6B", "1.7B"], "texture": [1024, 2048, 4096],
-        "normal_res": [512, 1024, 2048, 4096], "crop_bg": ["black", "white", "gray"], "metal_mode": ["fixed", "model"], "rough_mode": ["model", "fixed"], "image_size": [2048, 1280, 1024]}}
+        "precision": ["bf16", "fp16", "fp32"], "model_size": ["0.6B", "1.7B"], "ir_precision": ["fp32", "bf16"],
+        "ir_device": ["auto", "cuda", "cpu"], "ir_codec_device": ["cpu", "cuda"], "ir_attention": ["auto", "sdpa", "comfy_kitchen"], "texture": [1024, 2048, 4096],
+        "normal_res": [512, 1024, 2048, 4096], "crop_bg": ["black", "white", "gray"], "metal_mode": ["fixed", "model"], "rough_mode": ["model", "fixed"], "mv_mode": ["average", "turn", "concat"], "mv_use": ["all", "shape", "texture"],
+        "sheet_order": ["flbr", "frbl", "fblr", "fbrl", "flrb", "frlb"], "image_size": [2048, 1280, 1024]}}
 
 
 def _opts(model_type, raw):
@@ -143,6 +163,31 @@ def _qwen(p, o, task, text, instruct, seed):
     return ["gen", 0]
 
 
+def _irodori(p, o, task, text, caption, seed):
+    if not str(text or "").strip():
+        raise ValueError("読み上げるテキストを書いてください")
+    o = tag_power(o, task)
+    caption = str(caption or "").strip()
+    if task == "TTD" and not caption:
+        raise ValueError("声の説明を書いてください(どんな声か)")
+    mode = {"TTS": "text", "TTD": "text_caption", "TTC": "text_reference"}[task]
+    inputs = {"mode": mode, "text": text, "seed": _seed(seed, 0xFFFFFFFFFFFFFFFF), "steps": _num(o["steps"], 40, 1, 200, int),
+              "cfg_text": _num(o["cfg_text"], 3.0, 0.0, 20.0), "cfg_reference": _num(o["cfg_reference"], 5.0, 0.0, 20.0),
+              "cfg_caption": _num(o["cfg_caption"], 3.0, 0.0, 20.0), "seconds": _num(o["seconds"], 0.0, 0.0, 60.0),
+              "duration_scale": _num(o["duration_scale"], 1.0, 0.1, 3.0), "device": _pick(o["device"], ["auto", "cuda", "cpu"], "auto"),
+              "precision": _pick(o["precision"], ["fp32", "bf16"], "fp32"), "codec_device": _pick(o["codec_device"], ["cpu", "cuda"], "cpu"),
+              "allow_download": True, "caption": caption if task == "TTD" else "", "unload_after_generate": bool(o["unload_models"]),
+              "model_name": str(o.get("model_name") or "Irodori-TTS-v5-Small"), "attention_backend": _pick(o["attention"], ["auto", "sdpa", "comfy_kitchen"], "auto"),
+              "long_generation": bool(o["long_generation"]), "chunk_max_chars": _num(o["chunk_max_chars"], 80, 20, 1000, int),
+              "pause_ms": _num(o["pause_ms"], 250, 0, 10000, int), "style_caption": str(o.get("style") or ""),
+              "cfg_style": _num(o["cfg_style"], 5.0, 0.0, 20.0), "cfg_tag": _num(o["cfg_tag"], 5.0, 0.0, 20.0)}
+    if task == "TTC":
+        p["ref"] = {"class_type": "LoadAudio", "inputs": {"audio": _file(o.get("ref_audio"), "参照音声")}}
+        inputs["reference_audio"] = ["ref", 0]
+    p["gen"] = {"class_type": "IrodoriTTSGenerate", "inputs": inputs}
+    return ["gen", 0]
+
+
 def _rvc(p, src, o):
     from .rvcnode import NONE as RVC_NONE, guess_index
     model = str(o.get("rvc_model") or "").strip()
@@ -226,6 +271,8 @@ def build_prompt(v):
     if info and info.get("gen") == "usvg":
         from .gensvg import build_prompt as build_svg
         return build_svg(v)
+    if info and info.get("gen") == "chara3d":
+        raise ValueError("この種別は、生成パネルの「生成」ボタンで作ります")
     if info and info["kind"] == "3d":
         from .gen3d import build_prompt as build_3d
         return build_3d(v)
@@ -252,6 +299,10 @@ def build_prompt(v):
     else:
         if gen == "qwen_tts":
             ref = _qwen(p, o, task, pos, neg, v.get("seed"))
+            if o.get("rvc_on"):
+                ref = _rvc(p, ref, o)
+        elif gen == "irodori":
+            ref = _irodori(p, o, task, pos, neg, v.get("seed"))
             if o.get("rvc_on"):
                 ref = _rvc(p, ref, o)
         elif gen == "rvc":

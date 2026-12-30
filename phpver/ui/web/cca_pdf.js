@@ -1,8 +1,8 @@
 import "./cca_dbg.js";
-// Uses pdf.js (Mozilla, Apache License 2.0; web/lib/pdfjs).
+// Uses pdf.js (Mozilla, Apache License 2.0; third_party/pdfjs).
 import { T } from "./cca_i18n.js";
 
-const LIB = new URL("./lib/pdfjs/", import.meta.url).href;
+const LIB = new URL("../../third_party/pdfjs/", import.meta.url).href;
 let pdfjs = null;
 async function lib() {
   if (pdfjs) return pdfjs;
@@ -40,7 +40,7 @@ const CSS = `
 #cca-pdfpick button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff}
 #cca-pdfpick button:disabled{opacity:.5;cursor:default}
 #cca-pdfpick select{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:4px 6px}
-#cca-pdfpick .note{font-size:12.5px;color:#9fb0c2;padding:6px 12px 0}
+#cca-pdfpick .note{font-size:12.5px;color:inherit;padding:6px 12px 0}
 #cca-pdfpick .grid{overflow-y:auto;padding:10px 12px;display:grid;grid-template-columns:repeat(auto-fill,minmax(130px,1fr));gap:10px}
 #cca-pdfpick .pg{display:flex;flex-direction:column;align-items:center;gap:4px;padding:6px;border:2px solid transparent;border-radius:8px;cursor:pointer;background:#0e1115}
 #cca-pdfpick .pg.on{border-color:#3db4a6;background:#2b8f8422}

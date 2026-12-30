@@ -1,0 +1,1 @@
+export default () => ["earhoop", "face", "輪のイヤリング", "head", "#e6c34d", (k, d, m) => k.Tor(d.hb * 0.08, d.hb * 0.012, m, d.ha * 1.0, d.hc[1] - d.hb * 0.3, d.hc[2] - d.hd * 0.05, 0, Math.PI / 2), { lr: 1, metal: 1 }];

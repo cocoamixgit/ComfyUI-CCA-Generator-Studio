@@ -1,0 +1,1 @@
+export default () => ["mustache", "face", "口ひげ", "head", "#3b2a24", (k, d, m) => { const p = d.hp(0, -27, 1.02); return k.G(k.S(d.hb * 0.1, m, p[0] - d.hb * 0.08, p[1], p[2], 1.2, 0.4, 0.4), k.S(d.hb * 0.1, m, p[0] + d.hb * 0.08, p[1], p[2], 1.2, 0.4, 0.4)); }];

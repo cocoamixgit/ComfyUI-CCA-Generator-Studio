@@ -395,7 +395,8 @@ def register_routes():
         for old in os.listdir(d):
             if old.endswith(".png"):
                 try:
-                    os.remove(os.path.join(d, old)); n += 1
+                    os.remove(os.path.join(d, old))
+                    n += 1
                 except OSError:
                     pass
         return web.json_response({"ok": True, "removed": n})

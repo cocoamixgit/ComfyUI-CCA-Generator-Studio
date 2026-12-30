@@ -1,6 +1,5 @@
 import "./cca_dbg.js";
 import "./cca_keepscroll.js";
-import { T } from "./cca_i18n.js";
 import { api } from "../../scripts/api.js";
 import { hoverPreview, hoverText, hidePreview, mediaKind } from "./cca_hoverpv.js";
 const KEY = "cca_generator.theme";
@@ -536,7 +535,7 @@ function initCustomSelects() {
         filter = document.createElement("input");
         filter.type = "text";
         filter.className = "cca-select-filter";
-        filter.placeholder = T("絞り込み(文字を入力)");
+        filter.placeholder = "絞り込み(文字を入力)";
         filter.setAttribute("autocomplete", "off");
         menu.appendChild(filter);
       }
@@ -663,7 +662,7 @@ function initCustomSelects() {
       if (filter) {
         const none = document.createElement("div");
         none.className = "cca-select-none";
-        none.textContent = T("一致するものがありません");
+        none.textContent = "一致するものがありません";
         none.style.display = "none";
         menu.appendChild(none);
         filter.addEventListener("input", () => {
@@ -955,8 +954,8 @@ export async function themeFromText(text) {
     try { const t = JSON.parse(body); if (ok(t)) return t; } catch { }
   }
   const open = (src.match(/\{/g) || []).length, close = (src.match(/\}/g) || []).length;
-  throw new Error(open > close ? T("ファイルが途中で切れているようです(最後が }; で終わっていません)。AI に「続きを最後まで」と頼むか、省略できる項目を減らして作り直してもらってください")
-    : T("export default { … } の形のテーマではありません"));
+  throw new Error(open > close ? "ファイルが途中で切れているようです(最後が }; で終わっていません)。AI に「続きを最後まで」と頼むか、省略できる項目を減らして作り直してもらってください"
+    : "export default { … } の形のテーマではありません");
 }
 export function themeChoice() { try { return localStorage.getItem(KEY) || DEFAULT; } catch { return DEFAULT; } }
 const mixHex = (a, b, t) => toHex(hex(a).map((v, i) => Math.round(v + (hex(b)[i] - v) * t)));

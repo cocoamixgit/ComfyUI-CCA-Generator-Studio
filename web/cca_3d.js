@@ -372,7 +372,7 @@ ${ck("lt.walk", "歩く", !!st.light.walk, "人物を歩かせます")}<input ty
             <div class="note">人型(Humanoid)の動きは、選んだ人物に今のフレームからキーとして入れます。表情や服の出し入れ・耳の向きの動き(🎭)は、「人物の表情に」でこちらの人物の表情に近い形で当てるか、「モデルに当てる」で、Unity の素材から置いたそのモデル(同じ名前の部品があるもの)にそのまま当てます。素材の利用規約を守って使ってください。</div></div>
             -->
           <div data-ap="scene" hidden><div data-c="apks"></div><label class="ck" title="チェックすると、ひな形を選んでも今いる人物はそのまま残し、ひな形の人物は置きません"><input type="checkbox" data-k="keepppl"> <span>人物は入れ替えない</span></label><div class="thg" data-c="sceneg"></div><h5 data-c="sceneah" hidden>素材のシーン</h5><div class="thg" data-c="sceneg2"></div><div class="note">ひな形を選ぶと、今のシーンを置き換えます(元に戻すで戻せます)。</div></div>
-          <div class="note"><span data-c="open3d" role="link" tabindex="0" style="text-decoration:underline;cursor:pointer" title="${esc(T("取り込んだデータを入れるフォルダ(input/3d)を開きます"))}">${esc(T("取り込んだデータのフォルダの場所を開く"))}⤴︎</span></div>
+          <div class="row"><span data-c="open3d" role="link" tabindex="0" style="text-decoration:underline;cursor:pointer" title="${esc(T("取り込んだデータを入れるフォルダ(input/3d)を開きます"))}">${esc(T("取り込んだデータのフォルダの場所を開く"))}⤴︎</span></div>
         </section>
         <section data-sec="scene" data-pro><h4>シーン</h4>
           <div class="lylist" data-c="layers"></div>
@@ -5247,9 +5247,11 @@ async function lkOwn(file, btn) {
 }
 function lkBase() {
   const el = lk.base; if (!el?.isConnected || !g.renderer || !st.vrmKeys) return;
-  if (lk.cur && !st.vrmKeys.includes(lk.cur)) { lk.cur = ""; lk.pick?.(""); }
+  // 生成の履歴(output の VRM)は出さない。同梱・素材・input の VRM だけ
+  const keys = st.vrmKeys.filter((k) => D.isBuiltinModel(k) || k.startsWith("asset:") || k.endsWith("[input]"));
+  if (lk.cur && !keys.includes(lk.cur)) { lk.cur = ""; lk.pick?.(""); }
   const box = el.querySelector(".lkg"), top = box?.scrollTop || 0;
-  el.innerHTML = `<div class="lkg"><button type="button" data-lkb="" class="${lk.cur ? "" : "on"}" title="${esc(T("ちびか等身大かも、絵から読んで決めます"))}"><i>🖼</i><span>${esc(T("絵から決める"))}</span></button>${st.vrmKeys.map((k) => { const nm = D.isBuiltinModel(k) ? T(D.modelName(k)) : D.modelName(k); return `<button type="button" data-lkb="${esc(k)}" class="${k === lk.cur ? "on" : ""}" title="${esc(nm)}"><img data-th="vm:${esc(k)}" alt=""><span>${esc(nm)}</span></button>`; }).join("")}</div>
+  el.innerHTML = `<div class="lkg"><button type="button" data-lkb="" class="${lk.cur ? "" : "on"}" title="${esc(T("ちびか等身大かも、絵から読んで決めます"))}"><i>🖼</i><span>${esc(T("絵から決める"))}</span></button>${keys.map((k) => { const nm = D.isBuiltinModel(k) ? T(D.modelName(k)) : D.modelName(k); return `<button type="button" data-lkb="${esc(k)}" class="${k === lk.cur ? "on" : ""}" title="${esc(nm)}"><img data-th="vm:${esc(k)}" alt=""><span>${esc(nm)}</span></button>`; }).join("")}</div>
     <div class="row" style="margin-top:6px;gap:6px;flex-wrap:wrap"><button type="button" data-lkv title="${esc(T("パソコンの VRM ファイルを選んで、元のモデルにします(input/3d にコピーされます)"))}">📂 ${esc(T("手持ちのVRMを使う"))}</button><button type="button" data-c="apkcca" title="${esc(T("追加データ(CCA のシーン用のモデル)をダウンロードします"))}">${esc(T("追加データ(CCAオリジナル)をDL"))}</button><button type="button" data-c="apkfree" title="${esc(T("追加データ(ほかの人物と 3D の素材)をダウンロードします"))}">${esc(T("追加データをDL"))}</button></div>
     <div data-c="apkprog" hidden><progress max="100" style="width:100%"></progress><div class="hint" data-c="apkprogt"></div></div>`;
   el.querySelector(".lkg").scrollTop = top; observeThumbs(el); renderAddpack();

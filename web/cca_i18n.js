@@ -225,7 +225,7 @@ function watchRoot(el) {
   });
   mo.observe(el, { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ATTRS });
 }
-const isOurs = (el) => el?.nodeType === 1 && typeof el.id === "string" && el.id.startsWith("cca-");
+const isOurs = (el) => el?.nodeType === 1 && ((typeof el.id === "string" && el.id.startsWith("cca-")) || el.classList.contains("cca-select-menu"));
 function watchBody() {
   for (const el of document.body.children) if (isOurs(el)) watchRoot(el);
   new MutationObserver((ms) => {

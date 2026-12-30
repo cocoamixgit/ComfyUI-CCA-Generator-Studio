@@ -56,7 +56,7 @@ For updates other than version 2.0 -> 2.1, simply overwrite all existing files.
 If you want to perform a clean installation, make sure to back up any custom themes you have created. They are stored in:
 `ComfyUI-CCA-Generator-Studio\web\themes`
 
-### 2.1 Changes and Fixes - 2026/12/30
+### Version 2.1 – Changes & Fixes - 2026/12/30
 - Added 3D editing functionality (supports 3D model importing, editing, creation, texture editing, auto-rigging, pose and expression adjustments, and VRM・GLB exporting)
 - Added the ability to export OpenPose images and JSON files from the 3D editor
 - Added CCA's original "Ppoi-ko 3D" feature (allows users to create and customize 3D characters resembling those in 2D images)

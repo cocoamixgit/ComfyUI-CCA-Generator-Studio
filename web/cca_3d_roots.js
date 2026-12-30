@@ -10,6 +10,8 @@ export function rootsBack(M) {
 }
 export function closeRoots(M) {
   if (!/^cca_std/.test(M.key || "")) return 0;
+  // 軽量版は、毛束がもともとつむじまで届いている。1 点に集めると、根元が頭の上へ細く飛び出す
+  if (M.key === "cca_std_lite") return 0;
   const list = [...M.C.meshes.filter((m, i) => /_HAIR/.test(M.T.meshPart[i] || "")), ...(M.hairX?.userData.C2?.meshes || []).filter((m) => m.userData.part === "hair")];
   const L = [], done = new Set();
   for (const m of list) {

@@ -4650,7 +4650,7 @@ async function exportVrmSel() {
   const o = selObj();
   if (o?.kind !== "doll" || !o.node.userData.vm) { notify(T("VRM のモデルの人物を選んでください"), "info"); return; }
   busy(T("VRM を書き出しています"));
-  try { dlBlob(await D.vrmExport(THREE, g.L, o.node, o.name || "model"), `${String(o.name || "model").replace(/[\\/:*?"<>|]/g, "_")}.vrm`); notify(T("VRM を書き出しました"), "info"); }
+  try { dlBlob(await D.vrmExport(THREE, g.L, o.node, o.name || "model", true), `${String(o.name || "model").replace(/[\\/:*?"<>|]/g, "_")}.vrm`); notify(T("VRM を書き出しました"), "info"); }
   catch (e) { console.warn("[CCA 3D] vrm", e); notify(`${T("VRM を書き出せませんでした")}: ${e.message}`, "error"); }
   finally { busy(""); }
 }

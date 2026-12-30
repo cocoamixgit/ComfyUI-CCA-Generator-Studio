@@ -10504,13 +10504,15 @@ function zoneSplit(THREE, n, one) {
 }
 // 髪の長さなどのためのモーフを、今の形に焼いて外す(ファイルを小さくする)。表情(まばたき・口など)で使う形(use: 番号の集まり)は残す。返す値: 残した形の、元の番号 → 新しい番号
 function morphBake(THREE, n, use = null) {
-  const g = n.geometry, D0 = n.morphTargetDictionary, I = n.morphTargetInfluences, A = g.morphAttributes?.position; if (!A?.length || !D0 || !I || !Object.keys(D0).length || Object.keys(D0).some((k) => !/^(cca_|\d+$)/.test(k))) return null;
-  const g2 = new THREE.BufferGeometry(), keep = [...(use || [])].filter((q) => q < A.length).sort((a, b) => a - b), rel = g.morphTargetsRelative; for (const [k, a] of Object.entries(g.attributes)) g2.setAttribute(k, a); g2.setIndex(g.index); for (const q of g.groups) g2.addGroup(q.start, q.count, q.materialIndex); g2.userData = g.userData;
-  for (const k of ["position", "normal"]) { const b = g.attributes[k], M = g.morphAttributes[k]; if (!b || !M?.length) continue; const o = new Float32Array(b.count * 3); for (let i = 0; i < b.count; i++) for (let c = 0; c < 3; c++) { let v = b.getComponent(i, c); for (let q = 0; q < M.length; q++) if (I[q]) v += I[q] * (M[q].getComponent(i, c) - (rel ? 0 : b.getComponent(i, c))); o[i * 3 + c] = v; } g2.setAttribute(k, new THREE.BufferAttribute(o, 3)); if (k === "normal") g2.normalizeNormals();
+  const g = n.geometry, D0 = n.morphTargetDictionary, I = n.morphTargetInfluences, A = g.morphAttributes?.position; if (!A?.length || !D0 || !I || !Object.keys(D0).length || !Object.keys(D0).some((k) => /^(cca_|\d+$)/.test(k))) return null;
+  // モデルにもともとある名前付きの形は残し、今の強さもそのまま持たせる(形には焼かない)
+  const named = new Set(Object.entries(D0).filter(([k]) => !/^(cca_|\d+$)/.test(k)).map(([, q]) => q));
+  const g2 = new THREE.BufferGeometry(), keep = [...new Set([...(use || []), ...named])].filter((q) => q < A.length).sort((a, b) => a - b), rel = g.morphTargetsRelative; for (const [k, a] of Object.entries(g.attributes)) g2.setAttribute(k, a); g2.setIndex(g.index); for (const q of g.groups) g2.addGroup(q.start, q.count, q.materialIndex); g2.userData = g.userData;
+  for (const k of ["position", "normal"]) { const b = g.attributes[k], M = g.morphAttributes[k]; if (!b || !M?.length) continue; const o = new Float32Array(b.count * 3); for (let i = 0; i < b.count; i++) for (let c = 0; c < 3; c++) { let v = b.getComponent(i, c); for (let q = 0; q < M.length; q++) if (I[q] && !named.has(q)) v += I[q] * (M[q].getComponent(i, c) - (rel ? 0 : b.getComponent(i, c))); o[i * 3 + c] = v; } g2.setAttribute(k, new THREE.BufferAttribute(o, 3)); if (k === "normal") g2.normalizeNormals();
     if (keep.length) g2.morphAttributes[k] = keep.map((q) => { const d = new Float32Array(b.count * 3); for (let i = 0; i < b.count; i++) for (let c = 0; c < 3; c++) d[i * 3 + c] = M[q].getComponent(i, c) - (rel ? 0 : b.getComponent(i, c)); return new THREE.BufferAttribute(d, 3); }); }
-  g2.morphTargetsRelative = true; n.geometry = g2; const nm = Object.fromEntries(Object.entries(D0).map(([k, q]) => [q, k]));
-  if (keep.length) { n.morphTargetDictionary = Object.fromEntries(keep.map((q, i) => [nm[q] ?? String(q), i])); n.morphTargetInfluences = keep.map(() => 0); } else { n.morphTargetDictionary = undefined; n.morphTargetInfluences = undefined; }
-  return new Map(keep.map((q, i) => [q, i]));
+  g2.morphTargetsRelative = true; n.geometry = g2; const at = new Map(keep.map((q, i) => [q, i]));
+  if (keep.length) { n.morphTargetDictionary = Object.fromEntries(Object.entries(D0).filter(([, q]) => at.has(q) && (named.has(q) || use?.has(q))).map(([k, q]) => [k, at.get(q)])); n.morphTargetInfluences = keep.map((q) => (named.has(q) ? I[q] || 0 : 0)); } else { n.morphTargetDictionary = undefined; n.morphTargetInfluences = undefined; }
+  return at;
 }
 // 使っていない骨を、形ごとの骨の一覧から外す(どの形にも全部の骨が付いていると、ほかのソフトで重くなる)
 function trimBones(THREE, n) {
@@ -10554,22 +10556,67 @@ export function freezeBones(THREE, root) {
   [...sk].forEach((k, j) => { k.boneInverses = k.bones.map((b, i) => b.matrixWorld.clone().invert().multiply(inv[j][i])); });
   return rot;
 }
-// ちびの瞳・ハイライトは肌より奥にある(画面では切り抜きで描いている)。書き出すと肌に隠れるので、肌のすぐ前へ出す
-function chibiEyeFront(root) {
+// ちびの目: 画面では肌をだ円に描かないことで、奥の瞳を見せている。書き出しでは肌に本物の穴を開ける(等身大の目と同じ、奥に瞳がある作り)
+function cutEyeHoles(THREE, n, H) {
+  const g = n.geometry, P = g.attributes.position, I = g.index, K = 64, tilt = H.t.value, z = H.z.value;
+  const holes = [[H.L.value, 1], [H.R.value, -1]].map(([h, o]) => {
+    const pts = Array.from({ length: K }, (_, i) => { const a = (i / K) * Math.PI * 2, x = Math.cos(a) * h.z; return [h.x + x, h.y + Math.sin(a) * h.w - tilt * o * x]; });
+    return { pts, min: [0, 1].map((c) => Math.min(...pts.map((q) => q[c]))), max: [0, 1].map((c) => Math.max(...pts.map((q) => q[c]))) };
+  });
+  const added = [], index = [], groups = []; let cut = false; // added: 足す点。元の 3 点と、その割合
+  const total = I ? I.count : P.count;
+  for (const gr of g.groups.length ? g.groups : [{ start: 0, count: total, materialIndex: 0 }]) {
+    const first = index.length;
+    for (let f = gr.start; f + 2 < Math.min(total, gr.start + gr.count); f += 3) {
+      const t = [0, 1, 2].map((k) => (I ? I.getX(f + k) : f + k)), V = t.map((i) => [P.getX(i), P.getY(i), P.getZ(i)]);
+      const near = Math.max(V[0][2], V[1][2], V[2][2]) > z ? holes.filter((h) => [0, 1].every((c) => Math.max(V[0][c], V[1][c], V[2][c]) >= h.min[c] && Math.min(V[0][c], V[1][c], V[2][c]) <= h.max[c])) : [];
+      if (!near.length) { index.push(...t); continue; }
+      cut = true;
+      let polys = [[[1, 0, 0], [0, 1, 0], [0, 0, 1]]];
+      for (const hole of near) {
+        const rest = [];
+        for (let poly of polys) {
+          // だ円の辺ごとに、外側の部分を残し、内側の部分を次の辺で調べる(最後まで内側の部分が穴)
+          for (let e = 0; e < K && poly.length >= 3; e++) {
+            const a = hole.pts[e], b = hole.pts[(e + 1) % K], side = (w) => { const x = w[0] * V[0][0] + w[1] * V[1][0] + w[2] * V[2][0], y = w[0] * V[0][1] + w[1] * V[1][1] + w[2] * V[2][1]; return (b[0] - a[0]) * (y - a[1]) - (b[1] - a[1]) * (x - a[0]); };
+            const inner = [], outer = [];
+            poly.forEach((w, i) => { const v = poly[(i + 1) % poly.length], s0 = side(w), s1 = side(v); (s0 >= 0 ? inner : outer).push(w); if (s0 >= 0 !== s1 >= 0) { const m = w.map((q, c) => q + (v[c] - q) * (s0 / (s0 - s1))); inner.push(m); outer.push(m); } });
+            if (outer.length >= 3) rest.push(outer);
+            poly = inner;
+          }
+        }
+        polys = rest;
+      }
+      for (const poly of polys) {
+        const ids = poly.map((w) => { const c = w.indexOf(Math.max(...w)); if (w[c] > 0.999999) return t[c]; added.push([t, w]); return P.count + added.length - 1; });
+        for (let i = 1; i + 1 < ids.length; i++) index.push(ids[0], ids[i], ids[i + 1]);
+      }
+    }
+    groups.push([first, index.length - first, gr.materialIndex]);
+  }
+  if (!cut) return;
+  const si = g.attributes.skinIndex, sw = g.attributes.skinWeight;
+  // 足す点の骨の重み: 3 点の重みを割合で合わせて、大きい順に 4 つ
+  const bind = added.map(([t, w]) => { const m = new Map(); if (si && sw) t.forEach((i, k) => { for (let c = 0; c < 4; c++) { const x = sw.getComponent(i, c) * w[k]; if (x > 0) m.set(si.getComponent(i, c), (m.get(si.getComponent(i, c)) || 0) + x); } }); const L = [...m].sort((p, q) => q[1] - p[1]).slice(0, 4), sum = L.reduce((v, q) => v + q[1], 0) || 1; return L.map(([b, x]) => [b, x / sum]); });
+  const grow = (a, key) => {
+    const s = a.itemSize, A = new THREE.BufferAttribute(new (key === "skinIndex" ? Uint16Array : Float32Array)((P.count + added.length) * s), s);
+    for (let i = 0; i < P.count; i++) for (let c = 0; c < s; c++) A.setComponent(i, c, a.getComponent(i, c));
+    added.forEach(([t, w], j) => { for (let c = 0; c < s; c++) A.setComponent(P.count + j, c, key === "skinIndex" ? bind[j][c]?.[0] || 0 : key === "skinWeight" ? bind[j][c]?.[1] || 0 : w[0] * a.getComponent(t[0], c) + w[1] * a.getComponent(t[1], c) + w[2] * a.getComponent(t[2], c)); });
+    A.name = a.name; return A;
+  };
+  const g2 = new THREE.BufferGeometry();
+  for (const [k, a] of Object.entries(g.attributes)) g2.setAttribute(k, grow(a, k));
+  for (const [k, L] of Object.entries(g.morphAttributes)) g2.morphAttributes[k] = L.map((a) => grow(a, k));
+  g2.morphTargetsRelative = g.morphTargetsRelative; g2.setIndex(index); if (g.groups.length) for (const q of groups) g2.addGroup(...q);
+  n.geometry = g2;
+}
+function chibiEyes(THREE, root, H) {
+  if (!H?.on.value) return;
   const skin = [], eyes = [];
-  root.traverse((n) => { if (!n.isMesh) return; const nm = String([].concat(n.material)[0]?.name || ""), e = /^Chibi_Eye(Iris|Pupil|Highlight)/i.exec(nm); if (e) eyes.push([n, { iris: 0.0004, pupil: 0.0006, highlight: 0.0008 }[e[1].toLowerCase()]]); else if (/_SKIN/i.test(nm)) skin.push(n); });
-  if (!eyes.length || !skin.length) return;
-  let ez = 0, en = 0; for (const [n] of eyes) { const P = n.geometry.attributes.position; for (let i = 0; i < P.count; i++, en++) ez += P.getZ(i); }
-  const dir = ez < 0 ? -1 : 1, S = 0.01, grid = new Map(), cell = (v) => Math.floor(v / S);
-  for (const n of skin) { const P = n.geometry.attributes.position, I = n.geometry.index, cnt = I ? I.count : P.count;
-    for (let t = 0; t + 2 < cnt; t += 3) { const T = [0, 1, 2].map((k) => { const i = I ? I.getX(t + k) : t + k; return [P.getX(i), P.getY(i), P.getZ(i) * dir]; });
-      if (Math.max(T[0][2], T[1][2], T[2][2]) <= 0) continue;
-      const X = T.map((v) => cell(v[0])), Y = T.map((v) => cell(v[1]));
-      for (let x = Math.min(...X); x <= Math.max(...X); x++) for (let y = Math.min(...Y); y <= Math.max(...Y); y++) { const k = x + "," + y; (grid.get(k) || grid.set(k, []).get(k)).push(T); } } }
-  const front = (x, y) => { let z = -Infinity; for (const [a, b, c] of grid.get(cell(x) + "," + cell(y)) || []) { const d = (b[1] - c[1]) * (a[0] - c[0]) + (c[0] - b[0]) * (a[1] - c[1]); if (Math.abs(d) < 1e-12) continue; const u = ((b[1] - c[1]) * (x - c[0]) + (c[0] - b[0]) * (y - c[1])) / d, v = ((c[1] - a[1]) * (x - c[0]) + (a[0] - c[0]) * (y - c[1])) / d, w = 1 - u - v; if (u >= -0.001 && v >= -0.001 && w >= -0.001) z = Math.max(z, u * a[2] + v * b[2] + w * c[2]); } return z; };
-  for (const [n, gap] of eyes) { const g = n.geometry.clone(), P = g.attributes.position;
-    for (let i = 0; i < P.count; i++) { const z = front(P.getX(i), P.getY(i)); if (z > -Infinity && P.getZ(i) * dir < z + gap) P.setZ(i, (z + gap) * dir); }
-    n.geometry = g; }
+  root.traverse((n) => { if (!n.isMesh) return; const nm = String([].concat(n.material)[0]?.name || ""), e = /^Chibi_Eye(Pupil|Highlight)/i.exec(nm); if (e) eyes.push([n, e[1].toLowerCase()]); else if (/_SKIN/i.test(nm) && !/^Chibi_Eye/i.test(nm)) skin.push(n); });
+  for (const n of skin) cutEyeHoles(THREE, n, H);
+  // 瞳の上の模様とハイライトは、画面では描く順で重ねている。書き出しでは少しだけ手前にずらして、瞳に隠れないようにする(肌よりは奥のまま)
+  for (const [n, k] of eyes) { const g = n.geometry.clone(), P = g.attributes.position; for (let i = 0; i < P.count; i++) P.setZ(i, P.getZ(i) + (k === "highlight" ? 0.0006 : 0.0003) * (P.getZ(i) < 0 ? -1 : 1)); n.geometry = g; }
 }
 export async function vrmExport(THREE, L, root, name, slim = false) {
   const M = root.userData.vm;
@@ -10667,7 +10714,7 @@ export async function vrmExport(THREE, L, root, name, slim = false) {
   try { bakeRing(THREE, RING); } catch (e) { console.warn("[CCA 3D] ring", e); }
   // 画面で使うだけの値は、書き出さない
   c.traverse((n) => { const g = n.isMesh && n.geometry; if (!g || !Object.keys(g.attributes).some((k) => /^_?cca/i.test(k))) return; const g2 = new THREE.BufferGeometry(); for (const [k, a] of Object.entries(g.attributes)) if (!/^_?cca(HR|Rg|Lk|Tip|Rest|RestN|Skirt)$/i.test(k)) g2.setAttribute(k, a); g2.setIndex(g.index); for (const q of g.groups) g2.addGroup(q.start, q.count, q.materialIndex); g2.morphAttributes = g.morphAttributes; g2.morphTargetsRelative = g.morphTargetsRelative; n.geometry = g2; });
-  try { chibiEyeFront(c); } catch (e) { console.warn("[CCA 3D] chibi eye", e); }
+  try { chibiEyes(THREE, c, M.holeU); } catch (e) { console.warn("[CCA 3D] chibi eye", e); }
   if (slim) mergeLocks(THREE, c);
   c.traverse((n) => { if (n.isSkinnedMesh) trimBones(THREE, n); });
   // userData は extras に書かれるので、骨の名前の印だけ残す

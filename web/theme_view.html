@@ -15,6 +15,9 @@
         vertical-align: middle;
         min-width: 0;
       }
+      .cca-select-wrap:has(> select.hide) {
+        display: none !important;
+      }
       .cca-select-native {
         position: absolute !important;
         width: 1px !important;
@@ -1416,7 +1419,7 @@ html,body{margin:0;height:100%;background:#0e1115;font-family:system-ui,-apple-s
     </div>
     <div class="row">
       <button data-upload="image">挿入</button>
-      <button data-mask="image" class="">マスクを描く</button>
+      <button data-mask="image" class="">マスクを描く（インペイント）</button>
       <button data-clear="image">外す</button>
     </div>
     <div class="warn hide" data-missing="image"></div>
@@ -3358,6 +3361,9 @@ function initCustomSelects() {
         display: inline-flex;
         vertical-align: middle;
         min-width: 0;
+      }
+      .cca-select-wrap:has(> select.hide) {
+        display: none !important;
       }
       .cca-select-native {
         position: absolute !important;

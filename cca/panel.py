@@ -1129,13 +1129,70 @@ def _resize_mask(mask, w, h):
     return comfy.utils.common_upscale(mask.unsqueeze(1), int(w), int(h), "bilinear", "disabled").squeeze(1)
 
 
-_PASTE = {"img": None, "mask": None, "model_type": None}
+_PASTE = {"img": None, "mask": None, "model_type": None, "box": None}
+
+DETAIL_PADDING = 64  # 詳細生成で、マスクの周りに含める余白の最小値(元の画像の px)
+DETAIL_CONTEXT = 0.5  # 余白は、塗った範囲の長い辺にこの割合を掛けた大きさ(四方それぞれ)
 
 
-def _paste_back(out, model_type, task):
+def detail_plan(model_type, task, image, auto_image_size=False, size_mode=SIZE_MODE_KEEP, width=None, height=None,
+                resize_mode=RESIZE_KEEP):
+    """詳細生成で切り抜く範囲と、生成する大きさ。塗ったマスクが無ければ None。"""
+    if task != "I2I" or not uses_mask(model_type, task) or not _on(image) or not _image_exists(image):
+        return None
+    mask = _call("LoadImage", image=image)[1]
+    if not (0.0 < float(mask.max()) and float(mask.min()) < 1.0):
+        return None
+    ys, xs = torch.nonzero(mask[0] > 0.01, as_tuple=True)
+    if not len(xs):
+        return None
+    ih, iw = mask.shape[1], mask.shape[2]
+    x0, y0, x1, y1 = int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1
+    pad = max(DETAIL_PADDING, round(max(x1 - x0, y1 - y0) * DETAIL_CONTEXT))
+    box = (max(0, x0 - pad), max(0, y0 - pad), min(iw, x1 + pad), min(ih, y1 + pad))
+    info = TYPE_INFO[model_type]
+    area = (512 * 512) if info["base"] == "SD1.5" else 1024 * 1024
+    uses_wh = by_resize(model_type, task, size_mode, resize_mode) or (info["auto_size_i2i"] and not auto_image_size)
+    if not by_scale(model_type, task, size_mode) and uses_wh and width and height:
+        area = int(width) * int(height)
+    cw, ch = box[2] - box[0], box[3] - box[1]
+    s = (area / (cw * ch)) ** 0.5
+    return box, fit_size(model_type, cw * s, ch * s)
+
+
+def _paste_detail(out, p, k):
+    """詳細生成の結果を、元の画像の切り抜いた場所へ戻す。k は Hires. fix の拡大率。"""
+    full = p["img"][:1, :, :, :3]
+    fh, fw = full.shape[1], full.shape[2]
+    w, h = max(1, round(fw * k)), max(1, round(fh * k))
+    base = _resize(full, w, h).to(out.device, out.dtype)
+    m = _resize_mask(p["mask"][:1], w, h).to(out.device, out.dtype).unsqueeze(1)
+    x0, y0, x1, y1 = (round(v * k) for v in p["box"])
+    # 塗った所は全部置き換え、その外側へ向かって少しずつ元の画像に戻す
+    r = min(max(4, round(max(x1 - x0, y1 - y0) * 0.025)), max(4, round(48 * k)))
+    m = torch.nn.functional.max_pool2d(m, 2 * r + 1, stride=1, padding=r)
+    b = max(1, r // 2)
+    for _ in range(2):
+        m = torch.nn.functional.avg_pool2d(torch.nn.functional.pad(m, (b, b, b, b), mode="replicate"), 2 * b + 1, stride=1)
+    a = m.clamp(0, 1)[0, 0, y0:y1, x0:x1].unsqueeze(0).unsqueeze(-1)
+    patch = _resize(out[:, :, :, :3], x1 - x0, y1 - y0).clamp(0, 1)
+    org = base[:, y0:y1, x0:x1, :]
+    keep = a[0, :, :, 0] <= 1e-6  # 塗っていない周りの画素を基準に、色のずれを直す
+    res = base.expand(out.shape[0], -1, -1, -1).clone()
+    for i in range(out.shape[0]):
+        fixed = patch[i:i + 1]
+        if int(keep.sum()) >= 64:  # 明暗の強さは変えず、色のずれ(平均の差)だけを戻す
+            fixed = (fixed + (org[0][keep] - fixed[0][keep]).mean(dim=0)).clamp(0, 1)
+        res[i:i + 1, y0:y1, x0:x1, :] = fixed * a + org * (1 - a)
+    return res
+
+
+def _paste_back(out, model_type, task, scale=1.0):
     p = _PASTE
     if p["img"] is None or task != "I2I" or p["model_type"] != model_type or not uses_mask(model_type, task):
         return out
+    if p["box"] is not None:
+        return _paste_detail(out, p, scale)
     h, w = out.shape[1], out.shape[2]
     org = _resize(p["img"][:, :, :, :3], w, h).to(out.device, out.dtype)
     m = _resize_mask(p["mask"], w, h).to(out.device, out.dtype).unsqueeze(1)
@@ -1150,10 +1207,12 @@ def _paste_back(out, model_type, task):
 
 
 def load_images(model_type, task, image, image_2, ref_size=REF_SIZE_AUTO, edit_format=None,
-                size_mode=SIZE_MODE_KEEP, size_scale=1.0, width=None, height=None, resize_mode=RESIZE_KEEP):
+                size_mode=SIZE_MODE_KEEP, size_scale=1.0, width=None, height=None, resize_mode=RESIZE_KEEP,
+                auto_image_size=False, mask_detail=False):
     _type_info(model_type, task)
     img1, mask1 = _blank_image()
     img2 = None
+    plan, full = None, None
     if needs_image(task):
         if not _on(image):
             raise ValueError(tr('[{model_type}] {task} には入力画像1が必要です。パネルで画像を選んでください。', model_type=model_type, task=task))
@@ -1167,17 +1226,25 @@ def load_images(model_type, task, image, image_2, ref_size=REF_SIZE_AUTO, edit_f
             if not _image_exists(image_2):
                 raise ValueError(tr('[{model_type}] 入力画像2が見つかりません: {image_2}', model_type=model_type, image_2=image_2))
             img2 = _call("LoadImage", image=image_2)[0]
-        if task == "I2I" and by_scale(model_type, task, size_mode):
+        if mask_detail and painted:
+            plan = detail_plan(model_type, task, image, auto_image_size, size_mode, width, height, resize_mode)
+        if plan:
+            (x0, y0, x1, y1), (w, h) = plan
+            full = (img1, mask1)
+            img1, mask1 = _resize(img1[:, y0:y1, x0:x1], w, h), _resize_mask(mask1[:, y0:y1, x0:x1], w, h)
+        elif task == "I2I" and by_scale(model_type, task, size_mode):
             w, h = scaled_size(model_type, img1.shape[2], img1.shape[1], size_scale)
             img1, mask1 = _resize(img1, w, h), _resize_mask(mask1, w, h)
         elif by_resize(model_type, task, size_mode, resize_mode) and width and height:
             w, h = fit_size(model_type, width, height)
             img1, mask1 = resize_by_mode(img1, mask1, w, h, resize_mode)
     if needs_image(task):
-        _PASTE.update(img=img1 if painted else None, mask=mask1 if painted else None, model_type=model_type)
+        src, src_mask = full or (img1, mask1)
+        _PASTE.update(img=src if painted else None, mask=src_mask if painted else None, model_type=model_type,
+                      box=plan[0] if plan else None)
     else:
-        _PASTE.update(img=None, mask=None, model_type=None)
-    scaled = task == "I2I" and (by_scale(model_type, task, size_mode)
+        _PASTE.update(img=None, mask=None, model_type=None, box=None)
+    scaled = task == "I2I" and (bool(plan) or by_scale(model_type, task, size_mode)
                                 or (by_resize(model_type, task, size_mode, resize_mode) and bool(width and height)))
     ref1 = img1
     if ref_max_edge_enabled(model_type, task):
@@ -1255,11 +1322,17 @@ def _hash_images(*names):
 
 def sampling_values(model_type, task, steps, cfg, sampler_name, scheduler, denoise, width,
                     height, auto_image_size, size_mode=SIZE_MODE_KEEP, size_scale=1.0, image=None,
-                    video_length=81, video_fps=16.0, resize_mode=RESIZE_KEEP, video_shift=8.0):
+                    video_length=81, video_fps=16.0, resize_mode=RESIZE_KEEP, video_shift=8.0, mask_detail=False):
     _type_info(model_type, task)
     steps = int(steps)
     scaled = False
-    if by_scale(model_type, task, size_mode):
+    plan = detail_plan(model_type, task, image, auto_image_size, size_mode, width, height,
+                       resize_mode) if mask_detail else None
+    if plan:
+        width, height = plan[1]
+        auto_image_size = False
+        scaled = True
+    elif by_scale(model_type, task, size_mode):
         size = image_size(image)
         if size is None:
             raise ValueError(tr('[{model_type}] 倍率指定には入力画像1が必要です。画像を選ぶか「サイズ指定」に切り替えてください。', model_type=model_type))
@@ -1309,17 +1382,17 @@ HIRES_KEYS = ["hires_enable", "hires_upscaler", "hires_scale", "hires_steps", "h
               "hires_cfg"]
 SAMPLING_KEYS = ["model_type", "task", "steps", "cfg", "sampler_name", "scheduler", "denoise",
                  "width", "height", "auto_image_size", "size_mode", "size_scale", "image",
-                 "video_length", "video_fps", "resize_mode", "video_shift"]
+                 "video_length", "video_fps", "resize_mode", "video_shift", "mask_detail"]
 IMAGE_KEYS = ["model_type", "task", "image", "image_2", "image_3", "ref_size", "edit_format",
               "edit_lora_name", "size_mode", "size_scale", "mid_frame_pos", "width", "height", "resize_mode",
-              ] + IMAGE_WIDGETS[3:]
+              "auto_image_size", "mask_detail"] + IMAGE_WIDGETS[3:]
 
 INPUT_KIND = {
     "turbo_lora_strength": "FLOAT",
     "edit_lora_strength": "FLOAT", "cfg": "FLOAT", "denoise": "FLOAT",
     "seed": "INT", "steps": "INT", "width": "INT", "height": "INT", "sn_passes": "INT", "sn_pe": "BOOLEAN",
     "gpu_gb": "FLOAT", "cpu_gb": "FLOAT",
-    "auto_image_size": "BOOLEAN", "ref_size": "STRING", "size_scale": "FLOAT", "mid_frame_pos": "INT",
+    "auto_image_size": "BOOLEAN", "mask_detail": "BOOLEAN", "ref_size": "STRING", "size_scale": "FLOAT", "mid_frame_pos": "INT",
     "video_length": "INT", "video_fps": "FLOAT", "video_shift": "FLOAT",
     "hires_enable": "BOOLEAN", "hires_scale": "FLOAT", "hires_steps": "INT",
     "hires_denoise": "FLOAT", "hires_cfg": "FLOAT",
@@ -1335,7 +1408,10 @@ class _Part:
 
     @classmethod
     def INPUT_TYPES(cls):
-        return {"required": {k: (INPUT_KIND.get(k, "STRING"), {}) for k in cls.PART_INPUTS}}
+        t = {"required": {k: (INPUT_KIND.get(k, "STRING"), {}) for k in cls.PART_INPUTS if k != "mask_detail"}}
+        if "mask_detail" in cls.PART_INPUTS:
+            t["optional"] = {"mask_detail": ("BOOLEAN", {})}
+        return t
 
     @classmethod
     def VALIDATE_INPUTS(cls, **kwargs):
@@ -1398,12 +1474,14 @@ class CCAGenRoute(_Part):
 
 def image_values(model_type, task, image, image_2, image_3=NONE, ref_size=REF_SIZE_AUTO,
                  edit_format=EDIT_FORMAT_AUTO, edit_lora_name=NONE, size_mode=SIZE_MODE_KEEP,
-                 size_scale=1.0, mid_frame_pos=50, width=None, height=None, resize_mode=RESIZE_KEEP, **more):
+                 size_scale=1.0, mid_frame_pos=50, width=None, height=None, resize_mode=RESIZE_KEEP,
+                 auto_image_size=False, mask_detail=False, **more):
     fmt = None
     if ref_max_edge_enabled(model_type, task):
         fmt = resolve_edit_format(edit_format, edit_lora_name)
     img1, mask1, img2, ref1 = load_images(model_type, task, image, image_2, ref_size, fmt,
-                                          size_mode, size_scale, width, height, resize_mode)
+                                          size_mode, size_scale, width, height, resize_mode,
+                                          auto_image_size, mask_detail)
     names = [image, image_2, image_3] + [more.get(k, NONE) for k in IMAGE_WIDGETS[3:]]
     refs = load_ref_images(model_type, task, img1, names)
     return (img1, mask1, img2, ref1, load_image_3(model_type, task, image_3),
@@ -1415,7 +1493,8 @@ def image_values(model_type, task, image, image_2, image_3=NONE, ref_size=REF_SI
 class CCAGenImages(_Part):
     @classmethod
     def IS_CHANGED(cls, image=None, image_2=None, image_3=None, **kwargs):
-        if kwargs.get("task") == "I2I" and _on(image) and "cca_masks/" in str(image).replace("\\", "/"):
+        if kwargs.get("task") == "I2I" and _on(image) and (kwargs.get("mask_detail")
+                                                          or "cca_masks/" in str(image).replace("\\", "/")):
             return float("nan")
         return _hash_images(image, image_2, image_3, *[kwargs.get(k) for k in IMAGE_WIDGETS[3:]])
 
@@ -1572,6 +1651,7 @@ class CCAGeneratorPanel:
                 "refer_pose_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
                 "refer_file": ("STRING", {"default": "", "multiline": False}),
                 "refer_pose_file": ("STRING", {"default": "", "multiline": False}),
+                "mask_detail": ("BOOLEAN", {"default": True}),
             }
         }
 
@@ -1648,7 +1728,8 @@ class CCAHiresFix:
         mt, tk = (hires or {}).get("model_type"), (hires or {}).get("task")
         if not (hires or {}).get("enabled"):
             return (_paste_back(image, mt, tk),)
-        return (_paste_back(self._hires(image, hires, model, clip, vae, positive, negative, seed, steps, cfg, sampler_name, scheduler), mt, tk),)
+        return (_paste_back(self._hires(image, hires, model, clip, vae, positive, negative, seed, steps, cfg, sampler_name, scheduler), mt, tk,
+                            max(1.0, float(hires["scale"]))),)
 
     def _hires(self, image, hires, model, clip, vae, positive, negative, seed, steps, cfg, sampler_name, scheduler):
         info = TYPE_INFO[hires["model_type"]]

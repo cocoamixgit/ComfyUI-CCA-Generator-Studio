@@ -1118,7 +1118,7 @@ function slotHtml(name, n) {
     </div>
     <div class="row">
       <button data-upload="${name}">挿入</button>
-      ${name === "image" ? `<button data-mask="image" class="hide">マスクを描く</button>` : ""}
+      ${name === "image" ? `<button data-mask="image" class="hide">マスクを描く（インペイント）</button><label data-mdetail class="hide" title="塗った所とその周りだけを切り抜き、拡大して生成してから、元の画像へ戻します(出力は元の画像の大きさです)" style="white-space:nowrap"><input type="checkbox" data-w="mask_detail"> <span>詳細生成</span></label>` : ""}
       <button data-clear="${name}">外す</button>
       ${VIEW_KEYS.includes(name) ? `<button data-skipview="${name}" class="hide" title="この向きの画像を使わないときに押します。次の向きの枠が出るので、正面と背面だけ、のように入れられます">この角度は使わない</button>` : ""}
       ${name === "image" ? `<button id="cca-split4" class="hide" title="1 枚に並んだ 4 面図を、向きごとに切り分けて、入力画像1〜4 に入れます。並び順は「3D の設定」の「4 面図の並び」で選べます">✂ 4面図を切り分ける</button>` : ""}
@@ -2548,6 +2548,8 @@ function refreshSize(n, vis) {
   $("#cca-sec-size").classList.toggle("hide", $("#cca-sizebox").classList.contains("hide") && !!root.querySelector('[data-field="auto_image_size"]')?.classList.contains("hide"));
   const fixed = $("#cca-size-fixed");
   const showFixed = hasMode && !scaleOn && (!vis.has("width") || (hasResize && !resizeOn));
+  // 欄が少ないときは最低の高さを付けない(下に空白が残るため)
+  $("#cca-sizebox").classList.toggle("tabs", hasMode && !showFixed);
   fixed.classList.toggle("hide", !showFixed);
   if (showFixed) {
     fixed.textContent = (["MOSS", "Qwen Image"].includes(info.base) || ["FLUX.2 Klein", "FLUX.3 Klein"].includes(info.family))
@@ -3284,6 +3286,7 @@ function refresh() {
     $("#cca-split4").classList.toggle("hide", tinfo.gen !== "trellis2");
   }
   root.querySelector("[data-mask]")?.classList.toggle("hide", !CCA.SPEC.mask[key]);
+  root.querySelector("[data-mdetail]")?.classList.toggle("hide", !CCA.SPEC.mask[key]);
   const sizes = CCA.SPEC.size_presets.map(([w, h]) => `<option value="${w}x${h}">${w} × ${h}</option>`).join("");
   $("#cca-size").innerHTML = `<option value="">選ぶ…</option>${sizes}`;
   fillPresets($("#cca-preset").value);

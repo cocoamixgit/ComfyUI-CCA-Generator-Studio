@@ -288,6 +288,9 @@ function initCustomSelects() {
         vertical-align: middle;
         min-width: 0;
       }
+      .cca-select-wrap:has(> select.hide) {
+        display: none !important;
+      }
       .cca-select-native {
         position: absolute !important;
         width: 1px !important;

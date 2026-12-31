@@ -580,7 +580,7 @@ COMMON_TASK_DEFAULTS = dict(
     wan_high_unet=NONE, wan_low_unet=NONE, edit_lora_name=NONE, edit_lora_strength=1.0,
     auto_image_size=False, edit_format=EDIT_FORMAT_AUTO, ref_size=REF_SIZE_AUTO, mid_frame_pos=50,
     size_mode=SIZE_MODE_KEEP, size_scale=1.0, video_length=81, video_fps=16, resize_mode=RESIZE_KEEP,
-    video_shift=8.0,
+    video_shift=8.0, mask_detail=True,
     hires_enable=False, hires_upscaler="Lanczos", hires_scale=1.5, hires_steps=0,
     hires_denoise=0.45, hires_cfg=0.0,
 )
@@ -601,6 +601,7 @@ TASK_KEYS = [
     "auto_image_size", "edit_format", "ref_size", "mid_frame_pos", "size_mode", "size_scale",
     "video_length", "video_fps", "resize_mode", "video_shift",
     "hires_enable", "hires_upscaler", "hires_scale", "hires_steps", "hires_denoise", "hires_cfg",
+    "mask_detail",
 ]
 ALL_WIDGETS = [
     "model_type", "task", "positive", "negative",
@@ -625,6 +626,7 @@ ALL_WIDGETS = [
     "vram_mode",
     "prism_quality", "gpu_gb", "cpu_gb", "prism_audio_unet", "prism_bridge_unet",
     "refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file",
+    "mask_detail",
 ]
 
 LABELS = {
@@ -664,7 +666,7 @@ LABELS = {
     "mid_frame_pos": "途中のフレームの位置(%)",
     "image_output_prefix": "画像の保存先", "video_output_prefix": "動画の保存先", "sn_passes": "自己修正(最大回数・0 で使わない)", "sn_pe": "テキストエンコーダーでプロンプトを書き直す(PE)", "vram_mode": "VRAM の補い方",
     "prism_quality": "加速の品質(FreeVideo)", "prism_audio_unet": "音声のモデル", "prism_bridge_unet": "映像と音声をつなぐモデル", "gpu_gb": "GPU の上限(GB・0 で自動)", "cpu_gb": "メモリの上限(GB・0 で自動)",
-    "audio_opts": "音楽・音声の設定", "audio_output_prefix": "音声の保存先",
+    "mask_detail": "詳細生成", "audio_opts": "音楽・音声の設定", "audio_output_prefix": "音声の保存先",
 }
 
 
@@ -779,6 +781,8 @@ def visible_widgets(model_type, task):
     if hires_supported(model_type, task):
         v += ["hires_enable", "hires_upscaler", "hires_scale", "hires_steps", "hires_denoise", "hires_cfg"]
 
+    if task == "I2I" and uses_mask(model_type, task):
+        v.append("mask_detail")
     if needs_image(task):
         v += IMAGE_WIDGETS[:max(1, max_images(model_type, task))]
     if info["mid_frame"] and max_images(model_type, task) >= 3:

@@ -7,7 +7,7 @@ import { blendOf, blendOptions, viewBg, setViewBg, attachDroppers, pickColor, se
 import { isPdf, pdfToImages, pdfKey, PDF_ACCEPT } from "./cca_pdf.js";
 import { adjOn, adjSig, adjustCanvas, adjStats, adjPanelHtml, adjPanelCss, bindAdjPanel, lerpAdj, syncAdjPanel, syncAdjAll, adjActive, selSig, selOn, keepOutsideSel, flattenPath } from "./cca_adjust.js";
 import { openWatermark, watermarkKey } from "./cca_watermark.js";
-import { VoiceStream } from "./cca_voice.js";
+import { VoiceStream, reverbIr, normGain } from "./cca_voice.js";
 import { hoverPreview, hidePreview } from "./cca_hoverpv.js";
 import { frameHlHtml, frameHlCss, bindFrameHl, frameHlPad } from "./cca_framehl.js";
 import { rulesHtml, setRule, addRule, SHAPES, SHAPE_KEYS, MASK_DEF, applyShapeMask, PATTERNS, PAT_KEYS, patSizeSpace, patFromSizeSpace, outlineCanvas, outlineSides, innerOutlineCanvas, shapeMaskCanvas, decodePath, tracePath, toggleCurvePoint, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js";
@@ -18,7 +18,7 @@ import { sectionCss, wrapLines, bboxHtml, bboxCss, bboxDrag, textSectionsHtml, S
   holdShift, snapLines, snapMove, snapResize, showSnapGuides, enhanceNotes } from "./cca_text.js";
 
 const MAX_UNDO = 50;
-const MIN_LEN = 0.1;
+const MIN_LEN = 0.04;
 const GUT = 64;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -43,7 +43,7 @@ let ctx = null;
 let uid = 1;
 const st = {
   proj: { size: [1280, 720], fps: 24, clips: [], overlays: [] },
-  sel: null, msel: [], vz: { z: 1, px: 0, py: 0 }, t: 0, playing: false, pxs: 60, snap: true, fonts: null, fontDefault: null, fontFaces: new Map(),
+  sel: null, msel: [], vz: { z: 1, px: 0, py: 0 }, t: 0, playing: false, pxs: 60, snap: true, follow: true, fonts: null, fontDefault: null, fontFaces: new Map(),
   undo: [], redo: [], dirty: false,
   media: { videos: [], images: [], font: null, font_dir: "" },
   cropMode: false, busy: false, cur: -1, token: 0, ovEls: new Map(), auEls: new Map(), drag: null, clock: null,
@@ -172,7 +172,7 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit .snapl{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed #ffd24d;margin-left:-1px;pointer-events:none;z-index:4;display:none}
 #cca-vedit .snapl.on{display:block}
 #cca-vedit button[data-c="stretch"].on{background:#173a33;border-color:#3db4a6;color:#c9f1df}
-#cca-vedit button[data-c="snap"].on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
+#cca-vedit :is(button[data-c="snap"],button[data-c="follow"]).on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
 #cca-vedit .dmark{position:absolute;left:0;top:0;width:0;height:0;z-index:4;pointer-events:none;display:none}
 #cca-vedit .dmark.on{display:block}
 #cca-vedit .dmark .v{position:absolute;width:3px;margin-left:-1px;background:#3db4a6;border-radius:2px}
@@ -348,7 +348,7 @@ function build() {
           <button data-c="group" title="選んだレイヤーをグループにする(Ctrl+G)。Shift / Ctrl を押しながら押すと、いくつも選べます">⛓ グループ</button><button data-c="ungroup" title="グループを解く(Ctrl+Shift+G)">解く</button>
           <button data-c="del" title="選んだものを消す(Delete)">🗑 消す</button>
           <button data-c="stretch" title="オンのとき、タイムラインで動画・音声の端をドラッグすると、切り取らずに速さを変えて伸び縮みさせます(タイムストレッチ。速さ % も変わります)。Shift を押しながらドラッグしても同じ">⇔ 伸縮(タイムストレッチ)</button>
-          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button>
+          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ。大きく拡大しているときは 0.01 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button><button data-c="follow" class="on" title="再生中に、タイムラインを再生位置に合わせて自動でスクロールする">追従</button>
           <label class="row" style="font-size:12px;color:inherit">表示の幅<input type="range" data-c="zoom" min="10" max="400" value="60" style="width:110px"></label>
         </div>
         <div class="tl" data-c="tl"><div class="tl-in" data-c="tlin"><div class="ruler" data-c="ruler"></div><div data-c="rows"></div><div class="ph" data-c="ph"></div><div class="snapl" data-c="snapl"></div><div class="dmark" data-c="dmark"><div class="v"></div><div class="h"></div><div class="lb"></div></div></div></div>
@@ -527,7 +527,7 @@ function drawWaves() {
   for (const cv of $('[data-c="rows"]').querySelectorAll("canvas.wv")) {
     const a = (P().audios || []).find((x) => x.id === Number(cv.dataset.id));
     if (!a) continue;
-    const blk = cv.parentElement, w = Math.min(4000, Math.max(1, blk.clientWidth)), h = Math.max(1, blk.clientHeight);
+    const blk = cv.parentElement, cw = Math.max(1, blk.clientWidth), w = Math.min(16000, cw), h = Math.max(1, blk.clientHeight);
     cv.width = w; cv.height = h;
     const g = cv.getContext("2d");
     g.clearRect(0, 0, w, h);
@@ -536,18 +536,22 @@ function drawWaves() {
     if (pk) {
       g.fillStyle = a.mute ? "rgba(255,255,255,.18)" : "rgba(210,255,190,.55)";
       for (let x = 0; x < w; x++) {
-        const tl = x / k, i = Math.floor((v.in + tl * v.speed) * pk.rate);
-        const y = clamp((pk.peak[i] || 0) * volAt(a, tl), 0, 1) * (h / 2 - 2);
-        if (y > 0.3) g.fillRect(x, h / 2 - y, 1, y * 2);
+        const tl = (1 + x * cw / w) / k, tn = (1 + (x + 1) * cw / w) / k;
+        const i0 = Math.floor((v.in + tl * v.speed) * pk.rate), i1 = Math.max(i0 + 1, Math.floor((v.in + tn * v.speed) * pk.rate));
+        let top = 0;
+        for (let i = i0; i < i1; i++) top = Math.max(top, pk.peak[i] || 0);
+        // 小さい音も見えるように、高さは平方根で描く
+        const lv = clamp(top * volAt(a, tl), 0, 1), y = lv > 0.001 ? Math.max(1, Math.sqrt(lv) * (h / 2 - 2)) : 0;
+        if (y > 0) g.fillRect(x, h / 2 - y, 1, y * 2);
       }
     }
     g.strokeStyle = ovc("volume", "#ffd24d");
     g.lineWidth = 1.5;
     g.beginPath();
-    for (let x = 0; x <= w; x += 2) { const y = h - 2 - clamp(volAt(a, x / k) / 4, 0, 1) * (h - 4); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
+    for (let x = 0; x <= w; x += 2) { const y = h - 2 - clamp(volAt(a, (1 + x * cw / w) / k) / 4, 0, 1) * (h - 4); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
     g.stroke();
     g.fillStyle = ovc("volume", "#ffd24d");
-    for (const q of a.vkf || []) { const x = q.t * k, y = h - 2 - clamp(q.v / 4, 0, 1) * (h - 4); g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
+    for (const q of a.vkf || []) { const x = (q.t * k - 1) * w / cw, y = h - 2 - clamp(q.v / 4, 0, 1) * (h - 4); g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
   }
 }
 function newAudio(src, name, dur, extra = {}) {
@@ -892,7 +896,12 @@ function splitSel() {
     if (!at) return;
     s = at.c; type = "clip";
   }
-  if (type === "au" && s.link != null) { s = P().clips.find((c) => c.id === s.link); type = "clip"; if (!s) return; }
+  if (type === "au" && s.link != null) {
+    const id = s.link;
+    s = P().clips.find((c) => c.id === id); type = "clip";
+    if (!s) { s = P().overlays.find((o) => o.id === id); type = "ov"; }
+    if (!s) return;
+  }
   if (s.locked) { lockedNotifyV(); return; }
   const s0 = type === "clip" ? starts()[P().clips.indexOf(s)] : type === "au" ? s.start : s.start;
   const len = type === "clip" ? lenOf(s) : type === "au" ? audioLen(s) : s.end - s.start;
@@ -907,13 +916,12 @@ function splitSel() {
       s.out = local;
       s.tout = null;
       P().clips.splice(P().clips.indexOf(s) + 1, 0, b2);
-      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id });
+      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id, ...splitSound(a, t - s0) });
       st.sel = { type: "clip", id: b2.id };
     } else if (type === "au") {
       const local = r3(s.in + (t - s.start) * spd(s));
-      const b2 = { ...s, id: uid++, start: t, in: local, fadeIn: 0 };
+      const b2 = { ...s, id: uid++, start: t, in: local, ...splitSound(s, t - s.start) };
       s.out = local;
-      s.fadeOut = 0;
       P().audios.splice(P().audios.indexOf(s) + 1, 0, b2);
       st.sel = { type: "au", id: b2.id };
     } else {
@@ -922,13 +930,24 @@ function splitSel() {
       if (s.kind === "video") b2.in = r3((s.in || 0) + (t - s.start) * spd(s));
       s.end = t;
       P().overlays.splice(P().overlays.indexOf(s) + 1, 0, b2);
-      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id });
+      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id, ...splitSound(a, t - s0) });
       st.sel = { type: "ov", id: b2.id };
     }
   });
   st.cur = -1;
   seek(t);
   if (mid) ctx.notify("再生位置が選んだものの外だったので、真ん中で分けました", "info");
+}
+// 音を dt 秒の所で分ける。a は前半になり、返り値を後半に入れる(分けた所にフェードや音量の段差を作らない)
+function splitSound(a, dt) {
+  const out = { fadeIn: 0, fadeOut: a.fadeOut || 0 };
+  a.fadeOut = 0;
+  if (a.vkf?.length) {
+    const v = r3(volAt(a, dt));
+    out.vkf = [{ t: 0, v }, ...a.vkf.filter((q) => q.t > dt).map((q) => ({ ...q, t: r3(q.t - dt) }))];
+    a.vkf = [...a.vkf.filter((q) => q.t < dt), { t: r3(dt), v }];
+  }
+  return out;
 }
 const shiftLoop = (lp, dt) => (!lp ? lp : { ...lp, ...(lp.io ? { io: lp.io.map((q) => [r3(q[0] - dt), q[1] == null ? null : r3(q[1] - dt)]) } : {}), ...(lp.more ? { more: lp.more.map((x) => shiftLoop(x, dt)) } : {}) });
 function shiftKf(kf, dt) { return kf?.length ? kf.map((k) => ({ ...k, t: r3(k.t - dt) })) : kf; }
@@ -2609,19 +2628,19 @@ function saveUserEq(custom) {
   clearTimeout(userEqTimer);
   userEqTimer = setTimeout(() => api.fetchApi("/cca_generator/videoedit_eq", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ custom: userEq }) }).catch((e) => console.warn(e)), 400);
 }
-function auFx(el, fx, g = 1) {
-  const on = VOL_FIXED || g > 1 || (fx && (fx.reverb || fx.echo || fx.bass || fx.treble || fx.tone || fx.pitch || fx.formant || EQ_FREQ.some((_, i) => fx["eq" + i])));
+function auFx(el, fx, g = 1, k = 1) {
+  const on = VOL_FIXED || g > 1 || (fx && (fx.norm || fx.reverb || fx.echo || fx.bass || fx.treble || fx.tone || fx.pitch || fx.formant || EQ_FREQ.some((_, i) => fx["eq" + i])));
   if (!on && !el._fx) return;
   try {
-    const C = (st.actx ||= new AudioContext());
+    const C = (st.actx ||= new AudioContext({ sampleRate: 48000 }));
     if (C.state === "suspended") C.resume().catch(() => {});
     let n = el._fx;
     if (!n) {
       const src = C.createMediaElementSource(el), bass = C.createBiquadFilter(), treb = C.createBiquadFilter(), hp = C.createBiquadFilter(), lp = C.createBiquadFilter(), dry = C.createGain(), out = C.createGain(), px = fxVoice(C);
       bass.type = "lowshelf"; bass.frequency.value = 200; treb.type = "highshelf"; treb.frequency.value = 3000; hp.type = "highpass"; lp.type = "lowpass";
-      const dl = C.createDelay(2), fb = C.createGain(), ew = C.createGain(), cv = C.createConvolver(), rw = C.createGain(), len = C.sampleRate * 2.2, ir = C.createBuffer(2, len, C.sampleRate);
-      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
-      cv.buffer = ir; dl.delayTime.value = 0.35;
+      const dl = C.createDelay(2), fb = C.createGain(), ew = C.createGain(), cv = C.createConvolver(), rw = C.createGain(), wave = reverbIr(C.sampleRate), ir = C.createBuffer(2, wave[0].length, C.sampleRate);
+      ir.copyToChannel(wave[0], 0); ir.copyToChannel(wave[1], 1);
+      cv.normalize = false; cv.buffer = ir; dl.delayTime.value = 0.35;
       const eq = EQ_FREQ.map((hz, i) => { const q = C.createBiquadFilter(); q.type = i === 0 ? "lowshelf" : i === 9 ? "highshelf" : "peaking"; q.frequency.value = hz; q.Q.value = 1.1; return q; });
       for (let i = 0; i < 9; i++) eq[i].connect(eq[i + 1]);
       src.connect(px); px.connect(eq[0]); eq[9].connect(bass); bass.connect(treb); treb.connect(hp); hp.connect(lp); lp.connect(dry); dry.connect(out);
@@ -2635,8 +2654,29 @@ function auFx(el, fx, g = 1) {
     n.hp.frequency.value = tone === "phone" ? 400 : tone === "radio" ? 250 : 10;
     n.lp.frequency.value = tone === "phone" ? 3200 : tone === "radio" ? 5000 : tone === "muffle" ? 700 : 22000;
     const e = (+f.echo || 0) / 100, r = (+f.reverb || 0) / 100;
-    n.fb.gain.value = e * 0.45; n.ew.gain.value = e * 0.6; n.rw.gain.value = r * 0.8; n.out.gain.value = VOL_FIXED ? g : Math.max(1, g);
+    n.fb.gain.value = e * 0.45; n.ew.gain.value = e * 0.6; n.rw.gain.value = r * 0.8; n.out.gain.value = (VOL_FIXED ? g : Math.max(1, g)) * k;
   } catch {}
+}
+// mp3 は途中から鳴らすと位置がずれるので、全体を読み込んで WAV にしてから鳴らす
+const wavUrls = new Map();
+function toWav(b) {
+  const ch = Math.min(2, b.numberOfChannels), n = b.length, v = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const tag = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  tag(0, "RIFF"); v.setUint32(4, 36 + n * ch * 2, true); tag(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+  v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); tag(36, "data"); v.setUint32(40, n * ch * 2, true);
+  for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) v.setInt16(44 + (i * ch + c) * 2, clamp(d[i], -1, 1) * 32767, true); }
+  return URL.createObjectURL(new Blob([v.buffer], { type: "audio/wav" }));
+}
+function setAudioSrc(el, url, name) {
+  let e = wavUrls.get(url);
+  if (!e) {
+    e = { url: /\.mp3(\s*\[\w+\])?$/i.test(String(name)) ? null : url };
+    wavUrls.set(url, e);
+    if (!e.url) fetch(url).then((r) => r.arrayBuffer()).then((buf) => new OfflineAudioContext(2, 1, 48000).decodeAudioData(buf))
+      .then((b) => { e.url = toWav(b); }).catch(() => { e.url = url; });
+  }
+  const src = e.url || url;
+  if (el.dataset.src !== src) { el.dataset.src = src; el.src = src; }
 }
 function syncAudio(hard) {
   const alive = new Set();
@@ -2644,8 +2684,7 @@ function syncAudio(hard) {
     alive.add(a.id);
     let el = st.auEls.get(a.id);
     if (!el) { el = new Audio(); el.preload = "auto"; st.auEls.set(a.id, el); }
-    const url = viewUrl(a.src);
-    if (el.dataset.src !== url) { el.dataset.src = url; el.src = url; }
+    setAudioSrc(el, viewUrl(a.src), a.src);
     const v = audioView(a), len = audioLen(a);
     const on = st.playing && st.t >= v.start && st.t < v.start + len;
     el._on = on;
@@ -2656,7 +2695,7 @@ function syncAudio(hard) {
     el.volume = Math.min(1, g);
     el.playbackRate = clamp(v.speed, 0.0625, 16);
     el.preservesPitch = a.keepPitch !== false;
-    auFx(el, a.fx, g);
+    auFx(el, a.fx, g, normGain(viewUrl(a.src), v.in, v.out, a.fx));
     const want = v.in + (st.t - v.start) * v.speed;
     if (el.readyState >= 1 && (hard || Math.abs(el.currentTime - want) > 0.25)) el.currentTime = want;
     if (el.paused) el.play().catch(() => {});
@@ -2701,15 +2740,31 @@ function play() {
   requestAnimationFrame(tick);
 }
 function pause() {
+  // 止めた位置は、聞こえていた音の位置にする(ここで分割するとずれないように)
+  const h = st.playing ? heardTime() : null;
+  if (h !== null) { st.t = clamp(h, 0, total()); drawPlayhead(); }
   st.playing = false;
   vmain().pause();
   for (const el of st.ovEls.values()) el.querySelector("video")?.pause();
   for (const el of st.auEls.values()) el.pause();
   $('[data-c="play"]').textContent = "▶ 再生";
 }
+// 実際に鳴っている音の時刻(鳴っている音が無ければ null)
+function heardTime() {
+  for (const a of P().audios || []) {
+    const el = st.auEls.get(a.id);
+    if (!el || el.paused || el.seeking || el.muted || el.readyState < 3 || a.mute) continue;
+    const v = audioView(a), t = v.start + (el.currentTime - v.in) / v.speed;
+    if (st.t >= v.start && st.t < v.start + audioLen(a) && Math.abs(t - st.t) < 0.35) return t;
+  }
+  return null;
+}
 function tick() {
   if (!st.playing) return;
   st.t = st.clock.s0 + (performance.now() - st.clock.t0) / 1000;
+  // 再生位置の線を音に合わせる(音のほうは動かさない)
+  const h = heardTime();
+  if (h !== null) { const d = (h - st.t) * 0.2; st.clock.s0 += d; st.t += d; }
   if (st.t >= total()) {
     st.t = total();
     pause();
@@ -2769,7 +2824,9 @@ function renderTimeline() {
   drawPlayhead();
 }
 function drawPlayhead() {
-  $('[data-c="ph"]').style.left = `${GUT + st.t * st.pxs}px`;
+  const x = GUT + st.t * st.pxs, box = $('[data-c="tl"]');
+  $('[data-c="ph"]').style.left = `${x}px`;
+  if (st.playing && st.follow && (x > box.scrollLeft + box.clientWidth - 40 || x < box.scrollLeft + GUT)) box.scrollLeft = Math.max(0, x - GUT - 20);
   $('[data-c="time"]').textContent = `${fmt(st.t)} / ${fmt(total())}`;
 }
 function timelineTarget(cx, cy) {
@@ -2834,7 +2891,8 @@ function snapShift(times, skip, ev) {
   showSnap(best ? best.p : null);
   if (best) return best.d;
   const t0 = times[0];
-  return Number.isFinite(t0) ? Math.round(t0 * 10) / 10 - t0 : 0;
+  const g = st.pxs >= 100 ? 100 : 10;
+  return Number.isFinite(t0) ? Math.round(t0 * g) / g - t0 : 0;
 }
 function showSnap(t) {
   const el = $('[data-c="snapl"]');
@@ -4527,6 +4585,13 @@ function bind() {
   $('[data-c="group"]').onclick = () => groupSelV(true);
   $('[data-c="ungroup"]').onclick = () => groupSelV(false);
   $('[data-c="zoom"]').oninput = (e) => { st.pxs = Number(e.target.value); renderTimeline(); };
+  $('[data-c="follow"]').onclick = (e) => {
+    st.follow = !st.follow;
+    e.currentTarget.classList.toggle("on", st.follow);
+    try { localStorage.setItem("cca_generator.vedit.follow", st.follow ? "1" : "0"); } catch { }
+  };
+  try { st.follow = localStorage.getItem("cca_generator.vedit.follow") !== "0"; } catch { st.follow = true; }
+  $('[data-c="follow"]').classList.toggle("on", st.follow);
   $('[data-c="snap"]').onclick = (e) => {
     st.snap = !st.snap;
     e.currentTarget.classList.toggle("on", st.snap);
@@ -4616,10 +4681,21 @@ function bind() {
     leaveField();
     if (st.playing) pause();
     seekAt(e);
-    const mv = (ev) => seekAt(ev);
-    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", mv);
-    window.addEventListener("pointerup", up);
+    // 左右の端までドラッグしたら、タイムラインを横スクロールする(端に近いほど速い。ポインターを止めていても続ける)
+    const box = $('[data-c="tl"]');
+    let x = e.clientX, raf = 0;
+    const auto = () => {
+      const r = box.getBoundingClientRect(), EDGE = 40;
+      const l = r.left + GUT + EDGE - x, rt = x - (r.left + box.clientWidth - EDGE);
+      const d = l > 0 ? -Math.ceil(Math.min(l, EDGE * 2) / 3) : rt > 0 ? Math.ceil(Math.min(rt, EDGE * 2) / 3) : 0;
+      const before = box.scrollLeft;
+      if (d) box.scrollLeft = before + d;
+      if (box.scrollLeft !== before) seekAt({ clientX: x });
+      raf = requestAnimationFrame(auto);
+    };
+    const mv = (ev) => { x = ev.clientX; if (!raf) raf = requestAnimationFrame(auto); seekAt(ev); };
+    const up = () => { cancelAnimationFrame(raf); for (const [n, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up]]) window.removeEventListener(n, f); };
+    for (const [n, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up]]) window.addEventListener(n, f);
   });
   for (const [zone, el] of [["stage", $('[data-c="stage"]')], ["tl", $('[data-c="tl"]')], ["other", ui]]) {
     el.addEventListener("dragover", (e) => onDragOver(zone, e));
@@ -4801,7 +4877,7 @@ function setupViewMode() {
   brk.className = "brk";
   tr.querySelector(".sp").after(more, brk);
   for (const k of ["split", "dup", "del", "lock", "hide"]) $(`[data-c="${k}"]`).classList.add("ed");
-  for (const k of ["group", "ungroup", "stretch", "snap"]) $(`[data-c="${k}"]`).classList.add("ex");
+  for (const k of ["group", "ungroup", "stretch", "snap", "follow"]) $(`[data-c="${k}"]`).classList.add("ex");
   $('[data-c="zoom"]').closest("label").classList.add("ex");
   const apply = () => {
     const mob = pref ? pref === "sp" : mq.matches, vp = phone && !mob && pref === "pc" ? "width=1100" : base;

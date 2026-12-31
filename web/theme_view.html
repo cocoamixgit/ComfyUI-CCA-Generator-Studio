@@ -733,7 +733,7 @@ body:has(#cca-imged.open) #cca-toast,body:has(#cca-vedit.open) #cca-toast,body:h
 #cca-imged button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 10px;cursor:pointer;font:inherit;font-size:13px}
 #cca-imged button:hover{border-color:#3db4a6}
 #cca-imged button.on{background:#2b8f84;border-color:#3db4a6;color:#fff}
-#cca-imged button[data-c="snap"].on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
+#cca-imged :is(button[data-c="snap"],button[data-c="follow"]).on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
 #cca-imged button.pri{background:#2b8f84;border-color:#3db4a6;color:#fff;font-weight:700}
 #cca-imged button:disabled{opacity:.45;cursor:default}
 #cca-imged select{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 8px;font:inherit;font-size:13px;max-width:100%;flex:1;min-width:0}
@@ -1144,7 +1144,7 @@ body:has(#cca-imged.open) #cca-toast,body:has(#cca-vedit.open) #cca-toast,body:h
 #cca-vedit .snapl{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed #ffd24d;margin-left:-1px;pointer-events:none;z-index:4;display:none}
 #cca-vedit .snapl.on{display:block}
 #cca-vedit button[data-c="stretch"].on{background:#173a33;border-color:#3db4a6;color:#c9f1df}
-#cca-vedit button[data-c="snap"].on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
+#cca-vedit :is(button[data-c="snap"],button[data-c="follow"]).on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
 #cca-vedit .dmark{position:absolute;left:0;top:0;width:0;height:0;z-index:4;pointer-events:none;display:none}
 #cca-vedit .dmark.on{display:block}
 #cca-vedit .dmark .v{position:absolute;width:3px;margin-left:-1px;background:#3db4a6;border-radius:2px}
@@ -2562,7 +2562,7 @@ green"></textarea></div>
           <button data-c="group" title="選んだレイヤーをグループにする(Ctrl+G)。Shift / Ctrl を押しながら押すと、いくつも選べます">⛓ グループ</button><button data-c="ungroup" title="グループを解く(Ctrl+Shift+G)">解く</button>
           <button data-c="del" title="選んだものを消す(Delete)">🗑 消す</button>
           <button data-c="stretch" title="オンのとき、タイムラインで動画・音声の端をドラッグすると、切り取らずに速さを変えて伸び縮みさせます(タイムストレッチ。速さ % も変わります)。Shift を押しながらドラッグしても同じ">⇔ 伸縮(タイムストレッチ)</button>
-          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button>
+          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ。大きく拡大しているときは 0.01 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button><button data-c="follow" class="on" title="再生中に、タイムラインを再生位置に合わせて自動でスクロールする">追従</button>
           <label class="row" style="font-size:12px;color:#9fb0c2">表示の幅<input type="range" data-c="zoom" min="10" max="400" value="60" style="width:110px"></label>
         </div>
         <div class="tl" data-c="tl"><div class="tl-in" data-c="tlin" style="width: 1236px;"><div class="ruler" data-c="ruler"><i style="left:64px"></i><span style="left:64px">0:00</span><i style="left:124px"></i><span style="left:124px">0:01</span><i style="left:184px"></i><span style="left:184px">0:02</span><i style="left:244px"></i><span style="left:244px">0:03</span><i style="left:304px"></i><span style="left:304px">0:04</span></div><div data-c="rows"><div class="trow zero" data-row="ov0"><span class="lab" title="ここへ動かすと、いちばん下の新しい段になります">0</span></div><div class="trow" data-row="ov" data-r="0"><span class="lab" title="1 段目(上の段ほど手前に重なります)">1</span><div class="blk image  " data-type="ov" data-id="1" style="left:64px;width:180px" title="🖼 masked.png"><div class="eh l" data-edge="l"></div>🖼 masked.png<div class="eh r" data-edge="r"></div></div></div><div class="trow" data-row="ov" data-r="1"><span class="lab" title="2 段目(上の段ほど手前に重なります)">2</span><div class="blk text sel " data-type="ov" data-id="2" style="left:64px;width:180px" title="T テキスト"><div class="eh l" data-edge="l"></div>T テキスト<div class="eh r" data-edge="r"></div></div></div></div><div class="ph" data-c="ph" style="left: 64px;"></div><div class="snapl" data-c="snapl"></div><div class="dmark" data-c="dmark"><div class="v"></div><div class="h"></div><div class="lb"></div></div></div></div>
@@ -2678,7 +2678,7 @@ green"></textarea></div>
           <button data-c="group" title="選んだレイヤーをグループにする(Ctrl+G)。Shift / Ctrl を押しながら押すと、いくつも選べます">⛓ グループ</button><button data-c="ungroup" title="グループを解く(Ctrl+Shift+G)">解く</button>
           <button data-c="del" title="選んだものを消す(Delete)">🗑 消す</button>
           <button data-c="stretch" title="オンのとき、タイムラインで動画・音声の端をドラッグすると、切り取らずに速さを変えて伸び縮みさせます(タイムストレッチ。速さ % も変わります)。Shift を押しながらドラッグしても同じ">⇔ 伸縮(タイムストレッチ)</button>
-          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button>
+          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ。大きく拡大しているときは 0.01 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button><button data-c="follow" class="on" title="再生中に、タイムラインを再生位置に合わせて自動でスクロールする">追従</button>
           <label class="row" style="font-size:12px;color:#9fb0c2">表示の幅<input type="range" data-c="zoom" min="10" max="400" value="60" style="width:110px"></label>
         </div>
         <div class="tl" data-c="tl"><div class="tl-in" data-c="tlin" style="width: 1236px;"><div class="ruler" data-c="ruler"><i style="left:64px"></i><span style="left:64px">0:00</span><i style="left:124px"></i><span style="left:124px">0:01</span><i style="left:184px"></i><span style="left:184px">0:02</span><i style="left:244px"></i><span style="left:244px">0:03</span><i style="left:304px"></i><span style="left:304px">0:04</span></div><div data-c="rows"><div class="trow zero" data-row="ov0"><span class="lab" title="ここへ動かすと、いちばん下の新しい段になります">0</span></div><div class="trow" data-row="ov" data-r="0"><span class="lab" title="1 段目(上の段ほど手前に重なります)">1</span><div class="blk image sel " data-type="ov" data-id="1" style="left:64px;width:180px" title="🖼 masked.png"><div class="eh l" data-edge="l"></div>🖼 masked.png<div class="eh r" data-edge="r"></div></div></div><div class="trow" data-row="ov" data-r="1"><span class="lab" title="2 段目(上の段ほど手前に重なります)">2</span><div class="blk text  " data-type="ov" data-id="2" style="left:64px;width:180px" title="T テキスト"><div class="eh l" data-edge="l"></div>T テキスト<div class="eh r" data-edge="r"></div></div></div></div><div class="ph" data-c="ph" style="left: 64px;"></div><div class="snapl" data-c="snapl"></div><div class="dmark" data-c="dmark"><div class="v"></div><div class="h"></div><div class="lb"></div></div></div></div>
@@ -4152,7 +4152,7 @@ function decoCss(th) {
     .map(([k, prop]) => `${prop}:${th.snapOn[k]} !important`).join(";");
   const onCss = [
     th.onFg != null ? `${ROOTS} button.on.on:not([data-c="snap"]){color:${th.onFg} !important}\nbutton[${ONFG_ATTR}]{color:${th.onFg} !important}` : "",
-    snapOn ? `${ROOTS} button[data-c="snap"].on{${snapOn}}` : "",
+    snapOn ? `${ROOTS} :is(button[data-c="snap"],button[data-c="follow"]).on{${snapOn}}` : "",
     th.secDoneFg ? `${ROOTS} button.sec-edit.on.on.on.on{color:${th.secDoneFg} !important}` : ""
   ].filter(Boolean).join("\n");
   const secRule = (sel, cfg) => {

@@ -1,4 +1,6 @@
 {
+"再生中に、タイムラインを再生位置に合わせて自動でスクロールする": "While playing, scroll the timeline automatically to keep up with the playhead",
+"追従": "Follow",
   "_meta": {
     "name": "English",
     "code": "en",
@@ -4241,7 +4243,7 @@
     "非表示": "Hide",
     "表示する": "Show",
     "選んだレイヤー(文字・画像・動画・図形・モザイク)を、プレビューと書き出しに出さないようにします(タイムラインには残ります。もう一度押すと表示)": "Hides the selected layers (text, image, video, shape, mosaic) from the preview and the export (they stay on the timeline; press again to show them)",
-    "ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)": "When dragging, snap to the start and end of other layers and to the playhead (or to 0.1-second steps when none is near). Boxes in the preview also snap to the edges and centers of the frame and other layers (hold Alt while dragging to turn snapping off)",
+    "ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ。大きく拡大しているときは 0.01 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)": "When dragging, snap to the start and end of other layers and to the playhead (or to 0.1-second steps when none is near; 0.01-second steps when zoomed far in). Boxes in the preview also snap to the edges and centers of the frame and other layers (hold Alt while dragging to turn snapping off)",
     "上下にドラッグすると、プレビューとタイムラインの境目を動かせます(ダブルクリックで元の高さ)": "Drag up or down to move the border between the preview and the timeline (double-click to reset the height)",
     "PDF を読み込めませんでした": "Could not read the PDF",
     "PDF を読み込み中…": "Reading the PDF…",

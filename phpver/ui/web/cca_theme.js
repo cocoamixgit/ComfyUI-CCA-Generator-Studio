@@ -1103,8 +1103,8 @@ function decoCss(th) {
     .filter(([k]) => th.snapOn?.[k] != null)
     .map(([k, prop]) => `${prop}:${th.snapOn[k]} !important`).join(";");
   const onCss = [
-    th.onFg != null ? `${ROOTS} button.on.on:not([data-c="snap"]){color:${th.onFg} !important}\nbutton[${ONFG_ATTR}]{color:${th.onFg} !important}` : "",
-    snapOn ? `${ROOTS} button[data-c="snap"].on{${snapOn}}` : "",
+    th.onFg != null ? `${ROOTS} button.on.on:not([data-c="snap"]):not([data-c="follow"]){color:${th.onFg} !important}\nbutton[${ONFG_ATTR}]{color:${th.onFg} !important}` : "",
+    snapOn ? `${ROOTS} :is(button[data-c="snap"],button[data-c="follow"]).on{${snapOn}}` : "",
     th.secDoneFg ? `${ROOTS} button.sec-edit.on.on.on.on{color:${th.secDoneFg} !important}` : ""
   ].filter(Boolean).join("\n");
   const secRule = (sel, cfg) => {
@@ -1178,7 +1178,7 @@ function tuneCss(th) {
     ...(t.check ? [[sel(["input[type=checkbox]", "input[type=radio]"]), { "accent-color": t.check, "color-scheme": "light" }]] : []),
     ...(t.spin ? [[sel(["input[type=number]::-webkit-inner-spin-button"]), spinDecl(t.spin)]] : []),
     ...(t.boxGrad ? [[sel([".lcrop", "[class*=\"lcrop\"]"]), { "background-image": `linear-gradient(135deg, ${t.boxGrad.light} 0%, ${t.boxGrad.dark} 100%)`, "border": `1px solid ${t.boxGrad.border}`, "border-radius": "10px", "padding": "8px 10px", "margin": "6px 0", "box-shadow": "0 2px 6px rgba(42,29,20,0.14), inset 0 1px 0 rgba(255,255,255,0.8)" }]] : []),
-    ['[id^="cca-"] button.on.on.on:not([data-c="snap"]), [class*="cca-"] button.on.on.on:not([data-c="snap"]), #cca-hbox button.on.on.on', { color: t.selFg }]
+    ['[id^="cca-"] button.on.on.on:not([data-c="snap"]):not([data-c="follow"]), [class*="cca-"] button.on.on.on:not([data-c="snap"]):not([data-c="follow"]), #cca-hbox button.on.on.on', { color: t.selFg }]
   ];
   return rules.map(([sl, o]) => [sl, typeof o === "string" ? o : decl(o)]).filter(([, d]) => d).map(([sl, d]) => `${sl}{${d}}`).join("\n");
 }

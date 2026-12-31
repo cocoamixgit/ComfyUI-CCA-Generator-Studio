@@ -165,3 +165,101 @@ export class VoiceStream {
     }
   }
 }
+
+// ---- 音の効果。プレビューと書き出しで同じ音にする。cca/videoedit.py の audio_fx も同じ計算(片方を直したら、もう片方も直す) ----
+const FX_EQ = [31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+const fxNum = (v, lo, hi) => Math.max(lo, Math.min(hi, Number(v) || 0));
+// 残響の形。毎回同じ乱数で作り、大きさは ConvolverNode の normalize と同じ計算でそろえる
+export function reverbIr(rate) {
+  const len = Math.round(rate * 2.2), ch = [new Float32Array(len), new Float32Array(len)];
+  let s = 1, sum = 0;
+  for (const d of ch) for (let i = 0; i < len; i++) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    d[i] = (s / 4294967296 * 2 - 1) * Math.pow(1 - i / len, 3);
+    sum += d[i] * d[i];
+  }
+  const k = 0.00125 / Math.max(0.000125, Math.sqrt(sum / (2 * len))) * 44100 / rate;
+  for (const d of ch) for (let i = 0; i < len; i++) d[i] *= k;
+  return ch;
+}
+export const fxOn = (fx) => !!fx && !!(fx.reverb || fx.echo || fx.bass || fx.treble || fx.tone || fx.pitch || fx.formant || FX_EQ.some((_, i) => fx["eq" + i]));
+// 効果で後ろに残る音の長さ(秒)
+export const fxTail = (fx) => (!fxOn(fx) ? 0 : Math.max(0.05, fx.reverb > 0 ? 2.2 : 0, fx.echo > 0 ? 3.5 : 0));
+function robotVoice(ch) {
+  const N = 512, H = 128, win = Float32Array.from({ length: N }, (_, i) => 0.5 - 0.5 * Math.cos((2 * Math.PI * i) / N));
+  const re = new Float32Array(N), im = new Float32Array(N);
+  const fft = () => {
+    for (let i = 1, j = 0; i < N; i++) { let b = N >> 1; for (; j & b; b >>= 1) j ^= b; j |= b; if (i < j) { [re[i], re[j]] = [re[j], re[i]]; [im[i], im[j]] = [im[j], im[i]]; } }
+    for (let len = 2; len <= N; len <<= 1) for (let k = 0; k < len / 2; k++) {
+      const a = (-2 * Math.PI * k) / len, c = Math.cos(a), s = Math.sin(a);
+      for (let i = k; i < N; i += len) { const q = i + len / 2, x = re[q] * c - im[q] * s, y = re[q] * s + im[q] * c; re[q] = re[i] - x; im[q] = im[i] - y; re[i] += x; im[i] += y; }
+    }
+  };
+  return ch.map((s) => {
+    const o = new Float32Array(s.length);
+    for (let p = H - N; p < s.length; p += H) {
+      for (let i = 0; i < N; i++) { re[i] = (s[p + i] || 0) * win[i]; im[i] = 0; }
+      fft(); for (let i = 0; i < N; i++) { re[i] = Math.hypot(re[i], im[i]); im[i] = 0; }
+      fft(); for (let i = Math.max(0, -p); i < N && p + i < s.length; i++) o[p + i] += ((re[i] / N) * win[i]) / 1.5;
+    }
+    return o;
+  });
+}
+// ch: [左, 右]。gain(秒) は効果の前にかける音量。戻り値は元の長さ + tail 秒
+export async function renderFx(ch, rate, fx, { gain = null, tail = 0, step = null } = {}) {
+  const n = ch[0].length;
+  ch = await shiftVoice(ch, rate, fxNum(fx.pitch, -24, 24), fxNum(fx.formant, -12, 12), fx.vkeep !== false, step);
+  if (gain) ch = ch.map((s) => { const o = new Float32Array(n); for (let i = 0; i < n; i++) o[i] = s[i] * gain(i / rate); return o; });
+  const tone = fx.tone || "";
+  if (tone === "robot") ch = robotVoice(ch);
+  if (!fxOn(fx)) return ch;
+  const len = n + Math.round(tail * rate), C = new OfflineAudioContext(2, len, rate), buf = C.createBuffer(2, len, rate), src = C.createBufferSource();
+  buf.copyToChannel(ch[0], 0); buf.copyToChannel(ch[1] || ch[0], 1); src.buffer = buf;
+  let last = src;
+  const bq = (type, f, g = 0, q = null) => { const b = C.createBiquadFilter(); b.type = type; b.frequency.value = f; b.gain.value = g; if (q !== null) b.Q.value = q; last.connect(b); last = b; };
+  FX_EQ.forEach((hz, i) => bq(i === 0 ? "lowshelf" : i === 9 ? "highshelf" : "peaking", hz, fxNum(fx["eq" + i], -12, 12), 1.1));
+  bq("lowshelf", 200, Number(fx.bass) || 0);
+  bq("highshelf", 3000, Number(fx.treble) || 0);
+  bq("highpass", tone === "phone" ? 400 : tone === "radio" ? 250 : 10);
+  bq("lowpass", tone === "phone" ? 3200 : tone === "radio" ? 5000 : tone === "muffle" ? 700 : 22000);
+  const out = C.createGain(), e = (Number(fx.echo) || 0) / 100, r = (Number(fx.reverb) || 0) / 100;
+  last.connect(out); out.connect(C.destination);
+  if (e > 0) {
+    const dl = C.createDelay(2), fb = C.createGain(), ew = C.createGain();
+    dl.delayTime.value = 0.35; fb.gain.value = e * 0.45; ew.gain.value = e * 0.6;
+    last.connect(dl); dl.connect(fb); fb.connect(dl); dl.connect(ew); ew.connect(out);
+  }
+  if (r > 0) {
+    const cv = C.createConvolver(), rw = C.createGain(), ir = reverbIr(rate), b = C.createBuffer(2, ir[0].length, rate);
+    b.copyToChannel(ir[0], 0); b.copyToChannel(ir[1], 1);
+    cv.normalize = false; cv.buffer = b; rw.gain.value = r * 0.8;
+    last.connect(cv); cv.connect(rw); rw.connect(out);
+  }
+  src.start();
+  const res = await C.startRendering();
+  return [res.getChannelData(0), res.getChannelData(1)];
+}
+export function peakGain(ch) {
+  let pk = 0;
+  for (const c of ch) for (let i = 0; i < c.length; i++) if (Math.abs(c[i]) > pk) pk = Math.abs(c[i]);
+  return pk > 1e-4 ? 0.95 / pk : 1;
+}
+// プレビュー用の「音量をそろえる」の倍率。調べ終わるまでは 1
+const normCache = new Map();
+export function normGain(url, from, to, fx) {
+  if (!fx?.norm || !url) return 1;
+  const key = JSON.stringify([url, from, to, fx]);
+  let e = normCache.get(key);
+  if (!e) {
+    e = { g: 1 };
+    normCache.set(key, e);
+    (async () => {
+      const R = 48000, buf = await new OfflineAudioContext(2, 1, R).decodeAudioData(await (await fetch(url)).arrayBuffer());
+      const a = Math.max(0, Math.round(from * R)), b = Math.min(buf.length, Math.round(to * R));
+      if (b <= a) return;
+      const ch = [0, 1].map((c) => buf.getChannelData(Math.min(c, buf.numberOfChannels - 1)).slice(a, b));
+      e.g = peakGain(await renderFx(ch, R, fx, { tail: fxTail(fx) }));
+    })().catch((err) => console.warn(err));
+  }
+  return e.g;
+}

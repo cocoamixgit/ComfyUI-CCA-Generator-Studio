@@ -408,6 +408,7 @@ class FrameReader:
         self.vs.thread_type = "AUTO"
         self.fmt = "rgba" if alpha else "rgb24"
         self.tb = float(self.vs.time_base or 1 / 1000)
+        self.origin = max(0.0, (self.c.start_time or 0) / av.time_base)
         self.dec = None
         name = self.vs.codec_context.name
         if alpha and name in ("vp9", "vp8") and _has_alpha_tag(self.vs):
@@ -417,7 +418,7 @@ class FrameReader:
                 self.dec = None
         if start > 0.05:
             try:
-                self.c.seek(int(max(0.0, start - 0.5) / self.tb), stream=self.vs, any_frame=False, backward=True)
+                self.c.seek(int((max(0.0, start - 0.5) + self.origin) / self.tb), stream=self.vs, any_frame=False, backward=True)
             except Exception:  # noqa: BLE001
                 pass
         self.it = self._frames()
@@ -451,7 +452,7 @@ class FrameReader:
             t = f.pts * self.tb if f.pts is not None else (self.cur[0] + 1 / 24 if self.cur else 0.0)
         else:
             t = float(f.time) if f.time is not None else (self.cur[0] + 1 / 24 if self.cur else 0.0)
-        return (t, f.to_ndarray(format=self.fmt))
+        return (t - self.origin, f.to_ndarray(format=self.fmt))
 
     def at(self, t):
         if self.nxt is None and not self.done:
@@ -485,54 +486,62 @@ def video_has_alpha(path):
         return False
 
 
-def read_audio(path, start, dur, volume=1.0):
-    n = max(0, int(round(dur * AUDIO_RATE)))
-    out = np.zeros((2, n), dtype=np.float32)
-    if n == 0:
-        return out
+def _decode_audio(path, upto=None, layout="stereo", rate=None):
+    """頭から順に読む(途中への seek は mp3 などで位置がずれるので使わない)。0 秒はブラウザーの再生位置と同じ。"""
+    rate = rate or AUDIO_RATE
+    ch = 2 if layout == "stereo" else 1
+    empty = np.zeros((ch, 0), dtype=np.float32)
     try:
         c = av.open(path)
     except Exception:  # noqa: BLE001
-        return out
+        return empty
     try:
         if not c.streams.audio:
-            return out
+            return empty
         a = c.streams.audio[0]
-        tb = float(a.time_base or 1 / AUDIO_RATE)
-        if start > 0.05:
-            try:
-                c.seek(int(max(0.0, start - 0.5) / tb), stream=a, backward=True)
-            except Exception:  # noqa: BLE001
-                pass
-        rs = av.AudioResampler(format="fltp", layout="stereo", rate=AUDIO_RATE)
-        chunks, t0 = [], None
+        origin = max(0.0, (c.start_time or 0) / av.time_base)
+        rs = av.AudioResampler(format="fltp", layout=layout, rate=rate)
+        chunks, size, lead = [], 0, None
         for f in c.decode(a):
+            if lead is None:
+                lead = int(round(((float(f.time) if f.time is not None else origin) - origin) * rate))
+            # 音が途切れている所は無音で埋める(詰めると、後ろの位置がずれる)
+            if f.time is not None:
+                gap = int(round((float(f.time) - origin) * rate)) - lead - size
+                if gap > rate // 20:
+                    chunks.append(np.zeros((ch, gap), dtype=np.float32))
+                    size += gap
             for g in rs.resample(f):
-                arr = g.to_ndarray()
-                if t0 is None:
-                    t0 = float(g.time) if g.time is not None else (float(f.time) if f.time is not None else 0.0)
-                chunks.append(arr)
-            if t0 is not None and t0 + sum(x.shape[1] for x in chunks) / AUDIO_RATE > start + dur + 0.2:
+                chunks.append(g.to_ndarray())
+                size += chunks[-1].shape[1]
+            if upto is not None and lead + size >= upto * rate:
                 break
         for g in rs.resample(None):
             chunks.append(g.to_ndarray())
         if not chunks:
-            return out
-        data = np.concatenate(chunks, axis=1)
-        if data.shape[0] == 1:
-            data = np.repeat(data, 2, axis=0)
-        off = int(round((start - (t0 or 0.0)) * AUDIO_RATE))
-        if off < 0:
-            data = np.concatenate([np.zeros((2, -off), dtype=np.float32), data], axis=1)
-            off = 0
-        seg = data[:2, off:off + n]
-        out[:, :seg.shape[1]] = seg * float(volume)
-        return out
+            return empty
+        data = np.concatenate(chunks, axis=1).astype(np.float32)
+        if lead > 0:
+            return np.concatenate([np.zeros((data.shape[0], lead), dtype=np.float32), data], axis=1)
+        return data[:, -lead:]
     finally:
         c.close()
 
 
-PEAK_RATE = 50
+def read_audio(path, start, dur, volume=1.0, data=None):
+    n = max(0, int(round(dur * AUDIO_RATE)))
+    out = np.zeros((2, n), dtype=np.float32)
+    if n == 0:
+        return out
+    if data is None:
+        data = _decode_audio(path, start + dur + 0.2)
+    off = max(0, int(round(start * AUDIO_RATE)))
+    seg = data[:2, off:off + n]
+    out[:, :seg.shape[1]] = seg * float(volume)
+    return out
+
+
+PEAK_RATE = 200
 _peaks_cache = {}
 
 
@@ -544,36 +553,15 @@ def audio_peaks(value):
         return _peaks_cache[key]
     rate = 16000
     bin_n = rate // PEAK_RATE
-    peak, rms = [], []
-    buf = np.zeros(0, dtype=np.float32)
-    c = av.open(path)
-    try:
-        if not c.streams.audio:
-            res = {"rate": PEAK_RATE, "dur": 0.0, "peak": [], "rms": []}
-            _peaks_cache[key] = res
-            return res
-        a = c.streams.audio[0]
-        rs = av.AudioResampler(format="flt", layout="mono", rate=rate)
-
-        def take(arr):
-            nonlocal buf
-            buf = np.concatenate([buf, arr.reshape(-1)])
-            k = buf.size // bin_n
-            if k:
-                blk = buf[:k * bin_n].reshape(k, bin_n)
-                peak.extend(np.abs(blk).max(axis=1).tolist())
-                rms.extend(np.sqrt((blk * blk).mean(axis=1)).tolist())
-                buf = buf[k * bin_n:]
-        for f in c.decode(a):
-            for g in rs.resample(f):
-                take(g.to_ndarray().astype(np.float32))
-        for g in rs.resample(None):
-            take(g.to_ndarray().astype(np.float32))
-        if buf.size:
-            peak.append(float(np.abs(buf).max()))
-            rms.append(float(np.sqrt((buf * buf).mean())))
-    finally:
-        c.close()
+    buf = np.abs(_decode_audio(path, None, "stereo", rate)).max(axis=0)  # 左右の大きい方(混ぜると打ち消し合って 0 になることがある)
+    k = buf.size // bin_n
+    blk = buf[:k * bin_n].reshape(k, bin_n)
+    peak = np.abs(blk).max(axis=1).tolist()
+    rms = np.sqrt((blk * blk).mean(axis=1)).tolist()
+    rest = buf[k * bin_n:]
+    if rest.size:
+        peak.append(float(np.abs(rest).max()))
+        rms.append(float(np.sqrt((rest * rest).mean())))
     res = {"rate": PEAK_RATE, "dur": round(len(peak) / PEAK_RATE, 3),
            "peak": [round(min(1.0, x), 3) for x in peak], "rms": [round(min(1.0, x), 3) for x in rms]}
     if len(_peaks_cache) > 64:
@@ -613,47 +601,130 @@ def _run_filters(arr, filters):
     return np.concatenate(chunks, axis=1)[:2].astype(np.float32) if chunks else np.zeros((2, 0), np.float32)
 
 
-def audio_fx(arr, fx):
-    if not fx or arr.shape[1] == 0:
-        return arr
+# 音の効果。プレビュー(web/cca_videoedit.js の auFx)と同じ計算にする。web/cca_voice.js の renderFx も同じ(片方を直したら、もう片方も直す)
+_FX_EQ = (31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)
+_reverb_ir = None
+
+
+def fx_on(fx):
+    return bool(fx) and any(fx.get(k) for k in ("reverb", "echo", "bass", "treble", "tone", "pitch", "formant") + tuple(f"eq{i}" for i in range(10)))
+
+
+def fx_tail(fx):
+    # 効果で後ろに残る音の長さ(秒)
+    if not fx_on(fx):
+        return 0.0
+    return max(0.05, 2.2 if _f(fx.get("reverb"), 0) > 0 else 0.0, 3.5 if _f(fx.get("echo"), 0) > 0 else 0.0)
+
+
+def _biquad(kind, f0, gain=0.0, q=1.0):
+    # Web Audio の BiquadFilterNode と同じ係数
+    w = 2 * math.pi * min(f0, AUDIO_RATE / 2) / AUDIO_RATE
+    cs, sn = math.cos(w), math.sin(w)
+    amp = 10 ** (gain / 40)
+    if kind in ("lowpass", "highpass"):
+        al = sn / (2 * 10 ** (q / 20))
+        k = 1 - cs if kind == "lowpass" else 1 + cs
+        b = (k / 2, k if kind == "lowpass" else -k, k / 2)
+        a = (1 + al, -2 * cs, 1 - al)
+    elif kind == "peaking":
+        al = sn / (2 * q)
+        b = (1 + al * amp, -2 * cs, 1 - al * amp)
+        a = (1 + al / amp, -2 * cs, 1 - al / amp)
+    else:
+        d = -1 if kind == "highshelf" else 1
+        r = 2 * math.sqrt(amp) * sn / 2 * math.sqrt(2)
+        p, m = amp + 1, amp - 1
+        b = (amp * (p - d * m * cs + r), d * 2 * amp * (m - d * p * cs), amp * (p - d * m * cs - r))
+        a = (p + d * m * cs + r, -d * 2 * (m + d * p * cs), p + d * m * cs - r)
+    args = ":".join(f"{n}={v:.15f}" for n, v in zip(("b0", "b1", "b2", "a0", "a1", "a2"), b + a))
+    return ("biquad", args + ":precision=f64")
+
+
+def reverb_ir():
+    # web/cca_voice.js の reverbIr と同じ波形
+    global _reverb_ir
+    if _reverb_ir is None:
+        n = round(AUDIO_RATE * 2.2)
+        s, vals = 1, np.empty(2 * n, np.float64)
+        for i in range(2 * n):
+            s = (s * 1664525 + 1013904223) & 0xffffffff
+            vals[i] = s / 4294967296 * 2 - 1
+        ir = (vals.reshape(2, n) * (1 - np.arange(n) / n) ** 3).astype(np.float32).astype(np.float64)
+        k = 0.00125 / max(0.000125, math.sqrt(float((ir * ir).sum()) / (2 * n))) * 44100 / AUDIO_RATE
+        _reverb_ir = ir * k
+    return _reverb_ir
+
+
+def _convolve(x, h):
+    size = 1 << (x.size + h.size - 1).bit_length()
+    return np.fft.irfft(np.fft.rfft(x, size) * np.fft.rfft(h, size), size)[:x.size]
+
+
+def _robot(arr):
+    size, hop = 512, 128
+    win = 0.5 - 0.5 * np.cos(2 * np.pi * np.arange(size) / size)
     n = arr.shape[1]
-    flt = []
+    out = np.zeros_like(arr)
+    for c in range(arr.shape[0]):
+        x = np.concatenate([np.zeros(size - hop), arr[c], np.zeros(size)])
+        y = np.zeros(x.size)
+        for p in range(0, n + size - hop, hop):
+            mag = np.abs(np.fft.fft(x[p:p + size] * win))
+            y[p:p + size] += np.fft.fft(mag).real / size * win / 1.5
+        out[c] = y[size - hop:size - hop + n]
+    return out
+
+
+def audio_fx(arr, fx, gain=None):
+    # gain は効果の前にかける音量。戻り値は元の長さ + fx_tail(fx) 秒
+    if not fx or arr.shape[1] == 0:
+        return arr if gain is None else arr * gain[None, :]
     pitch, formant = max(-24.0, min(24.0, _f(fx.get("pitch"), 0))), max(-12.0, min(12.0, _f(fx.get("formant"), 0)))
     if abs(pitch) >= 0.01 or abs(formant) >= 0.01:
         arr = shift_voice(arr, AUDIO_RATE, pitch, formant, fx.get("vkeep") is not False)
-    bass, treble = _f(fx.get("bass"), 0), _f(fx.get("treble"), 0)
-    if bass:
-        flt.append(("bass", f"g={max(-30.0, min(30.0, bass)):.2f}:f=200"))
-    if treble:
-        flt.append(("treble", f"g={max(-15.0, min(15.0, treble)):.2f}:f=3000"))
-    for i, hz in enumerate((31, 62, 125, 250, 500, 1000, 2000, 4000, 8000, 16000)):
+    if gain is not None:
+        arr = arr * gain[None, :]
+    if not fx_on(fx):
+        return arr.astype(np.float32)
+    tone = fx.get("tone") or ""
+    if tone == "robot":
+        arr = _robot(arr)
+    tail = int(round(fx_tail(fx) * AUDIO_RATE))
+    arr = np.concatenate([arr, np.zeros((2, tail))], axis=1).astype(np.float32)
+    n = arr.shape[1]
+    flt = []
+    for i, hz in enumerate(_FX_EQ):
         g = max(-12.0, min(12.0, _f(fx.get(f"eq{i}"), 0)))
         if g:
-            name = "bass" if i == 0 else "treble" if i == 9 else "equalizer"
-            flt.append((name, f"g={g:.2f}:f={hz}" + (":t=q:w=1.1" if name == "equalizer" else "")))
-    tone = fx.get("tone") or ""
-    if tone == "phone":
-        flt += [("highpass", "f=400"), ("lowpass", "f=3200")]
-    elif tone == "radio":
-        flt += [("highpass", "f=250"), ("lowpass", "f=5000"), ("acompressor", "threshold=0.1:ratio=6")]
-    elif tone == "muffle":
-        flt.append(("lowpass", "f=700"))
-    elif tone == "robot":
-        flt.append(("afftfilt", "real='hypot(re,im)*sin(0)':imag='hypot(re,im)*cos(0)':win_size=512:overlap=0.75"))
-    echo = max(0.0, min(100.0, _f(fx.get("echo"), 0))) / 100
+            flt.append(_biquad("lowshelf" if i == 0 else "highshelf" if i == 9 else "peaking", hz, g, 1.1))
+    if _f(fx.get("bass"), 0):
+        flt.append(_biquad("lowshelf", 200, _f(fx.get("bass"), 0)))
+    if _f(fx.get("treble"), 0):
+        flt.append(_biquad("highshelf", 3000, _f(fx.get("treble"), 0)))
+    flt.append(_biquad("highpass", 400 if tone == "phone" else 250 if tone == "radio" else 10))
+    flt.append(_biquad("lowpass", 3200 if tone == "phone" else 5000 if tone == "radio" else 700 if tone == "muffle" else 22000))
+    base = _run_filters(arr, flt)[:, :n].astype(np.float64)
+    if base.shape[1] < n:
+        base = np.concatenate([base, np.zeros((2, n - base.shape[1]))], axis=1)
+    out = base.copy()
+    echo = max(0.0, _f(fx.get("echo"), 0)) / 100
     if echo > 0:
-        flt.append(("aecho", f"0.8:0.9:350|700:{0.5 * echo:.3f}|{0.25 * echo:.3f}"))
-    rev = max(0.0, min(100.0, _f(fx.get("reverb"), 0))) / 100
+        step = int(round(0.35 * AUDIO_RATE))
+        late = np.zeros_like(base)
+        for p in range(step, n, step):
+            m = min(step, n - p)
+            late[:, p:p + m] = base[:, p - step:p - step + m]
+            # 繰り返しの分は、ブラウザ(Web Audio)と同じく 128 サンプル余分に遅れる
+            q = max(p, step + 128)
+            if p + m > q:
+                late[:, q:p + m] += echo * 0.45 * late[:, q - step - 128:p + m - step - 128]
+        out += echo * 0.6 * late
+    rev = max(0.0, _f(fx.get("reverb"), 0)) / 100
     if rev > 0:
-        flt.append(("aecho", f"0.8:0.9:40|67|97|131|173:{0.5 * rev:.3f}|{0.42 * rev:.3f}|{0.35 * rev:.3f}|{0.28 * rev:.3f}|{0.2 * rev:.3f}"))
-    out = _run_filters(arr, flt) if flt else arr
-    if out.shape[1] < n:
-        out = np.concatenate([out, np.zeros((2, n - out.shape[1]), np.float32)], axis=1)
-    out = out[:, :n]
-    if fx.get("norm"):
-        pk = float(np.max(np.abs(out))) if out.size else 0.0
-        if pk > 1e-4:
-            out = out * (0.95 / pk)
+        ir = reverb_ir()
+        for c in range(2):
+            out[c] += rev * 0.8 * _convolve(base[c], ir[c])
     return out.astype(np.float32)
 
 
@@ -2317,7 +2388,7 @@ def check_project(p):
         c["in"] = max(0.0, float(c.get("in", 0)))
         c["out"] = float(c.get("out", c["in"] + 1))
         c["speed"] = min(16.0, max(0.05, _f(c.get("speed"), 1.0)))
-        if c["out"] - c["in"] < 0.04:
+        if c["out"] - c["in"] < 0.002:
             raise ValueError(tr("短すぎる動画があります(0.04 秒以上にしてください)"))
     W, H = [int(v) for v in (p.get("size") or [0, 0])]
     W, H = max(16, min(MAX_SIDE, W - W % 2)), max(16, min(MAX_SIDE, H - H % 2))
@@ -2372,20 +2443,37 @@ def volume_env(ts, keys):
 def mix_audio(items, total):
     n = int(round(total * AUDIO_RATE))
     mix = np.zeros((2, n), dtype=np.float32)
+    ends = {}
+    for path, a_in, a_len, *_ in items:
+        ends[path] = max(ends.get(path, 0.0), a_in + a_len + 0.2)
+    decoded = {}
     for path, a_in, a_len, start, speed, vol, keep, fin, fout, keys, fx in items:
-        a = read_audio(path, a_in, a_len, 1.0 if keys else vol)
+        if path not in decoded:
+            decoded[path] = _decode_audio(path, ends[path])
+        a = read_audio(path, a_in, a_len, 1.0, decoded[path])
         a = stretch_audio(a, speed, keep)
-        a = audio_fx(a, fx)
         m = a.shape[1]
-        if keys and m:
-            env = volume_env(np.arange(m, dtype=np.float64) / AUDIO_RATE, keys)
-            a = a * env[None, :]
+        env = volume_env(np.arange(m, dtype=np.float64) / AUDIO_RATE, keys) if keys and m else np.full(m, vol, dtype=np.float32)
         if fin > 0:
             k = min(m, int(fin * AUDIO_RATE))
-            a[:, :k] *= np.linspace(0, 1, k, dtype=np.float32)
+            env[:k] *= np.linspace(0, 1, k, dtype=np.float32)
         if fout > 0:
             k = min(m, int(fout * AUDIO_RATE))
-            a[:, m - k:] *= np.linspace(1, 0, k, dtype=np.float32)
+            env[m - k:] *= np.linspace(1, 0, k, dtype=np.float32)
+        if fx and m and (fx_on(fx) or fx.get("norm")):
+            # プレビューと同じ順番: 音量(1倍まで) → 効果 → 1倍を超える分
+            level = 1.0
+            if fx.get("norm"):
+                ref = audio_fx(a, fx)
+                pk = float(np.max(np.abs(ref))) if ref.size else 0.0
+                level = 0.95 / pk if pk > 1e-4 else 1.0
+            a = audio_fx(a, fx, np.minimum(env, 1.0))
+            boost = np.maximum(env, 1.0)
+            boost = np.concatenate([boost, np.full(a.shape[1] - m, boost[-1], dtype=np.float32)])
+            a = a * (boost * level)[None, :].astype(np.float32)
+        else:
+            a = a * env[None, :]
+        m = a.shape[1]
         o0 = int(round(start * AUDIO_RATE))
         if o0 >= n:
             continue

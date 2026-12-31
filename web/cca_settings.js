@@ -8,7 +8,7 @@ export const BROWSER_ITEMS = {
   panel: ["cca_generator.autoopen"],
   imgedit: ["cca_generator.imgedit.out", "cca_generator.imgedit.rmopts", "cca_generator.imgedit.rmmethod", "cca_generator.imgedit.snap",
     "cca_generator.imgedit.frame", "cca_generator.imgedit.swatches", "cca_generator.maskcolor"],
-  vedit: ["cca_generator.vedit.snap", "cca_generator.vedit.stretch", "cca_generator.vedit.frame"],
+  vedit: ["cca_generator.vedit.snap", "cca_generator.vedit.follow", "cca_generator.vedit.stretch", "cca_generator.vedit.frame"],
   watermark: ["cca_generator.watermark"],
   layout: ["cca_generator.layout.", "cca_generator.details", "cca_generator.layoutpreset.", "cca_generator.layoutcustom."],
   blockopt: ["cca_generator.blockopt."],

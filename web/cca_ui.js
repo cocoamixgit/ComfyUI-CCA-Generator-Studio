@@ -1504,7 +1504,7 @@ function bind() {
   if (maskBtn) maskBtn.onclick = () => openMaskEditor();
 
   $("#cca-go").onclick = () => generate();
-  $("#cca-stop").onclick = () => { if (audioJob) audioJob.cancel = true; else api.interrupt?.() ?? api.fetchApi("/interrupt", { method: "POST" }); };
+  $("#cca-stop").onclick = () => { const job = ttsJobs.find((x) => x.running) || audioJob; if (job) job.cancel = true; else api.interrupt?.() ?? api.fetchApi("/interrupt", { method: "POST" }); };
   $("#cca-send").onclick = () => sendToInput();
   $("#cca-open").onclick = () => current && window.open(current.pdfUrl || current.url, "_blank");
   $("#cca-zoom-btn").onclick = () => zoomCurrent();
@@ -2056,6 +2056,7 @@ async function runMini(prompt, opts = {}) {
   }
   const id = j.prompt_id;
   miniIds.add(id);
+  opts.queued?.();
   const say = (s) => { try { opts.onStatus?.(s); } catch { } };
   const typeOf = (n) => prompt[n]?.class_type || "";
   const onProg = ({ detail: d }) => { if (d?.prompt_id === id) say({ phase: "progress", node: String(d.node ?? ""), type: typeOf(d.node), value: d.value, max: d.max }); };
@@ -2085,7 +2086,7 @@ async function runMini(prompt, opts = {}) {
           if (q) {
             const run = (q.queue_running || []).map((x) => x[1]), pend = (q.queue_pending || []).slice().sort((a, b) => a[0] - b[0]).map((x) => x[1]);
             const at = pend.indexOf(id);
-            if (at >= 0) say({ phase: "wait", ahead: run.length + at });
+            if (at >= 0) { say({ phase: "wait", ahead: run.length + at }); if (opts.queued) i--; }
             else if (cancelSent && !run.includes(id)) { const c = new Error(T("中止しました")); c.cancelled = true; throw c; }
           }
         }
@@ -3445,6 +3446,7 @@ let executingId = "";
 const sideKind = (ti) => ["audio", "3d"].includes(ti?.kind) || ti?.gen === "usvg";
 const audioKind = (n) => sideKind(CCA.SPEC.types_info?.[W(n, "model_type")?.value]);
 let audioJob = null;
+const ttsJobs = [];
 const objCache = new Map();
 function objInfo(name, fresh = false) {
   const hit = objCache.get(name);
@@ -3920,6 +3922,47 @@ function audioStatus(s, i, batch) {
     setStatus(`${pre}${T(stageName(s.type))}… ${s.value} / ${s.max}`);
   }
 }
+function audioDone(j, out, t0) {
+  const o = out?.outputs?.out || {};
+  const f = (o.audio || o.cca_video || o.images || o["3d"] || [])[0];
+  if (!f?.filename) throw new Error(T("結果のファイルが見つかりません"));
+  const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: f.type || "output" });
+  const isVideo = j.kind === "video", is3d = j.kind === "3d";
+  history.unshift({ url: api.apiURL(`/view?${q}`), isVideo, isAudio: !isVideo && !is3d && j.kind !== "image", ...(is3d ? { is3d } : {}), ts: Date.now(), promptId: "",
+    value: `${f.subfolder ? `${f.subfolder}/` : ""}${f.filename} [${f.type || "output"}]`, audio: j.used,
+    ...(t0 ? { sec: Math.round((Date.now() - t0) / 100) / 10 } : {}) });
+  history = history.slice(0, HISTORY_MAX);
+  lsSet(LS_HISTORY, history);
+  renderHistory();
+  show(history[0]);
+  $("#cca-bar").style.width = "100%";
+  if (j.prompt.lib) {
+    objCache.delete("AILab_Qwen3TTSLoadVoice");
+    notify(T("声「{0}」を保存しました。次から「保存した声を使う」で選べます", j.prompt.lib.inputs.voice_name), "info");
+  }
+}
+function queueTts(j) {
+  const job = { cancel: false, running: false };
+  ttsJobs.push(job);
+  return new Promise((done, fail) => {
+    let sent = false, t0 = 0;
+    runMini(j.prompt, {
+      job,
+      queued: () => { sent = true; done(); },
+      onStatus: (s) => {
+        if (s.phase !== "wait") { job.running = true; if (!t0) t0 = Date.now(); }
+        if (ttsJobs[0] === job) audioStatus(s, 0, 1);
+      },
+    }).then((out) => {
+      audioDone(j, out, t0);
+      setStatus(T("完了"));
+    }).catch((e) => {
+      if (!sent) fail(e);
+      else if (e.cancelled) setStatus(T("中止しました"));
+      else { showError(`${T("作れませんでした")}: ${e.message || e}`); setStatus(T("失敗しました")); }
+    }).finally(() => ttsJobs.splice(ttsJobs.indexOf(job), 1));
+  });
+}
 async function generateAudio(n, batch) {
   for (let i = 0; i < batch; i++) {
     let j;
@@ -3929,29 +3972,18 @@ async function generateAudio(n, batch) {
       j = await r.json().catch(() => ({}));
       if (!r.ok || j.ok === false) throw new Error(j.error || r.status);
       await advanceSeed(n);
+      if (CCA.SPEC.types_info?.[values.model_type]?.gen === "irodori") {
+        await queueTts(j);
+        setStatus(batch > 1 ? `キューに ${i + 1} 件追加しました` : "キューに追加しました");
+        continue;
+      }
       audioJob = { cancel: false, is3d: j.kind === "3d" };
       $("#cca-bar").style.width = "0%";
       setStatus(batch > 1 ? `${i + 1} / ${batch}: ${T("作っています")}…` : `${T("作っています")}…`);
       let t0 = 0;
       const out = await runMini(j.prompt, { job: audioJob, onStatus: (s) => { if (!t0 && s.phase !== "wait") t0 = Date.now(); audioStatus(s, i, batch); } });
-      const o = out?.outputs?.out || {};
-      const f = (o.audio || o.cca_video || o.images || o["3d"] || [])[0];
-      if (!f?.filename) throw new Error(T("結果のファイルが見つかりません"));
-      const q = new URLSearchParams({ filename: f.filename, subfolder: f.subfolder || "", type: f.type || "output" });
-      const isVideo = j.kind === "video", is3d = j.kind === "3d";
-      history.unshift({ url: api.apiURL(`/view?${q}`), isVideo, isAudio: !isVideo && !is3d && j.kind !== "image", ...(is3d ? { is3d } : {}), ts: Date.now(), promptId: "",
-        value: `${f.subfolder ? `${f.subfolder}/` : ""}${f.filename} [${f.type || "output"}]`, audio: j.used,
-        ...(t0 ? { sec: Math.round((Date.now() - t0) / 100) / 10 } : {}) });
-      history = history.slice(0, HISTORY_MAX);
-      lsSet(LS_HISTORY, history);
-      renderHistory();
-      show(history[0]);
-      $("#cca-bar").style.width = "100%";
+      audioDone(j, out, t0);
       setStatus(batch > 1 ? `${i + 1} / ${batch}: ${T("完了")}` : T("完了"));
-      if (j.prompt.lib) {
-        objCache.delete("AILab_Qwen3TTSLoadVoice");
-        notify(T("声「{0}」を保存しました。次から「保存した声を使う」で選べます", j.prompt.lib.inputs.voice_name), "info");
-      }
     } catch (e) {
       if (e.cancelled) { setStatus(T("中止しました")); return; }
       showError(`${T("作れませんでした")}: ${e.message || e}`);

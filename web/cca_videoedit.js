@@ -7,7 +7,7 @@ import { blendOf, blendOptions, viewBg, setViewBg, attachDroppers, pickColor, se
 import { isPdf, pdfToImages, pdfKey, PDF_ACCEPT } from "./cca_pdf.js";
 import { adjOn, adjSig, adjustCanvas, adjStats, adjPanelHtml, adjPanelCss, bindAdjPanel, lerpAdj, syncAdjPanel, syncAdjAll, adjActive, selSig, selOn, keepOutsideSel, flattenPath } from "./cca_adjust.js";
 import { openWatermark, watermarkKey } from "./cca_watermark.js";
-import { VoiceStream } from "./cca_voice.js";
+import { VoiceStream, reverbIr, normGain } from "./cca_voice.js";
 import { hoverPreview, hidePreview } from "./cca_hoverpv.js";
 import { frameHlHtml, frameHlCss, bindFrameHl, frameHlPad } from "./cca_framehl.js";
 import { rulesHtml, setRule, addRule, SHAPES, SHAPE_KEYS, MASK_DEF, applyShapeMask, PATTERNS, PAT_KEYS, patSizeSpace, patFromSizeSpace, outlineCanvas, outlineSides, innerOutlineCanvas, shapeMaskCanvas, decodePath, tracePath, toggleCurvePoint, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js";
@@ -17,7 +17,7 @@ import { sectionCss, wrapLines, bboxHtml, bboxCss, bboxDrag, textSectionsHtml, S
   holdShift, snapLines, snapMove, snapResize, showSnapGuides, enhanceNotes } from "./cca_text.js";
 
 const MAX_UNDO = 50;
-const MIN_LEN = 0.1;
+const MIN_LEN = 0.04;
 const GUT = 64;
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
@@ -42,10 +42,10 @@ let ctx = null;
 let uid = 1;
 const st = {
   proj: { size: [1280, 720], fps: 24, clips: [], overlays: [] },
-  sel: null, msel: [], vz: { z: 1, px: 0, py: 0 }, t: 0, playing: false, pxs: 60, snap: true, fonts: null, fontDefault: null, fontFaces: new Map(),
+  sel: null, msel: [], vz: { z: 1, px: 0, py: 0 }, t: 0, playing: false, pxs: 60, snap: true, follow: true, fonts: null, fontDefault: null, fontFaces: new Map(),
   undo: [], redo: [], dirty: false,
   media: { videos: [], images: [], font: null, font_dir: "" },
-  cropMode: false, busy: false, cur: -1, token: 0, ovEls: new Map(), auEls: new Map(), drag: null, clock: null,
+  cropMode: false, busy: false, cur: -1, token: 0, ovEls: new Map(), auEls: new Map(), auNodes: new Map(), auBufs: new Map(), anchor: null, drag: null, clock: null,
   secOpen: {}, styles: null, tplSel: "", eyedrop: false,
   hist: { sid: "", sig: "", timer: null, q: Promise.resolve() },
 };
@@ -171,7 +171,7 @@ ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "
 #cca-vedit .snapl{position:absolute;top:0;bottom:0;width:0;border-left:2px dashed #ffd24d;margin-left:-1px;pointer-events:none;z-index:4;display:none}
 #cca-vedit .snapl.on{display:block}
 #cca-vedit button[data-c="stretch"].on{background:#173a33;border-color:#3db4a6;color:#c9f1df}
-#cca-vedit button[data-c="snap"].on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
+#cca-vedit :is(button[data-c="snap"],button[data-c="follow"]).on{background:#3a3417;border-color:#ffd24d;color:#ffe9a3}
 #cca-vedit .dmark{position:absolute;left:0;top:0;width:0;height:0;z-index:4;pointer-events:none;display:none}
 #cca-vedit .dmark.on{display:block}
 #cca-vedit .dmark .v{position:absolute;width:3px;margin-left:-1px;background:#3db4a6;border-radius:2px}
@@ -310,7 +310,7 @@ function build() {
           <button data-c="group" title="選んだレイヤーをグループにする(Ctrl+G)。Shift / Ctrl を押しながら押すと、いくつも選べます">⛓ グループ</button><button data-c="ungroup" title="グループを解く(Ctrl+Shift+G)">解く</button>
           <button data-c="del" title="選んだものを消す(Delete)">🗑 消す</button>
           <button data-c="stretch" title="オンのとき、タイムラインで動画・音声の端をドラッグすると、切り取らずに速さを変えて伸び縮みさせます(タイムストレッチ。速さ % も変わります)。Shift を押しながらドラッグしても同じ">⇔ 伸縮(タイムストレッチ)</button>
-          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button>
+          <button data-c="snap" class="on" title="ドラッグしたときに、ほかのレイヤーの始まり・終わり・再生位置にそろえる(近くに無ければ 0.1 秒ずつ。大きく拡大しているときは 0.01 秒ずつ)。プレビューの枠も、画面やほかのレイヤーの端・真ん中にそろえる(Alt を押しながらドラッグすると、そろえない)">🧲 スナップ</button><button data-c="follow" class="on" title="再生中に、タイムラインを再生位置に合わせて自動でスクロールする">追従</button>
           <label class="row" style="font-size:12px;color:inherit">表示の幅<input type="range" data-c="zoom" min="10" max="400" value="60" style="width:110px"></label>
         </div>
         <div class="tl" data-c="tl"><div class="tl-in" data-c="tlin"><div class="ruler" data-c="ruler"></div><div data-c="rows"></div><div class="ph" data-c="ph"></div><div class="snapl" data-c="snapl"></div><div class="dmark" data-c="dmark"><div class="v"></div><div class="h"></div><div class="lb"></div></div></div></div>
@@ -484,7 +484,7 @@ function drawWaves() {
   for (const cv of $('[data-c="rows"]').querySelectorAll("canvas.wv")) {
     const a = (P().audios || []).find((x) => x.id === Number(cv.dataset.id));
     if (!a) continue;
-    const blk = cv.parentElement, w = Math.min(4000, Math.max(1, blk.clientWidth)), h = Math.max(1, blk.clientHeight);
+    const blk = cv.parentElement, cw = Math.max(1, blk.clientWidth), w = Math.min(16000, cw), h = Math.max(1, blk.clientHeight);
     cv.width = w; cv.height = h;
     const g = cv.getContext("2d");
     g.clearRect(0, 0, w, h);
@@ -493,18 +493,22 @@ function drawWaves() {
     if (pk) {
       g.fillStyle = a.mute ? "rgba(255,255,255,.18)" : "rgba(210,255,190,.55)";
       for (let x = 0; x < w; x++) {
-        const tl = x / k, i = Math.floor((v.in + tl * v.speed) * pk.rate);
-        const y = clamp((pk.peak[i] || 0) * volAt(a, tl), 0, 1) * (h / 2 - 2);
-        if (y > 0.3) g.fillRect(x, h / 2 - y, 1, y * 2);
+        const tl = (1 + x * cw / w) / k, tn = (1 + (x + 1) * cw / w) / k;
+        const i0 = Math.floor((v.in + tl * v.speed) * pk.rate), i1 = Math.max(i0 + 1, Math.floor((v.in + tn * v.speed) * pk.rate));
+        let top = 0;
+        for (let i = i0; i < i1; i++) top = Math.max(top, pk.peak[i] || 0);
+        // 小さい音も見えるように、高さは平方根で描く
+        const lv = clamp(top * volAt(a, tl), 0, 1), y = lv > 0.001 ? Math.max(1, Math.sqrt(lv) * (h / 2 - 2)) : 0;
+        if (y > 0) g.fillRect(x, h / 2 - y, 1, y * 2);
       }
     }
     g.strokeStyle = ovc("volume", "#ffd24d");
     g.lineWidth = 1.5;
     g.beginPath();
-    for (let x = 0; x <= w; x += 2) { const y = h - 2 - clamp(volAt(a, x / k) / 4, 0, 1) * (h - 4); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
+    for (let x = 0; x <= w; x += 2) { const y = h - 2 - clamp(volAt(a, (1 + x * cw / w) / k) / 4, 0, 1) * (h - 4); if (x) g.lineTo(x, y); else g.moveTo(x, y); }
     g.stroke();
     g.fillStyle = ovc("volume", "#ffd24d");
-    for (const q of a.vkf || []) { const x = q.t * k, y = h - 2 - clamp(q.v / 4, 0, 1) * (h - 4); g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
+    for (const q of a.vkf || []) { const x = (q.t * k - 1) * w / cw, y = h - 2 - clamp(q.v / 4, 0, 1) * (h - 4); g.beginPath(); g.arc(x, y, 3, 0, Math.PI * 2); g.fill(); }
   }
 }
 function newAudio(src, name, dur, extra = {}) {
@@ -569,8 +573,18 @@ function toggleOv(id) {
   st.msel = next.length > 1 ? next : [];
   st.sel = next.length ? { type: "ov", id: next.at(-1) } : null;
 }
+const selAus = () => {
+  const ids = new Set(st.msel.length ? st.msel : st.sel?.type === "au" ? [st.sel.id] : []);
+  return (P().audios || []).filter((a) => ids.has(a.id));
+};
+function toggleAu(id) {
+  const cur = selAus().map((a) => a.id);
+  const next = cur.includes(id) ? cur.filter((x) => x !== id) : [...cur, id];
+  st.msel = next.length > 1 ? next : [];
+  st.sel = next.length ? { type: "au", id: next.at(-1) } : null;
+}
 function selItems() {
-  if (st.msel.length > 1) return selOvs();
+  if (st.msel.length > 1) return [...selOvs(), ...selAus()];
   const s = findSel();
   return s ? [s] : [];
 }
@@ -581,6 +595,22 @@ function toggleLockSel() {
   change(() => { for (const x of list) x.locked = on || undefined; });
 }
 function groupSelV(on) {
+  const aus = selAus();
+  if (on && aus.length) {
+    if (aus.length < 2) { ctx.notify(T("2 つ以上のレイヤーを選んでください(Shift / Ctrl を押しながら押すと、いくつも選べます)"), "info"); return; }
+    if (aus.some((x) => x.locked)) { lockedNotifyV(); return; }
+    const gid = `a${Date.now().toString(36)}`;
+    change(() => { for (const x of aus) x.gid = gid; st.msel = aus.map((x) => x.id); });
+    ctx.notify(T("グループにしました(押すとまとめて選びます)"), "info");
+    return;
+  }
+  if (!on && aus.some((x) => x.gid)) {
+    if (aus.some((x) => x.locked)) { lockedNotifyV(); return; }
+    const gs = new Set(aus.map((x) => x.gid).filter(Boolean));
+    change(() => { for (const x of P().audios) if (gs.has(x.gid)) delete x.gid; });
+    ctx.notify(T("グループを解きました"), "info");
+    return;
+  }
   const list = selOvs();
   if (on) {
     if (list.length < 2) { ctx.notify(T("2 つ以上のレイヤーを選んでください(Shift / Ctrl を押しながら押すと、いくつも選べます)"), "info"); return; }
@@ -662,6 +692,12 @@ function expandGroupSel(id) {
   const ids = P().overlays.filter((x) => x.gid === o.gid).map((x) => x.id);
   if (ids.length > 1) st.msel = ids;
 }
+function expandAuGroup(id) {
+  const a = P().audios.find((x) => x.id === id);
+  if (!a?.gid || (st.msel.length > 1 && st.msel.includes(id))) return;
+  const ids = P().audios.filter((x) => x.gid === a.gid).map((x) => x.id);
+  if (ids.length > 1) st.msel = ids;
+}
 function effOv(o, gm) {
   const list = o.gid ? gm.get(o.gid) : null, n = list?.length || 0;
   if (n < 2) return o;
@@ -694,6 +730,12 @@ function grpSec(s) {
     + `<div class="note">${esc(T("順番のときは、グループ全体(最初の始まりから最後の終わりまで)を使い、入る・出る動きを中の順番で少しずつずらします(位置はそれぞれの場所のまま)。「個別」は、それぞれのタイムラインの始まり・終わりで動きます。タイムラインのバーの端を引くとそのレイヤーだけ、グループの外枠の端を引くと中全体の長さが変わります。入る・出る動きを変えると、グループの全部のレイヤーが同じ動きになります。"))}</div>`, st.secOpen.grp ?? true);
 }
 function toggleHideSel() {
+  const aus = selAus();
+  if (aus.length) {
+    const on = !aus.every((x) => x.mute);
+    change(() => { for (const x of aus) x.mute = on; });
+    return;
+  }
   const list = selOvs();
   if (!list.length) return;
   const on = !list.every((x) => x.hidden);
@@ -849,7 +891,12 @@ function splitSel() {
     if (!at) return;
     s = at.c; type = "clip";
   }
-  if (type === "au" && s.link != null) { s = P().clips.find((c) => c.id === s.link); type = "clip"; if (!s) return; }
+  if (type === "au" && s.link != null) {
+    const id = s.link;
+    s = P().clips.find((c) => c.id === id); type = "clip";
+    if (!s) { s = P().overlays.find((o) => o.id === id); type = "ov"; }
+    if (!s) return;
+  }
   if (s.locked) { lockedNotifyV(); return; }
   const s0 = type === "clip" ? starts()[P().clips.indexOf(s)] : type === "au" ? s.start : s.start;
   const len = type === "clip" ? lenOf(s) : type === "au" ? audioLen(s) : s.end - s.start;
@@ -864,13 +911,12 @@ function splitSel() {
       s.out = local;
       s.tout = null;
       P().clips.splice(P().clips.indexOf(s) + 1, 0, b2);
-      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id });
+      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id, ...splitSound(a, t - s0) });
       st.sel = { type: "clip", id: b2.id };
     } else if (type === "au") {
       const local = r3(s.in + (t - s.start) * spd(s));
-      const b2 = { ...s, id: uid++, start: t, in: local, fadeIn: 0 };
+      const b2 = { ...s, id: uid++, start: t, in: local, ...splitSound(s, t - s.start) };
       s.out = local;
-      s.fadeOut = 0;
       P().audios.splice(P().audios.indexOf(s) + 1, 0, b2);
       st.sel = { type: "au", id: b2.id };
     } else {
@@ -879,13 +925,24 @@ function splitSel() {
       if (s.kind === "video") b2.in = r3((s.in || 0) + (t - s.start) * spd(s));
       s.end = t;
       P().overlays.splice(P().overlays.indexOf(s) + 1, 0, b2);
-      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id });
+      for (const a of P().audios.filter((x) => x.link === s.id)) P().audios.push({ ...a, id: uid++, link: b2.id, ...splitSound(a, t - s0) });
       st.sel = { type: "ov", id: b2.id };
     }
   });
   st.cur = -1;
   seek(t);
   if (mid) ctx.notify("再生位置が選んだものの外だったので、真ん中で分けました", "info");
+}
+// 音を dt 秒の所で分ける。a は前半になり、返り値を後半に入れる(分けた所にフェードや音量の段差を作らない)
+function splitSound(a, dt) {
+  const out = { fadeIn: 0, fadeOut: a.fadeOut || 0 };
+  a.fadeOut = 0;
+  if (a.vkf?.length) {
+    const v = r3(volAt(a, dt));
+    out.vkf = [{ t: 0, v }, ...a.vkf.filter((q) => q.t > dt).map((q) => ({ ...q, t: r3(q.t - dt) }))];
+    a.vkf = [...a.vkf.filter((q) => q.t < dt), { t: r3(dt), v }];
+  }
+  return out;
 }
 const shiftLoop = (lp, dt) => (!lp ? lp : { ...lp, ...(lp.io ? { io: lp.io.map((q) => [r3(q[0] - dt), q[1] == null ? null : r3(q[1] - dt)]) } : {}), ...(lp.more ? { more: lp.more.map((x) => shiftLoop(x, dt)) } : {}) });
 function shiftKf(kf, dt) { return kf?.length ? kf.map((k) => ({ ...k, t: r3(k.t - dt) })) : kf; }
@@ -902,11 +959,11 @@ function packHead(h0) {
 function deleteSel() {
   if (selItems().some((x) => x.locked)) { lockedNotifyV(); return; }
   if (st.msel.length > 1) {
-    const ids = new Set(selOvIds());
+    const ids = new Set([...selOvIds(), ...selAus().map((a) => a.id)]);
     change(() => {
       const h0 = headAt(), vid = [...selItems()].some((x) => x.kind === "video");
       P().overlays = P().overlays.filter((o) => !ids.has(o.id));
-      P().audios = P().audios.filter((a) => !ids.has(a.link));
+      P().audios = P().audios.filter((a) => !ids.has(a.link) && !ids.has(a.id));
       normRows();
       if (vid) packHead(h0);
       st.sel = null; st.msel = [];
@@ -967,6 +1024,13 @@ function duplicateSel() {
 }
 const deep = (x) => JSON.parse(JSON.stringify(x));
 function copySel(cut = false) {
+  if (st.msel.length > 1 && selAus().length) {
+    const list = selAus().map((a) => { const v = audioView(a); return { ...a, link: null, start: v.start, in: v.in, out: v.out, speed: v.speed }; });
+    clipboard.set({ type: "aus", t0: Math.min(...list.map((a) => a.start)), items: list });
+    if (cut) deleteSel();
+    ctx.notify(cut ? "切り取りました(Ctrl+V で貼り付け)" : "コピーしました(Ctrl+V で一段上に貼り付け)", "info");
+    return true;
+  }
   if (st.msel.length > 1) {
     const list = selOvs();
     const t0 = Math.min(...list.map((o) => o.start));
@@ -1018,6 +1082,17 @@ function pasteClip() {
     ctx.notify("一段上に貼り付けました", "info");
     return true;
   }
+  if (c.type === "aus") {
+    change(() => {
+      const made = c.items.map((a) => ({ ...deep(a), id: uid++, start: rf3(st.t + a.start - c.t0) }));
+      const gmap = new Map();
+      for (const a of made) if (a.gid) { if (!gmap.has(a.gid)) gmap.set(a.gid, `a${Date.now().toString(36)}${gmap.size}`); a.gid = gmap.get(a.gid); }
+      P().audios.push(...made);
+      st.sel = { type: "au", id: made.at(-1).id };
+      st.msel = made.length > 1 ? made.map((a) => a.id) : [];
+    });
+    return true;
+  }
   let seekTo = null;
   change(() => {
     if (c.type === "clip") {
@@ -1031,6 +1106,7 @@ function pasteClip() {
       seekTo = starts()[i];
     } else if (c.type === "au") {
       const a = { ...c.audio, id: uid++, link: null, start: rf3(st.t) };
+      delete a.gid;
       P().audios.push(a);
       st.sel = { type: "au", id: a.id };
     } else {
@@ -2559,19 +2635,19 @@ function saveUserEq(custom) {
   clearTimeout(userEqTimer);
   userEqTimer = setTimeout(() => api.fetchApi("/cca_generator/videoedit_eq", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ custom: userEq }) }).catch((e) => console.warn(e)), 400);
 }
-function auFx(el, fx, g = 1) {
-  const on = g > 1 || (fx && (fx.reverb || fx.echo || fx.bass || fx.treble || fx.tone || fx.pitch || fx.formant || EQ_FREQ.some((_, i) => fx["eq" + i])));
+function auFx(el, fx, g = 1, k = 1) {
+  const on = g > 1 || (fx && (fx.norm || fx.reverb || fx.echo || fx.bass || fx.treble || fx.tone || fx.pitch || fx.formant || EQ_FREQ.some((_, i) => fx["eq" + i])));
   if (!on && !el._fx) return;
   try {
-    const C = (st.actx ||= new AudioContext());
+    const C = (st.actx ||= new AudioContext({ sampleRate: 48000 }));
     if (C.state === "suspended") C.resume().catch(() => {});
     let n = el._fx;
     if (!n) {
-      const src = C.createMediaElementSource(el), bass = C.createBiquadFilter(), treb = C.createBiquadFilter(), hp = C.createBiquadFilter(), lp = C.createBiquadFilter(), dry = C.createGain(), out = C.createGain(), px = fxVoice(C);
+      const src = el instanceof AudioNode ? el : C.createMediaElementSource(el), bass = C.createBiquadFilter(), treb = C.createBiquadFilter(), hp = C.createBiquadFilter(), lp = C.createBiquadFilter(), dry = C.createGain(), out = C.createGain(), px = fxVoice(C);
       bass.type = "lowshelf"; bass.frequency.value = 200; treb.type = "highshelf"; treb.frequency.value = 3000; hp.type = "highpass"; lp.type = "lowpass";
-      const dl = C.createDelay(2), fb = C.createGain(), ew = C.createGain(), cv = C.createConvolver(), rw = C.createGain(), len = C.sampleRate * 2.2, ir = C.createBuffer(2, len, C.sampleRate);
-      for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3); }
-      cv.buffer = ir; dl.delayTime.value = 0.35;
+      const dl = C.createDelay(2), fb = C.createGain(), ew = C.createGain(), cv = C.createConvolver(), rw = C.createGain(), wave = reverbIr(C.sampleRate), ir = C.createBuffer(2, wave[0].length, C.sampleRate);
+      ir.copyToChannel(wave[0], 0); ir.copyToChannel(wave[1], 1);
+      cv.normalize = false; cv.buffer = ir; dl.delayTime.value = 0.35;
       const eq = EQ_FREQ.map((hz, i) => { const q = C.createBiquadFilter(); q.type = i === 0 ? "lowshelf" : i === 9 ? "highshelf" : "peaking"; q.frequency.value = hz; q.Q.value = 1.1; return q; });
       for (let i = 0; i < 9; i++) eq[i].connect(eq[i + 1]);
       src.connect(px); px.connect(eq[0]); eq[9].connect(bass); bass.connect(treb); treb.connect(hp); hp.connect(lp); lp.connect(dry); dry.connect(out);
@@ -2585,32 +2661,103 @@ function auFx(el, fx, g = 1) {
     n.hp.frequency.value = tone === "phone" ? 400 : tone === "radio" ? 250 : 10;
     n.lp.frequency.value = tone === "phone" ? 3200 : tone === "radio" ? 5000 : tone === "muffle" ? 700 : 22000;
     const e = (+f.echo || 0) / 100, r = (+f.reverb || 0) / 100;
-    n.fb.gain.value = e * 0.45; n.ew.gain.value = e * 0.6; n.rw.gain.value = r * 0.8; n.out.gain.value = Math.max(1, g);
+    n.fb.gain.value = e * 0.45; n.ew.gain.value = e * 0.6; n.rw.gain.value = r * 0.8; n.out.gain.value = Math.max(1, g) * k;
   } catch {}
 }
+// mp3 は途中から鳴らすと位置がずれるので、全体を読み込んで WAV にしてから鳴らす
+const wavUrls = new Map();
+function toWav(b) {
+  const ch = Math.min(2, b.numberOfChannels), n = b.length, v = new DataView(new ArrayBuffer(44 + n * ch * 2));
+  const tag = (o, s) => { for (let i = 0; i < s.length; i++) v.setUint8(o + i, s.charCodeAt(i)); };
+  tag(0, "RIFF"); v.setUint32(4, 36 + n * ch * 2, true); tag(8, "WAVEfmt "); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, ch, true);
+  v.setUint32(24, b.sampleRate, true); v.setUint32(28, b.sampleRate * ch * 2, true); v.setUint16(32, ch * 2, true); v.setUint16(34, 16, true); tag(36, "data"); v.setUint32(40, n * ch * 2, true);
+  for (let c = 0; c < ch; c++) { const d = b.getChannelData(c); for (let i = 0; i < n; i++) v.setInt16(44 + (i * ch + c) * 2, clamp(d[i], -1, 1) * 32767, true); }
+  return URL.createObjectURL(new Blob([v.buffer], { type: "audio/wav" }));
+}
+function setAudioSrc(el, url, name) {
+  let e = wavUrls.get(url);
+  if (!e) {
+    e = { url: /\.mp3(\s*\[\w+\])?$/i.test(String(name)) ? null : url };
+    wavUrls.set(url, e);
+    if (!e.url) fetch(url).then((r) => r.arrayBuffer()).then((buf) => new OfflineAudioContext(2, 1, 48000).decodeAudioData(buf))
+      .then((b) => { e.url = toWav(b); }).catch(() => { e.url = url; });
+  }
+  const src = e.url || url;
+  if (el.dataset.src !== src) { el.dataset.src = src; el.src = src; }
+}
+function auBuffer(url) {
+  let e = st.auBufs.get(url);
+  if (!e) {
+    e = { buf: null };
+    st.auBufs.set(url, e);
+    fetch(url).then((r) => r.arrayBuffer()).then((b) => new OfflineAudioContext(2, 1, 48000).decodeAudioData(b)).then((b) => { e.buf = b; }).catch(() => {});
+  }
+  return e.buf;
+}
+function stopNode(id) {
+  const n = st.auNodes.get(id);
+  if (!n) return;
+  try { n.src.stop(); } catch {}
+  n.src.disconnect(); n.gain.disconnect();
+  n.gain._fx?.px.disconnect(); n.gain._fx?.out.disconnect();
+  st.auNodes.delete(id);
+}
+function stopNodes() {
+  for (const id of [...st.auNodes.keys()]) stopNode(id);
+  st.anchor = null;
+}
+function scheduleAudio(a, v, len, buf, g) {
+  const C = (st.actx ||= new AudioContext({ sampleRate: 48000 }));
+  if (C.state === "suspended") C.resume().catch(() => {});
+  st.anchor ||= { t: st.t, c: C.currentTime + 0.05 };
+  const key = JSON.stringify([a.src, v.start, v.in, v.out, v.speed, a.fx || null, g > 1]);
+  let n = st.auNodes.get(a.id);
+  if (n && n.key !== key) { stopNode(a.id); n = null; }
+  if (!n) {
+    const now = Math.max(C.currentTime, st.anchor.c), t = st.anchor.t + (now - st.anchor.c);
+    const offset = v.in + Math.max(0, t - v.start) * v.speed;
+    if (t >= v.start + len || offset >= v.out) return;
+    const src = C.createBufferSource(), gain = C.createGain();
+    src.buffer = buf; src.playbackRate.value = v.speed;
+    src.connect(gain);
+    auFx(gain, a.fx, g, normGain(viewUrl(a.src), v.in, v.out, a.fx));
+    if (!gain._fx) gain.connect(C.destination);
+    gain.gain.value = Math.min(1, g);
+    src.start(now + Math.max(0, v.start - t), offset, v.out - offset);
+    n = { src, gain, key };
+    st.auNodes.set(a.id, n);
+  }
+  n.gain.gain.value = Math.min(1, g);
+  if (n.gain._fx) n.gain._fx.out.gain.value = Math.max(1, g) * normGain(viewUrl(a.src), v.in, v.out, a.fx);
+}
 function syncAudio(hard) {
+  if (hard || !st.playing) stopNodes();
   const alive = new Set();
   for (const a of P().audios || []) {
     alive.add(a.id);
     let el = st.auEls.get(a.id);
     if (!el) { el = new Audio(); el.preload = "auto"; st.auEls.set(a.id, el); }
-    const url = viewUrl(a.src);
-    if (el.dataset.src !== url) { el.dataset.src = url; el.src = url; }
+    setAudioSrc(el, viewUrl(a.src), a.src);
     const v = audioView(a), len = audioLen(a);
+    const buf = v.speed === 1 || a.keepPitch === false ? auBuffer(viewUrl(a.src)) : null;
     const on = st.playing && st.t >= v.start && st.t < v.start + len;
-    if (!on) { if (!el.paused) el.pause(); continue; }
-    let g = a.mute ? 0 : clamp(volAt(a, st.t - v.start), 0, 4);
-    if (a.fadeIn > 0) g *= clamp((st.t - v.start) / a.fadeIn, 0, 1);
-    if (a.fadeOut > 0) g *= clamp((v.start + len - st.t) / a.fadeOut, 0, 1);
+    if (!buf) stopNode(a.id);
+    if (!on && !(buf && st.playing && st.t < v.start)) { if (!el.paused) el.pause(); continue; }
+    const tl = Math.max(0, st.t - v.start);
+    let g = a.mute ? 0 : clamp(volAt(a, tl), 0, 4);
+    if (a.fadeIn > 0) g *= clamp(tl / a.fadeIn, 0, 1);
+    if (a.fadeOut > 0) g *= clamp((len - tl) / a.fadeOut, 0, 1);
+    if (buf) { if (!el.paused) el.pause(); scheduleAudio(a, v, len, buf, g); continue; }
     el.volume = Math.min(1, g);
     el.playbackRate = v.speed;
     el.preservesPitch = a.keepPitch !== false;
-    auFx(el, a.fx, g);
+    auFx(el, a.fx, g, normGain(viewUrl(a.src), v.in, v.out, a.fx));
     const want = v.in + (st.t - v.start) * v.speed;
     if (el.readyState >= 1 && (hard || Math.abs(el.currentTime - want) > 0.25)) el.currentTime = want;
     if (el.paused) el.play().catch(() => {});
   }
   for (const [id, el] of st.auEls) if (!alive.has(id)) { el.pause(); st.auEls.delete(id); }
+  for (const id of [...st.auNodes.keys()]) if (!alive.has(id)) stopNode(id);
 }
 function syncAll(hard) {
   syncMain(hard);
@@ -2649,15 +2796,33 @@ function play() {
   requestAnimationFrame(tick);
 }
 function pause() {
+  // 止めた位置は、聞こえていた音の位置にする(ここで分割するとずれないように)
+  const h = st.playing ? heardTime() : null;
+  if (h !== null) { st.t = clamp(h, 0, total()); drawPlayhead(); }
   st.playing = false;
   vmain().pause();
   for (const el of st.ovEls.values()) el.querySelector("video")?.pause();
   for (const el of st.auEls.values()) el.pause();
+  stopNodes();
   $('[data-c="play"]').textContent = "▶ 再生";
+}
+// 実際に鳴っている音の時刻(鳴っている音が無ければ null)
+function heardTime() {
+  if (st.auNodes.size && st.anchor) return st.anchor.t + Math.max(0, st.actx.currentTime - st.anchor.c);
+  for (const a of P().audios || []) {
+    const el = st.auEls.get(a.id);
+    if (!el || el.paused || el.seeking || el.muted || el.readyState < 3 || a.mute) continue;
+    const v = audioView(a), t = v.start + (el.currentTime - v.in) / v.speed;
+    if (st.t >= v.start && st.t < v.start + audioLen(a) && Math.abs(t - st.t) < 0.35) return t;
+  }
+  return null;
 }
 function tick() {
   if (!st.playing) return;
   st.t = st.clock.s0 + (performance.now() - st.clock.t0) / 1000;
+  // 再生位置の線を音に合わせる(音のほうは動かさない)
+  const h = heardTime();
+  if (h !== null) { const d = (h - st.t) * (st.auNodes.size ? 1 : 0.2); st.clock.s0 += d; st.t += d; }
   if (st.t >= total()) {
     st.t = total();
     pause();
@@ -2692,9 +2857,9 @@ function renderTimeline() {
   };
   const lockedOf = (type, id) => !!(type === "clip" ? P().clips.find((c) => c.id === id) : type === "au" ? (P().audios || []).find((a) => a.id === id) : P().overlays.find((o) => o.id === id))?.locked;
   const hiddenOf = (type, id) => type === "ov" && !!P().overlays.find((o) => o.id === id)?.hidden;
-  const gno = new Map([...new Set(P().overlays.map((o) => o.gid).filter(Boolean))].map((g, i) => [g, i + 1]));
+  const gno = new Map([...new Set([...P().overlays, ...(P().audios || [])].map((o) => o.gid).filter(Boolean))].map((g, i) => [g, i + 1]));
   const gtag = (o) => (o.gid ? `<span class="gl" style="--g:${(gno.get(o.gid) * 67) % 360}"></span><b class="gtag">⛓${gno.get(o.gid)}</b> ` : "");
-  const blk = (cls, id, type, left, w, label, title, extra = "", pre = "") => `<div class="blk ${cls} ${(st.sel?.type === type && st.sel.id === id) || (type === "ov" && st.msel.includes(id)) ? "sel" : ""} ${hiddenOf(type, id) ? "hid" : ""}" data-type="${type}" data-id="${id}"
+  const blk = (cls, id, type, left, w, label, title, extra = "", pre = "") => `<div class="blk ${cls} ${(st.sel?.type === type && st.sel.id === id) || (type !== "clip" && st.msel.includes(id)) ? "sel" : ""} ${hiddenOf(type, id) ? "hid" : ""}" data-type="${type}" data-id="${id}"
     style="left:${GUT + left}px;width:${Math.max(6, w)}px" title="${esc(title)}">${extra}<div class="eh l" data-edge="l"></div>${hiddenOf(type, id) ? `[${esc(T("非表示中"))}] ` : ""}${lockedOf(type, id) ? `[${esc(T("ロック中"))}] ` : ""}${pre}${esc(label)}<div class="eh r" data-edge="r"></div></div>`;
   let rows = "";
   for (let i = aus.length - 1; i >= 0; i--) {
@@ -2702,7 +2867,7 @@ function renderTimeline() {
     const label = `${a.mute || !(a.volume > 0) ? "🔇" : "🔊"} ${a.link != null ? "🔗 " : ""}${a.name}${v.speed !== 1 ? ` ${Math.round(v.speed * 100)}%` : ""}`;
     const fades = (a.fadeIn > 0 ? `<i class="trm l" style="width:${Math.min(len, a.fadeIn) * st.pxs}px"></i>` : "") + (a.fadeOut > 0 ? `<i class="trm r" style="width:${Math.min(len, a.fadeOut) * st.pxs}px"></i>` : "");
     rows += `<div class="trow" data-row="au" data-i="${i}"><span class="lab" title="音声">音声</span>${blk(`audio${a.link != null ? " linked" : ""}`, a.id, "au", v.start * st.pxs, len * st.pxs, label,
-      a.link != null ? `${a.name}(${T("動画とつながっています。切り離すと別に動かせます")})` : a.name, `<canvas class="wv" data-id="${a.id}"></canvas>${fades}${(a.vkf || []).filter((q) => q.t <= len + 1e-6).map((q) => `<i class="kfm" style="left:${q.t * st.pxs}px"></i>`).join("")}`)}</div>`;
+      a.link != null ? `${a.name}(${T("動画とつながっています。切り離すと別に動かせます")})` : a.name, `<canvas class="wv" data-id="${a.id}"></canvas>${fades}${(a.vkf || []).filter((q) => q.t <= len + 1e-6).map((q) => `<i class="kfm" style="left:${q.t * st.pxs}px"></i>`).join("")}`, gtag(a))}</div>`;
   }
   void ss;
   const labelOf = (o) => `${o.kind === "text" ? `T ${o.text}` : o.kind === "mosaic" ? `▦ ${T("モザイク")}` : o.kind === "shape" ? `◆ ${o.name || T("図形")}` : `${o.kind === "image" ? "🖼" : "🎞"} ${o.name}`}${o.kind === "video" ? ` (${(o.end - o.start).toFixed(1)}s${spd(o) !== 1 ? ` ${pctOf(o)}` : ""})` : ""}`;
@@ -2717,7 +2882,9 @@ function renderTimeline() {
   drawPlayhead();
 }
 function drawPlayhead() {
-  $('[data-c="ph"]').style.left = `${GUT + st.t * st.pxs}px`;
+  const x = GUT + st.t * st.pxs, box = $('[data-c="tl"]');
+  $('[data-c="ph"]').style.left = `${x}px`;
+  if (st.playing && st.follow && (x > box.scrollLeft + box.clientWidth - 40 || x < box.scrollLeft + GUT)) box.scrollLeft = Math.max(0, x - GUT - 20);
   $('[data-c="time"]').textContent = `${fmt(st.t)} / ${fmt(total())}`;
 }
 function timelineTarget(cx, cy) {
@@ -2768,7 +2935,7 @@ function snapPoints(skip) {
   }
   if (!moving) pts.push(t);
   for (const o of P().overlays) if (o !== skip) pts.push(o.start, o.end);
-  for (const a of P().audios || []) if (a !== skip && a.link == null) { const v = audioView(a); pts.push(v.start, v.start + audioLen(a)); }
+  for (const a of P().audios || []) if (a !== skip && a.link == null && !st.gorig?.has(a.id)) { const v = audioView(a); pts.push(v.start, v.start + audioLen(a)); }
   return pts;
 }
 function snapShift(times, skip, ev) {
@@ -2782,7 +2949,8 @@ function snapShift(times, skip, ev) {
   showSnap(best ? best.p : null);
   if (best) return best.d;
   const t0 = times[0];
-  return Number.isFinite(t0) ? Math.round(t0 * 10) / 10 - t0 : 0;
+  const g = st.pxs < 30 ? 1 : st.pxs < 100 ? 2 : 10;
+  return Number.isFinite(t0) ? Math.round(t0 * g) / g - t0 : 0;
 }
 function showSnap(t) {
   const el = $('[data-c="snapl"]');
@@ -2808,9 +2976,10 @@ function startBlockDrag(e) {
   if (!b) return;
   e.preventDefault();
   const type = b.dataset.type, id = Number(b.dataset.id), edge = e.target.dataset.edge || "";
-  if (type === "ov" && (e.shiftKey || e.ctrlKey || e.metaKey) && !edge) { toggleOv(id); refresh(); return; }
+  if ((type === "ov" || type === "au") && (e.shiftKey || e.ctrlKey || e.metaKey) && !edge) { (type === "au" ? toggleAu : toggleOv)(id); refresh(); return; }
   if (type === "ov") expandGroupSel(id);
-  const group = type === "ov" && !edge && st.msel.length > 1 && st.msel.includes(id) ? selOvs() : null;
+  if (type === "au") expandAuGroup(id);
+  const group = (type === "ov" || type === "au") && !edge && st.msel.length > 1 && st.msel.includes(id) ? (type === "au" ? selAus() : selOvs()) : null;
   const gOf = P().overlays.find((x) => x.id === id)?.gid, grpOnly = !!gOf && selOvs().every((x) => x.gid === gOf);
   const egroup = type === "ov" && edge && !grpOnly && st.msel.length > 1 && st.msel.includes(id) ? selOvs() : null;
   if (!group && !egroup) st.msel = [];
@@ -2819,7 +2988,7 @@ function startBlockDrag(e) {
   const before = snapshot(), head0 = headAt();
   const x0 = e.clientX, y0 = e.clientY;
   const item = type === "clip" ? P().clips.find((c) => c.id === id) : type === "au" ? P().audios.find((a) => a.id === id) : P().overlays.find((o) => o.id === id);
-  if (type === "au" && item.link != null) { refresh(); return; }
+  if (type === "au" && item.link != null && !group) { refresh(); return; }
   if (item.locked || group?.some((o) => o.locked) || egroup?.some((o) => o.locked)) { refresh(); return; }
   const eorig = egroup ? new Map(egroup.map((o) => [o.id, { start: o.start, end: o.end, in: o.in, speed: spd(o) }])) : null;
   const orig = { ...item };
@@ -2878,6 +3047,14 @@ function startBlockDrag(e) {
         for (let k = 0; k < cs.length; k++) if (k !== from && center > ss[k] + lenOf(cs[k]) / 2) to++;
         if (to !== from) { cs.splice(from, 1); cs.splice(to, 0, item); }
       }
+    } else if (type === "au" && group) {
+      const free = group.filter((o) => o.link == null);
+      if (!free.length) return;
+      if (!st.gorig) st.gorig = new Map(free.map((o) => [o.id, o.start || 0]));
+      const min = Math.min(...st.gorig.values());
+      let d = Math.max(-min, dt);
+      if (item.link == null) d = Math.max(-min, d + snapShift([st.gorig.get(id) + d, st.gorig.get(id) + d + audioLen(item)], item, ev));
+      for (const o of free) o.start = r3(st.gorig.get(o.id) + d);
     } else if (type === "au") {
       const len = (orig.out - orig.in) / sp;
       if (edge === "l") {
@@ -3819,6 +3996,7 @@ function onInspectorInput(e) {
   else if (/^fx\.eq\d$/.test(k)) { s.fx.eqp = "custom"; saveUserEq(EQ_FREQ.map((_, i) => +s.fx["eq" + i] || 0)); }
   if (k.startsWith("fx.")) for (const o of el.closest("label")?.querySelectorAll("input") || []) if (o !== el && o.dataset.k === k) o.value = el.value;
   if (type === "ov" && s.gid && /^(tin|tout)\./.test(k)) { const w = k.split(".")[0]; for (const m of P().overlays) if (m !== s && m.gid === s.gid) { if (s[w]) m[w] = deep(s[w]); else delete m[w]; } }
+  if (type === "au" && k === "mute") for (const a of selAus()) a.mute = s.mute;
   commit(before);
   if (type === "clip") st.cur = -1;
   const rebuild = (el.tagName === "SELECT" && (k === "fx.eqp" || k === "fx.vp" || k === "key.mode" || k === "edge.mode" || k === "mosaic" || k === "shape" || k === "alt" || k === "mask.alt" || /\.type$/.test(k) || k === "mask.shape" || k === "mask.spin" || k === "mask.pulse")) || k === "ol.on" || /^(tin|tout|loop)\.(perChar|order|vis)$/.test(k) || /^grp\.(tin|tout)\.order$/.test(k);
@@ -4061,9 +4239,9 @@ function refresh(keepInspector = false) {
     const ls = selItems(), on = ls.length > 0 && ls.every((x) => x.locked), lk = $('[data-c="lock"]');
     lk.disabled = !ls.length;
     lk.textContent = T(on ? "ロック解除" : "ロック");
-    const hs = selOvs(), hb = $('[data-c="hide"]');
-    hb.disabled = !hs.length;
-    hb.textContent = T(hs.length && hs.every((x) => x.hidden) ? "表示する" : "非表示");
+    const hs = selOvs(), as = selAus(), hb = $('[data-c="hide"]');
+    hb.disabled = !hs.length && !as.length;
+    hb.textContent = T((hs.length && hs.every((x) => x.hidden)) || (as.length && as.every((x) => x.mute)) ? "表示する" : "非表示");
     $('[data-c="insp"]').classList.toggle("locked", ls.some((x) => x.locked) && !(st.pathDraw && !pathLayer()));
   }
   for (const k of ["format", "bg"]) { const el = $(`[data-p="${k}"]`); if (el !== document.activeElement) el.value = P()[k] || (k === "bg" ? "black" : "mp4"); }
@@ -4541,6 +4719,13 @@ function bind() {
   $('[data-c="group"]').onclick = () => groupSelV(true);
   $('[data-c="ungroup"]').onclick = () => groupSelV(false);
   $('[data-c="zoom"]').oninput = (e) => { st.pxs = Number(e.target.value); renderTimeline(); };
+  $('[data-c="follow"]').onclick = (e) => {
+    st.follow = !st.follow;
+    e.currentTarget.classList.toggle("on", st.follow);
+    try { localStorage.setItem("cca_generator.vedit.follow", st.follow ? "1" : "0"); } catch { }
+  };
+  try { st.follow = localStorage.getItem("cca_generator.vedit.follow") !== "0"; } catch { st.follow = true; }
+  $('[data-c="follow"]').classList.toggle("on", st.follow);
   $('[data-c="snap"]').onclick = (e) => {
     st.snap = !st.snap;
     e.currentTarget.classList.toggle("on", st.snap);
@@ -4630,10 +4815,21 @@ function bind() {
     leaveField();
     if (st.playing) pause();
     seekAt(e);
-    const mv = (ev) => seekAt(ev);
-    const up = () => { window.removeEventListener("pointermove", mv); window.removeEventListener("pointerup", up); };
-    window.addEventListener("pointermove", mv);
-    window.addEventListener("pointerup", up);
+    // 左右の端までドラッグしたら、タイムラインを横スクロールする(端に近いほど速い。ポインターを止めていても続ける)
+    const box = $('[data-c="tl"]');
+    let x = e.clientX, raf = 0;
+    const auto = () => {
+      const r = box.getBoundingClientRect(), EDGE = 40;
+      const l = r.left + GUT + EDGE - x, rt = x - (r.left + box.clientWidth - EDGE);
+      const d = l > 0 ? -Math.ceil(Math.min(l, EDGE * 2) / 3) : rt > 0 ? Math.ceil(Math.min(rt, EDGE * 2) / 3) : 0;
+      const before = box.scrollLeft;
+      if (d) box.scrollLeft = before + d;
+      if (box.scrollLeft !== before) seekAt({ clientX: x });
+      raf = requestAnimationFrame(auto);
+    };
+    const mv = (ev) => { x = ev.clientX; if (!raf) raf = requestAnimationFrame(auto); seekAt(ev); };
+    const up = () => { cancelAnimationFrame(raf); for (const [n, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up]]) window.removeEventListener(n, f); };
+    for (const [n, f] of [["pointermove", mv], ["pointerup", up], ["pointercancel", up]]) window.addEventListener(n, f);
   });
   for (const [zone, el] of [["stage", $('[data-c="stage"]')], ["tl", $('[data-c="tl"]')], ["other", ui]]) {
     el.addEventListener("dragover", (e) => onDragOver(zone, e));
@@ -4645,7 +4841,7 @@ function bind() {
     window.getSelection?.()?.removeAllRanges();
     leaveField();
     if (e.target.closest(".blk")) startBlockDrag(e);
-    else { finishCrop(); st.sel = null; refresh(); }
+    else { finishCrop(); if (selAus().length > 1) st.msel = []; st.sel = null; refresh(); }
   });
   $('[data-c="stage"]').addEventListener("pointerdown", (e) => {
     if (!st.eyedrop) return;
@@ -4862,6 +5058,7 @@ async function histOpen(entry) {
   st.ovEls.clear();
   for (const el of st.auEls.values()) el.pause();
   st.auEls.clear();
+  stopNodes();
   const v = vmain();
   v.removeAttribute("src"); v.dataset.src = ""; v.load();
   st.proj = p;

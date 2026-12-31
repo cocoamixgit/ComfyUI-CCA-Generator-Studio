@@ -92,10 +92,11 @@ export async function readAudio(value, from, len) {
 }
 
 export async function peaks(value) {
-  const m = await openMedia(value), rate = 50, info = await probe(value), N = Math.ceil(info.duration * rate) + 1;
+  const m = await openMedia(value), rate = 200, info = await probe(value), N = Math.ceil(info.duration * rate) + 1;
   const peak = new Array(N).fill(0), sq = new Float64Array(N), cnt = new Uint32Array(N);
   const put = (buf, t0) => {
-    const d = buf.getChannelData(0), sr = buf.sampleRate;
+    const sr = buf.sampleRate, d = buf.getChannelData(0).slice();
+    for (let c = 1; c < buf.numberOfChannels; c++) buf.getChannelData(c).forEach((x, i) => { if (Math.abs(x) > Math.abs(d[i])) d[i] = x; });
     for (let i = 0; i < d.length; i++) { const k = Math.floor((t0 + i / sr) * rate); if (k < 0 || k >= N) continue; const v = Math.abs(d[i]); if (v > peak[k]) peak[k] = v; sq[k] += v * v; cnt[k]++; }
   };
   if (m.canAudio) { const L = await loadLib(); for await (const { buffer, timestamp } of new L.AudioBufferSink(m.audio).buffers()) put(buffer, timestamp); }

@@ -134,6 +134,10 @@ function css() {
 #cca-imged textarea{background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:4px 6px;font:inherit;font-size:13px;width:100%;box-sizing:border-box;min-height:56px;resize:vertical}
 #cca-imged input[type=color]{width:100%;height:28px;padding:0;border:1px solid #3a4250;border-radius:6px;background:#0e1115}
 #cca-imged .tbox,#cca-imged .obox{position:absolute;display:none;cursor:move;z-index:3}
+#cca-imged .stage.spc :is(.obox,.tbox,.cbox,.lcbox),#cca-imged .stage.spc :is(.obox,.tbox,.cbox,.lcbox) *{cursor:grab!important}
+#cca-imged .ctxm{position:fixed;z-index:20;display:flex;flex-direction:column;min-width:160px;padding:4px;background:var(--card,#161a20);color:var(--text,#e8ecf2);border:1px solid var(--border,#303744);border-radius:6px;box-shadow:0 8px 24px #000a}
+#cca-imged .ctxm button{background:none;color:inherit;border:0;border-radius:4px;padding:6px 14px;text-align:left;cursor:pointer}
+#cca-imged .ctxm button:hover{background:#3db4a6;color:#fff}
 #cca-imged .cbox{position:absolute;display:none;cursor:move;z-index:4;box-shadow:0 0 0 9999px rgba(0,0,0,.5)}
 #cca-imged .cbox .bb{border-color:#ffd24d}
 #cca-imged .cbox .bb-h{border-color:#ffd24d}
@@ -1023,6 +1027,7 @@ function refreshTool() {
     msell: "ドラッグで円形に範囲を選びます(Shift で正円)。下のボタンで、切り抜いて移動・コピー・削除・モザイク・塗りつぶしができます。Ctrl+C でコピー、Ctrl+X で切り取り(Ctrl+V で同じ位置に貼り付け)、Delete で内側を削除、Esc で選ぶのをやめます。 Shift を押しながらドラッグすると、ほかの場所にも範囲を足せます(足すときの正方形・正円は、ドラッグを始めてから Shift を押し直します)。",
   }[st.tool];
   const cv = $(".stage > canvas");
+  cv.parentElement.classList.toggle("spc", !!(st.tool === "pan" || st.space));
   cv.style.cursor = st.tool === "pan" ? "grab" : st.tool === "select" ? "default" : st.tool === "shape" || st.tool === "clonesrc" || SEL_TOOLS.includes(st.tool) ? "crosshair" : st.tool === "wand" ? "crosshair" : st.tool === "text" ? "text" : "none";
   const ba = st.tool === "erase" || st.tool === "restore" || st.tool === "mosaic" || st.tool === "paint";
   $('[data-rg="balpha"]').classList.toggle("off", !ba);
@@ -2519,7 +2524,7 @@ function copyObjects(cut = false) {
 function pasteObjects() {
   const c = clipboard.get();
   if (c?.type !== "imgobjs" || !objClip?.length) return pasteText();
-  if (!st.layers.length || st.busy) return false;
+  if (!(st.W > 0 && st.H > 0) || st.busy) return false;
   endBg();
   pushUndo(true);
   const gmap = new Map();
@@ -3740,7 +3745,7 @@ function copyText(cut = false) {
 function pasteText() {
   const c = clipboard.get();
   const src = c?.text || (c?.type === "ov" && c.ov?.kind === "text" ? pickText(c.ov) : null);
-  if (!src || !st.layers.length || st.busy) return false;
+  if (!src || !(st.W > 0 && st.H > 0) || st.busy) return false;
   endBg();
   pushUndo(true);
   const t = c.from === "img" && c.full ? { ...JSON.parse(JSON.stringify(c.full)), id: tuid++, kind: "text" } : { ...newText(), ...src, id: tuid++, kind: "text" };
@@ -5258,8 +5263,27 @@ function bind() {
     stage.addEventListener("pointerup", up, true);
     stage.addEventListener("pointercancel", up, true);
   }
-  cv.addEventListener("wheel", (e) => {
-    if (!st.layers.length) return;
+  const onFrame = (e) => !!e.target.closest(".obox, .tbox, .cbox, .lcbox");
+  cv.parentElement.addEventListener("contextmenu", (e) => { if (onFrame(e)) e.preventDefault(); });
+  cv.parentElement.addEventListener("pointerdown", (e) => {
+    if (!onFrame(e) || !e.isPrimary || !(e.button === 2 || e.button === 1 || panning())) return;
+    e.preventDefault();
+    e.stopPropagation();
+    if (document.activeElement && ui.contains(document.activeElement) && document.activeElement !== ui) document.activeElement.blur();
+    ui.focus({ preventScroll: true });
+    if (!st.layers.length || st.busy) return;
+    if (st.tedit != null) endTextEdit();
+    cv.setPointerCapture(e.pointerId);
+    st.drag = { mode: "pan", last: pos(e) };
+    cv.style.cursor = "grabbing";
+  }, true);
+  cv.parentElement.addEventListener("pointermove", (e) => {
+    if (!onFrame(e) || st.drag) return;
+    st.mouse = pos(e);
+    updZoomv();
+  });
+  cv.parentElement.addEventListener("wheel", (e) => {
+    if (!st.layers.length || !e.target.closest("canvas, .obox, .tbox, .cbox, .lcbox")) return;
     e.preventDefault();
     const p = pos(e);
     const before = toDoc(p.x, p.y);
@@ -5269,7 +5293,8 @@ function bind() {
     st.view.py += p.y - (before.y * st.view.k + st.view.oy);
     draw();
   }, { passive: false });
-  cv.addEventListener("dblclick", (e) => {
+  cv.parentElement.addEventListener("dblclick", (e) => {
+    if (!e.target.closest("canvas, .obox, .cbox, .lcbox")) return;
     const p = pos(e), t = ["text", "select"].includes(st.tool) ? textAt(p.x, p.y) : null;
     if (t) { beginTextEdit(t, textIndexAt(t, p.x, p.y)); return; }
     st.view.z = 1; st.view.px = 0; st.view.py = 0; draw();
@@ -5282,22 +5307,23 @@ function bind() {
     const fs = [...(e.dataTransfer?.files || [])].filter((x) => /^image\//.test(x.type) || isPdf(x));
     (async () => { for (const f of fs) await placeFile(f); })();
   });
+  const typing = (t) => isTextField(t) || (t?.tagName === "INPUT" && t.type === "number");
   window.addEventListener("copy", (e) => {
-    if (!ui?.classList.contains("open") || !st.clipMark || isField(e.target)) return;
+    if (!ui?.classList.contains("open") || !st.clipMark || typing(e.target)) return;
     e.clipboardData.setData("text/plain", st.clipMark);
     const one = objClip?.length === 1 && objClip[0].kind === "image" ? objClip[0] : null;
     if (one) { try { e.clipboardData.setData("text/html", `<img src="${layerPixels(one).toDataURL("image/png")}" alt="">`); } catch { } }
     e.preventDefault();
     st.clipMark = st.clipMark.replace(/:pending$/, "");
   }, true);
-  window.addEventListener("cut", (e) => { if (ui?.classList.contains("open") && st.clipMark && !isField(e.target)) { e.clipboardData.setData("text/plain", st.clipMark); e.preventDefault(); } }, true);
+  window.addEventListener("cut", (e) => { if (ui?.classList.contains("open") && st.clipMark && !typing(e.target)) { e.clipboardData.setData("text/plain", st.clipMark); e.preventDefault(); } }, true);
   window.addEventListener("paste", (e) => {
     if (!ui?.classList.contains("open")) return;
     const txt = e.clipboardData?.getData("text/plain") || "";
-    if (/^cca-(imgedit|vedit):/.test(txt) && !isField(e.target)) { if (pasteObjects()) { e.preventDefault(); e.stopPropagation(); } return; }
+    if (/^cca-(imgedit|vedit):/.test(txt) && !isTextField(e.target)) { if (pasteObjects()) { e.preventDefault(); e.stopPropagation(); } return; }
     const f = [...(e.clipboardData?.files || [])].find((x) => /^image\//.test(x.type));
     if (!f) {
-      if (isField(e.target)) return;
+      if (typing(e.target)) return;
       if (txt.trim() && pasteTextLayer(txt.replace(/\r\n?/g, "\n"))) { e.preventDefault(); e.stopPropagation(); return; }
       if (pasteObjects()) { e.preventDefault(); e.stopPropagation(); }
       return;
@@ -5306,7 +5332,74 @@ function bind() {
     e.stopPropagation();
     placeFile(f);
   }, true);
+  let ctxMenu = null, rdown = null;
+  const closeMenu = () => { ctxMenu?.remove(); ctxMenu = null; };
+  const history = (redoIt) => {
+    if (st.tedit != null) endTextEdit();
+    if (SEL_TOOLS.includes(st.tool) && pathUndoRedo(redoIt)) return;
+    if (redoIt) redo(); else undo();
+  };
+  const menuPaste = async () => {
+    let items;
+    try { items = await navigator.clipboard.read(); }
+    catch { if (!pasteObjects()) ctx.notify(T("クリップボードを読めませんでした。Ctrl+V で貼り付けてください"), "info"); return; }
+    let txt = "", img = null;
+    for (const it of items) {
+      if (it.types.includes("text/plain")) txt = await (await it.getType("text/plain")).text();
+      const type = it.types.find((t) => t.startsWith("image/"));
+      if (type && !img) img = new File([await it.getType(type)], "paste.png", { type });
+    }
+    if (/^cca-(imgedit|vedit):/.test(txt)) pasteObjects();
+    else if (img) await placeFile(img);
+    else if (!(txt.trim() && pasteTextLayer(txt.replace(/\r\n?/g, "\n")))) pasteObjects();
+  };
+  const MENU = [
+    ["戻す", () => history(false)],
+    ["やり直す", () => history(true)],
+    ["コピー", () => { if (selCopy(false) || copyObjects()) { clipMark(); document.execCommand("copy"); } }],
+    ["カット", () => { if (selCopy(true) || copyObjects(true)) { clipMark(); document.execCommand("copy"); } }],
+    ["ペースト", menuPaste],
+    ["選択解除", () => { if (st.path || st.extra?.length) { pathSnap(); st.path = null; st.extra = []; } selectLayer(null); refresh(); draw(); }],
+    ["削除", () => {
+      if (SEL_TOOLS.includes(st.tool) && st.path?.closed && st.path.pts.length >= 3) pathErase(true);
+      else if (isMulti()) deleteSel();
+      else if (selText()) textAction("del");
+      else if (selObj()) layerOp("del");
+    }],
+    ["すべて選択", () => { if (!st.layers.length) return; st.tool = "select"; selectLayer(st.layers.at(-1)); st.msel = st.layers.filter((l) => !l.hidden).map((l) => l.id); refreshTool(); refresh(); }],
+    ["レイヤー追加", () => $('[data-c="newlayer"]').click()],
+  ];
+  const NO_SEL = ["戻す", "やり直す", "ペースト", "すべて選択", "レイヤー追加"];
+  const openMenu = (x, y) => {
+    closeMenu();
+    ctxMenu = document.createElement("div");
+    ctxMenu.className = "ctxm";
+    const selected = selList().length > 0 || (SEL_TOOLS.includes(st.tool) && !!st.path?.closed && st.path.pts.length >= 3);
+    for (const [label, run] of MENU) {
+      if (!selected && !NO_SEL.includes(label)) continue;
+      const b = document.createElement("button");
+      b.type = "button";
+      b.textContent = T(label);
+      b.onclick = () => { closeMenu(); if (!st.busy) run(); ui.focus({ preventScroll: true }); };
+      ctxMenu.append(b);
+    }
+    ui.append(ctxMenu);
+    ctxMenu.style.left = `${Math.max(0, Math.min(x, window.innerWidth - ctxMenu.offsetWidth))}px`;
+    ctxMenu.style.top = `${Math.max(0, Math.min(y, window.innerHeight - ctxMenu.offsetHeight))}px`;
+  };
+  const onStage = (e) => !!e.target.closest("canvas, .obox, .tbox, .cbox, .lcbox, .empty");
+  cv.parentElement.addEventListener("contextmenu", (e) => { if (st.W > 0 && onStage(e)) e.preventDefault(); });
+  cv.parentElement.addEventListener("pointerdown", (e) => { rdown = e.button === 2 && onStage(e) ? { x: e.clientX, y: e.clientY, moved: false } : null; }, true);
+  cv.parentElement.addEventListener("pointermove", (e) => { if (rdown && Math.hypot(e.clientX - rdown.x, e.clientY - rdown.y) > 5) rdown.moved = true; }, true);
+  cv.parentElement.addEventListener("pointerup", (e) => {
+    const r = rdown;
+    rdown = null;
+    if (r && !r.moved && e.button === 2 && st.W > 0 && !st.busy) openMenu(e.clientX, e.clientY);
+  }, true);
+  window.addEventListener("pointerdown", (e) => { if (ctxMenu && !ctxMenu.contains(e.target)) closeMenu(); }, true);
+  window.addEventListener("wheel", closeMenu, true);
   window.addEventListener("keydown", (e) => {
+    if (ctxMenu) { closeMenu(); if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); return; } }
     if (!ui?.classList.contains("open") || document.querySelector(".cca-askclose") || pdfKey(e) || watermarkKey(e) || historyKey(e)) return;
     if (selectKey(e)) return;
     e.stopPropagation();
@@ -5332,7 +5425,7 @@ function bind() {
     }
     if (st.crop && !inField && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); endCrop(e.key === "Enter"); return; }
     if (st.lcrop && !inField && (e.key === "Enter" || e.key === "Escape")) { e.preventDefault(); endLayerCrop(e.key === "Enter"); return; }
-    if (inField && e.key !== "Escape") return;
+    if (inField && e.key !== "Escape" && !(mod && (k === "c" || k === "x") && !typing(t))) return;
     if (!mod && !e.altKey && st.tedit == null && (k === "b" || k === "e")) {
       e.preventDefault();
       st.tool = "paint"; setPaintMode(k === "e" ? "erase" : "paint"); refreshTool(); draw();

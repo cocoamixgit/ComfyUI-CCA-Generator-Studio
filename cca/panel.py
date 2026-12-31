@@ -1160,6 +1160,36 @@ def detail_plan(model_type, task, image, auto_image_size=False, size_mode=SIZE_M
     return box, fit_size(model_type, cw * s, ch * s)
 
 
+def _spread(d, w):
+    """重み w のある所の値 d(1, C, H, W)を、まわりへなめらかに広げる(縮小しながら平均して、戻しながら埋める)。"""
+    levels = [(d * w, w)]
+    while max(levels[-1][1].shape[-2:]) > 1:
+        a, b = levels[-1]
+        levels.append(tuple(torch.nn.functional.avg_pool2d(t, 2, ceil_mode=True) for t in (a, b)))
+    a, b = levels[-1]
+    v = a / b.clamp(min=1e-8)
+    for a, b in reversed(levels[:-1]):
+        v = torch.nn.functional.interpolate(v, size=a.shape[-2:], mode="bilinear", align_corners=False)
+        t = (b * 4).clamp(0, 1)
+        v = a / b.clamp(min=1e-8) * t + v * (1 - t)
+    return v
+
+
+def _match_edge(patch, org, hard):
+    """塗った所の内側の縁で元の画像との色の差を測り、塗った所全体からその差を引く。
+    縁で大きく違う画素(描き変えた物)は、差の計算に使わない。"""
+    pool = torch.nn.functional.max_pool2d
+    m = hard[None, None]
+    bw = max(4, round(max(hard.shape) * 0.05))
+    band = m * pool(1 - m, 2 * bw + 1, stride=1, padding=bw)
+    diff = (org - patch).movedim(-1, 1)
+    w = band * (diff.abs().amax(dim=1, keepdim=True) < 0.12).to(diff.dtype)
+    if float(w.sum()) < 16:
+        return patch
+    gate = torch.nn.functional.avg_pool2d(m, 5, stride=1, padding=2, count_include_pad=False)
+    return (patch + (_spread(diff, w) * gate).movedim(1, -1)).clamp(0, 1)
+
+
 def _paste_detail(out, p, k):
     """詳細生成の結果を、元の画像の切り抜いた場所へ戻す。k は Hires. fix の拡大率。"""
     full = p["img"][:1, :, :, :3]
@@ -1177,12 +1207,10 @@ def _paste_detail(out, p, k):
     a = m.clamp(0, 1)[0, 0, y0:y1, x0:x1].unsqueeze(0).unsqueeze(-1)
     patch = _resize(out[:, :, :, :3], x1 - x0, y1 - y0).clamp(0, 1)
     org = base[:, y0:y1, x0:x1, :]
-    keep = a[0, :, :, 0] <= 1e-6  # 塗っていない周りの画素を基準に、色のずれを直す
+    hard = (_resize_mask(p["mask"][:1], w, h)[0, y0:y1, x0:x1] > 0.5).to(out.device, out.dtype)
     res = base.expand(out.shape[0], -1, -1, -1).clone()
     for i in range(out.shape[0]):
-        fixed = patch[i:i + 1]
-        if int(keep.sum()) >= 64:  # 明暗の強さは変えず、色のずれ(平均の差)だけを戻す
-            fixed = (fixed + (org[0][keep] - fixed[0][keep]).mean(dim=0)).clamp(0, 1)
+        fixed = _match_edge(patch[i:i + 1], org, hard)
         res[i:i + 1, y0:y1, x0:x1, :] = fixed * a + org * (1 - a)
     return res
 

@@ -3194,6 +3194,13 @@
   "次第に早く": "Speeding up",
   "次第に遅く": "Slowing down",
   "1 回の動きの中で、速さがどう変わるか": "How the speed changes within one cycle of the motion",
-  "始めから終わりまでに、速さがどう変わるか": "How the speed changes from start to end"
+  "始めから終わりまでに、速さがどう変わるか": "How the speed changes from start to end",
+  "戻す": "Undo",
+  "カット": "Cut",
+  "ペースト": "Paste",
+  "選択解除": "Deselect",
+  "すべて選択": "Select all",
+  "レイヤー追加": "Add layer",
+  "クリップボードを読めませんでした。Ctrl+V で貼り付けてください": "Could not read the clipboard. Paste with Ctrl+V."
  }
 }

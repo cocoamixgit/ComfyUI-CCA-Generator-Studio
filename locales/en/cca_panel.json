@@ -10759,6 +10759,11 @@
     "既存リグを再編集": "Edit Existing Rig",
     "変更を確定": "Apply Changes",
     "既存ボーンの変更を適用しました": "Changes to the existing bones have been applied.",
-    "既存リグの hips・neck・head を確認できません": "Could not find the hips, neck, and head bones in the existing rig."
+    "既存リグの hips・neck・head を確認できません": "Could not find the hips, neck, and head bones in the existing rig.",
+    "カット": "Cut",
+    "ペースト": "Paste",
+    "選択解除": "Deselect",
+    "レイヤー追加": "Add layer",
+    "クリップボードを読めませんでした。Ctrl+V で貼り付けてください": "Could not read the clipboard. Paste with Ctrl+V."
   }
 }

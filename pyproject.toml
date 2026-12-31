@@ -1,7 +1,7 @@
 [project]
 name = "cca-generator-ui"
-version = "2.1"
-description = "A ComfyUI interface for image and video generation and editing with SD1.5, Krea 2, MOSS, LTX-2.5, SenseNova-U1.6, SVG, 3D, LLM, and more."
+version = "2.1.0"
+description = "A ComfyUI interface for image and video generation and editing with SD1.5, Krea 2, MOSS, LTX-2.5, SenseNova-U1.6, SVG, 3D, IrodoriTTS, LLM, and more."
 requires-python = ">=3.10"
 license = {text = "GPL-3.0"}
 dependencies = []

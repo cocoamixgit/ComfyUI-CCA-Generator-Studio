@@ -488,11 +488,13 @@ class CCAGenAdv:
                 H, W = x.shape[-2], x.shape[-1]
                 early = early_phase(t, to) if t is not None else True
                 areas = (to or {}).get("cca_area_refs")
+                ipa = (to or {}).get("cca_area_ipa") or set()  # Illustrious・SDXL: 参照画像を持つ枠の番号
                 main = out  # メインのプロンプトで画像全体を見た結果
                 floor = main  # 適用率を下げたときに近づく結果。参照画像を持つ枠の中は、参照画像の効き目の分を足して残す
                 for j, r in enumerate((r for r in regions if r)):
                     # 参照画像を持つ枠は、その枠の範囲だけを見て描く(参照画像が枠の外へ出ないように)
-                    near = early or (areas is not None and r["index"] in areas["boxes"] and not overlap)
+                    near = early or (((areas is not None and r["index"] in areas["boxes"]) or r["index"] in ipa) and not overlap)
+                    near = near and not (ipa and cc.get("control") is not None)  # ポーズの ControlNet は画像全体の大きさなので、切り出さない
                     y0, y1, x0, x1 = _crop_box(_rot_bbox(place(r, x, to), (r.get("shape") or {}).get("rot", 0), H, W), H, W, margin=margin) if near else (0, H, 0, W)
                     xc = x[..., y0:y1, x0:x1]
                     if aug and r.get("nu"):
@@ -516,7 +518,10 @@ class CCAGenAdv:
                             sw = area_latents(base, xc, sw, mine)
                         rc = {k: (v[..., y0:y1, x0:x1] if torch.is_tensor(v) and v.dim() >= 4 and v.shape[-2:] == (H, W) else v)
                               for k, v in sw.items()}
-                        return run(with_neg(rc, cu, n, xc) if use_tok else rc, xc, area_options(to, areas, None if noref else r["index"]))
+                        opts = area_options(to, areas, None if noref else r["index"])
+                        if ipa:
+                            opts = {**to, "cca_area": None if noref else r["index"], "cca_area_crop": xc.shape[-2:] != (H, W)}
+                        return run(with_neg(rc, cu, n, xc) if use_tok else rc, xc, opts)
                     def region_out(enc, key, neg_enc, neg_key, noref=False):
                         got = region_run(enc, key, noref)
                         if tur and neg_enc:
@@ -541,7 +546,7 @@ class CCAGenAdv:
                     out = paste(out, out_c)
                     if 0 < area_rate < 1:
                         # 適用率は枠の文章の効き目だけに掛ける。参照画像の効き目(参照あり - 参照なし)は、そのまま残す
-                        if (areas is not None and r["index"] in areas["boxes"]) or (own is not None and r["index"] in (to or {}).get("cca_area_noref", {})):
+                        if r["index"] in ipa or (areas is not None and r["index"] in areas["boxes"]) or (own is not None and r["index"] in (to or {}).get("cca_area_noref", {})):
                             bare = region_out(r["pos"], "p", r.get("pc"), "pr", True)
                             floor = paste(floor, main[..., y0:y1, x0:x1] + out_c - bare)
                         else:

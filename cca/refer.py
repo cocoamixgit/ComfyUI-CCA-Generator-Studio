@@ -472,7 +472,9 @@ def build_config(inputs, model_type, task, exists=None):
         return None
     k = kind_of(model_type)
     boxes = _boxes(inputs, refs)
-    if k not in ("ipa",) and boxes:
+    from .regional import adv_supported
+    by_region = k == "ipa" and adv_supported(model_type, task)  # Illustrious・SDXL: 枠の参照画像は、その枠を描くときだけ使う
+    if (k != "ipa" or by_region) and boxes:
         if not inputs.get("regional_enable"):
             raise ValueError(tr("このモデルで参照画像を枠だけに使うには、範囲別指定をオンにしてください。"))
         written = [i for i, b in enumerate(boxes) if b["desc"]]
@@ -484,7 +486,7 @@ def build_config(inputs, model_type, task, exists=None):
            "weight_type": inputs.get("refer_weight_type") or "おすすめ", "combine": inputs.get("refer_combine") or "おすすめ",
            "scaling": inputs.get("refer_scaling") or "V only", "correction": inputs.get("refer_correction") or "apg",
            "ref_size": max(0.25, _num(inputs, "refer_ref_size", 1.0, 4.0)), "guide": _num(inputs, "refer_guide", MOSS_GUIDE, 5.0)}
-    return {"opt": opt, "common": bool(inputs.get("regional_common", False)), "boxes": boxes, "kind": k, "refs": refs, "pose": pose, "strength": strength, "base": str(model_type), "cfg": _num(inputs, "cfg", 4.0, 100.0),
+    return {"opt": opt, "common": bool(inputs.get("regional_common", False)), "boxes": boxes, "by_region": by_region, "kind": k, "refs": refs, "pose": pose, "strength": strength, "base": str(model_type), "cfg": _num(inputs, "cfg", 4.0, 100.0),
             "size": [int(inputs.get("width") or 1024), int(inputs.get("height") or 1024)], "clip": k == "krea2" or k == "ipa", "file": _want(inputs.get("refer_file"), model_type), "pose_file": _want(inputs.get("refer_pose_file"), model_type), "text": str(inputs.get("positive") or ""), "neg": str(inputs.get("negative") or "")}
 
 
@@ -1293,6 +1295,31 @@ def _place_only(model, clip, words):
     return model, new
 
 
+class _InArea:
+    """枠の参照画像を、その枠を描く回だけ効かせる(全体を描く回と、ほかの枠を描く回には効かせない)"""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    def __getattr__(self, k):
+        return getattr(self.__dict__["inner"], k)
+
+    def to(self, *a, **k):
+        got = self.inner.to(*a, **k) if hasattr(self.inner, "to") else self.inner
+        return self if got is self.inner else _InArea(got)
+
+    def __call__(self, q, k, v, o):
+        for kw in [*self.inner.kwargs, *(x for d in getattr(self.inner, "multigpu_kwargs", {}).values() for x in d)]:
+            if "cca_area" in kw:
+                if o.get("cca_area") != kw["cca_area"]:
+                    kw["mask"] = torch.zeros(1, 32, 32).to(q.device, q.dtype)
+                elif o.get("cca_area_crop"):  # 枠の範囲だけを切り出して描くときは、切り出した全体に効かせる
+                    kw["mask"] = torch.ones(1, 32, 32).to(q.device, q.dtype)
+                else:
+                    kw["mask"] = kw["cca_mask"].to(q.device, q.dtype)
+        return self.inner(q, k, v, o)
+
+
 def _area_mask(c, area):
     if not area:
         return None
@@ -1318,6 +1345,7 @@ def _ipa(model, clip, vae, refs, strength, c):
     only = only and not any(r["area"] for r in refs)
     if only:
         strength = 0.6 + 0.85 * strength
+    in_areas = set()
     # 同じ使い方の画像は、特徴を 1 つにまとめる。使い方が違う画像は、順に重ねる
     for style, area in [(s, a) for s in (False, True) for a in sorted({r["area"] for r in refs})]:
         px = [_fit(r["px"], 768, 768, 0.0) for r in refs if (r["use"] == "style") == style and r["area"] == area]
@@ -1326,7 +1354,18 @@ def _ipa(model, clip, vae, refs, strength, c):
             model = _call("IPAdapterAdvanced", model=model, ipadapter=ip, image=torch.cat(px), clip_vision=eye, weight=max(r.get("strength", strength) for r in refs if r["area"] == area) if area else strength, weight_type=o.get("weight_type") if o.get("weight_type") not in (None, "おすすめ") else "style transfer" if style else "linear",
                           combine_embeds=o.get("combine") if o.get("combine") not in (None, "おすすめ") else "concat" if len(px) == 1 else "average",
                           start_at=o.get("start", 0.25), end_at=o.get("end", 1.0), embeds_scaling=o.get("scaling", "V only"), **({} if mask is None else {"attn_mask": mask}))[0]
-    if any(r["area"] for r in refs):
+            if area and c.get("by_region"):
+                index = sum(1 for b in c["boxes"][:area - 1] if b["desc"])  # 範囲別指定の処理での枠の番号
+                for p in model.model_options["transformer_options"]["patches_replace"]["attn2"].values():
+                    for kw in [p.kwargs[-1], *(d[-1] for d in getattr(p, "multigpu_kwargs", {}).values())]:
+                        kw.update(cca_area=index, cca_mask=mask)
+                in_areas.add(index)
+    if in_areas:
+        model = model.clone()
+        to = model.model_options["transformer_options"] = dict(model.model_options["transformer_options"])
+        to["patches_replace"] = {**to["patches_replace"], "attn2": {k: _InArea(v) for k, v in to["patches_replace"]["attn2"].items()}}
+        to["cca_area_ipa"] = in_areas
+    elif any(r["area"] for r in refs):
         model = model.clone()
         model.model_options["transformer_options"] = {**model.model_options["transformer_options"], "cca_no_crop": True}
     return _place_only(model, clip, words) if only else (model, clip)

@@ -16,7 +16,7 @@ METHOD_VALUE = "Value に負の重みを掛ける(UNet 系だけ)"
 METHOD_DIFF = "予測の差を引く"
 FEATHER_DEFAULT, MARGIN_DEFAULT = 3.0, 8
 NEGW_PRESET_KEYS = ("negw_method", "negw_strength", "negw_turbo_gain")
-REGIONAL_PRESET_KEYS = ("regional_common", "regional_switch", "regional_feather", "regional_margin")
+REGIONAL_PRESET_KEYS = ("regional_common", "regional_switch", "regional_feather", "regional_margin", "regional_rate", "regional_main_first")
 PRESET_KEYS = {"negw": NEGW_PRESET_KEYS, "regional": REGIONAL_PRESET_KEYS}
 NEGW_META_KEYS = ("negw_enable",) + NEGW_PRESET_KEYS
 REGIONAL_META_KEYS = ("regional_enable", "layout_native") + REGIONAL_PRESET_KEYS
@@ -33,8 +33,9 @@ def adv_presets():
     from .specs import TYPE_INFO
     return {mt: {"negw": {"negw_method": METHOD_VALUE if is_unet(mt) else METHOD_DIFF, "negw_strength": 1.0,
                           "negw_turbo_gain": TURBO_GAIN},
-                 "regional": {"regional_common": False, "regional_switch": 100,
-                              "regional_feather": FEATHER_DEFAULT, "regional_margin": MARGIN_DEFAULT}}
+                 "regional": {"regional_common": False, "regional_switch": 0,
+                              "regional_feather": FEATHER_DEFAULT, "regional_margin": MARGIN_DEFAULT,
+                               "regional_rate": 100, "regional_main_first": 0}}
             for mt in TYPE_INFO if adv_supported(mt, "T2I")}
 
 
@@ -111,10 +112,12 @@ def _build_config(inputs, model_type, task, positive, negative, boxes=""):
                 "shapes": [{"shape": b["shape"], "fx": b["fx"], "fy": b["fy"], "rot": b.get("rot", 0)} for b in boxes_obj],
                 "prompts": [b["desc"] for b in boxes_obj],
                 "negatives": [],
-                "switch": max(0.0, min(100.0, float(inputs.get("regional_switch", 100) or 0))) / 100.0,
+                "switch": max(0.0, min(100.0, float(inputs.get("regional_switch", 0) or 0))) / 100.0,
                 "feather": max(0.5, _f(inputs.get("regional_feather"), FEATHER_DEFAULT)),
                 "margin": max(0, int(_f(inputs.get("regional_margin"), MARGIN_DEFAULT))),
                 "common": bool(inputs.get("regional_common", False)),
+                "rate": max(0.0, min(100.0, _f(inputs.get("regional_rate"), 100))) / 100.0,
+                "main_first": max(0.0, min(100.0, _f(inputs.get("regional_main_first"), 0))) / 100.0,
                 "pos": pos, "neg": str(negative or ""),
             }
     return (json.dumps(cfg) if cfg else None), pos, boxes
@@ -211,10 +214,10 @@ def _make_mask(rect, x, like, shape=None, feather=3.0):
 
 
 def build_config(inputs, model_type, task, positive, negative, boxes=""):
+    from .layout import boxes_used
+    if not boxes_used(dict(inputs, model_type=model_type, task=task)):
+        boxes = ""  # 使わない枠は、枠の中のマイナス指定も含めて生成に入れない
     cfg, pos, bx = _build_config(inputs, model_type, task, positive, negative, boxes)
-    from .specs import layout_kind
-    if layout_kind(model_type, task) in ("moss", "flux3") and not (inputs.get("regional_enable") or inputs.get("layout_native")):
-        bx = ""
     return cfg, pos, bx
 
 
@@ -261,6 +264,30 @@ def _text_conds(base, x, enc):
 
 def _take(t, like, n):
     return t.to(device=like.device, dtype=like.dtype).expand(n, *t.shape[1:])
+
+
+def area_options(to, areas, index):
+    # 枠ごとの参照画像(Anima): その枠を描くときだけ、その枠の参照画像に差し替える
+    if areas is None:
+        return None
+    from ..third_party.anima_ref import NO_REF_KEY, OPTIONS_REF_KEY
+    refs = areas["boxes"].get(index, areas["whole"])
+    return {**to, OPTIONS_REF_KEY: refs, NO_REF_KEY: bool(to.get(NO_REF_KEY)) or not refs}
+
+
+def area_latents(base, x, cc, enc):
+    # その枠の参照画像の潜在画像に差し替える(参照の無い枠は、参照画像なしにする)
+    out = {k: v for k, v in cc.items() if k not in ("ref_latents", "ref_latents_method")}
+    if enc:
+        params = dict(enc[1], cross_attn=enc[0], device=x.device, noise=x, prompt_type="positive")
+        params.setdefault("width", x.shape[-1] * 8)
+        params.setdefault("height", x.shape[-2] * 8)
+        got = base.extra_conds(**params)
+        for k in ("ref_latents", "ref_latents_method"):
+            if k in got:
+                v = getattr(got[k], "cond", got[k])
+                out[k] = [t.to(x.device, x.dtype) for t in v] if isinstance(v, list) else v
+    return out
 
 
 class CCAGenAdv:
@@ -322,10 +349,13 @@ class CCAGenAdv:
                 ntext = ", ".join(s for s in (reg["neg"], nseg) if s) if nseg else None
                 sub_neg = bool(neg) and not unet
                 regions.append({"rect": rect, "shape": (reg.get("shapes") or [None] * (i + 1))[i],
-                                "pos": _encode(clip, text),
+                                "pos": _encode(clip, text), "index": i,
                                 "neg": _encode(clip, ntext) if ntext else None,
                                 "nu": _encode(clip, ", ".join(t for t in (reg["neg"], nseg, neg["text"]) if t)) if sub_neg else None,
                                 "pc": _encode(clip, ", ".join(t for t in (text, neg["text"]) if t)) if sub_neg else None})
+        rects = [r["rect"] for r in regions if r]
+        overlap = any(a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3] for i, a in enumerate(rects) for b in rects[i + 1:])
+        area_rate = float((reg or {}).get("rate", 1.0))
         cache = {}
         pct_cfg = (reg or {}).get("switch", 1.0)
         try:
@@ -337,6 +367,8 @@ class CCAGenAdv:
         pct_cfg = max(0.0, min(1.0, pct_cfg))
 
         def early_phase(t, to):
+            if (to or {}).get("cca_no_crop"):
+                return False
             if pct_cfg >= 1.0:
                 return True
             if pct_cfg <= 0.0:
@@ -364,6 +396,24 @@ class CCAGenAdv:
                 if thr is None:
                     return True
             return ts >= thr * (1.0 - 1e-4) - 1e-6
+
+        main_first = float((reg or {}).get("main_first", 0.0))
+
+        def main_only(t, to):
+            # メインのプロンプトの適用率: 手順の最初のこの割合は、画像全体をメインのプロンプトだけで描いて構図を決める
+            if main_first <= 0.0 or t is None:
+                return False
+            if main_first >= 1.0:
+                return True
+            sig = (to or {}).get("sample_sigmas")
+            if sig is not None and len(sig) > 1:
+                idx = int(round(main_first * (len(sig) - 1))) - 1
+                if idx < 0:
+                    return False
+                thr = float(sig[idx])
+            else:
+                thr = float(base.model_sampling.percent_to_sigma(main_first))
+            return float(t.flatten()[0]) >= thr * (1.0 - 1e-4) - 1e-6
 
         def conds(x, key, enc):
             if key not in cache:
@@ -411,33 +461,70 @@ class CCAGenAdv:
             else:
                 out = run(with_neg(cc, cu, n, x) if use_tok else cc)
             base_out = out.clone() if (any(regions) and state["mode"] == "sub") else out
-            if any(regions) and x.dim() >= 4:
+            if any(regions) and x.dim() >= 4 and not main_only(t, to):
                 H, W = x.shape[-2], x.shape[-1]
                 early = early_phase(t, to) if t is not None else True
+                areas = (to or {}).get("cca_area_refs")
+                main = out  # メインのプロンプトで画像全体を見た結果
+                floor = main  # 適用率を下げたときに近づく結果。参照画像を持つ枠の中は、参照画像の効き目の分を足して残す
                 for j, r in enumerate((r for r in regions if r)):
-                    y0, y1, x0, x1 = _crop_box(_rot_bbox(place(r, x, to), (r.get("shape") or {}).get("rot", 0), H, W), H, W, margin=margin) if early else (0, H, 0, W)
+                    # 参照画像を持つ枠は、その枠の範囲だけを見て描く(参照画像が枠の外へ出ないように)
+                    near = early or (areas is not None and r["index"] in areas["boxes"] and not overlap)
+                    y0, y1, x0, x1 = _crop_box(_rot_bbox(place(r, x, to), (r.get("shape") or {}).get("rot", 0), H, W), H, W, margin=margin) if near else (0, H, 0, W)
                     xc = x[..., y0:y1, x0:x1]
                     if aug and r.get("nu"):
-                        negsrc = conds(xc, ("na", j, early), r["nu"])
+                        negsrc = conds(xc, ("na", j, near), r["nu"])
                     else:
-                        negsrc = conds(xc, ("n", j, early), r["neg"]) if r["neg"] else None
+                        negsrc = conds(xc, ("n", j, near), r["neg"]) if r["neg"] else None
 
-                    def region_run(enc, key):
-                        sw = swap(cc, cu, n, conds(xc, (key, j, early), enc), negsrc)
+                    own = (to or {}).get("cca_area_conds")
+                    own = own if own and cc.get("ref_latents_method") != "index_timestep_zero" else None
+
+                    def region_run(enc, key, noref=False):
+                        # noref: この枠の参照画像だけを外して描く(参照画像の効き目を取り出すため)
+                        table = (to or {}).get("cca_area_noref", {}) if noref else own
+                        mine = table.get(r["index"]) if own else None
+                        if mine and key == "p":
+                            enc, key = mine, "own"
+                        if noref:
+                            key += "0"
+                        sw = swap(cc, cu, n, conds(xc, (key, j, near), enc), negsrc)
+                        if own:
+                            sw = area_latents(base, xc, sw, mine)
                         rc = {k: (v[..., y0:y1, x0:x1] if torch.is_tensor(v) and v.dim() >= 4 and v.shape[-2:] == (H, W) else v)
                               for k, v in sw.items()}
-                        return run(with_neg(rc, cu, n, xc) if use_tok else rc, xc)
-                    out_c = region_run(r["pos"], "p")
-                    if tur and r.get("pc"):
-                        out_c2 = region_run(r["pc"], "pr")
-                        for i, tp in enumerate(cu):
-                            if tp == 0:
-                                sl = slice(i * n, (i + 1) * n)
-                                out_c[sl] = out_c[sl] - w * gain_t * (out_c2[sl] - out_c[sl])
-                    full = out.clone()
-                    full[..., y0:y1, x0:x1] = out_c
+                        return run(with_neg(rc, cu, n, xc) if use_tok else rc, xc, area_options(to, areas, None if noref else r["index"]))
+                    def region_out(enc, key, neg_enc, neg_key, noref=False):
+                        got = region_run(enc, key, noref)
+                        if tur and neg_enc:
+                            got2 = region_run(neg_enc, neg_key, noref)
+                            for i, tp in enumerate(cu):
+                                if tp == 0:
+                                    sl = slice(i * n, (i + 1) * n)
+                                    got[sl] = got[sl] - w * gain_t * (got2[sl] - got[sl])
+                        return got
+
+                    def paste(under, part):
+                        full = under.clone()
+                        full[..., y0:y1, x0:x1] = part
+                        return under * (1 - mask) + full * mask
+                    out_c = region_out(r["pos"], "p", r.get("pc"), "pr")
+                    gain = (to or {}).get("cca_area_strength", {}).get(r["index"]) if own else None
+                    if gain is not None and abs(gain - 1.0) > 1e-3:
+                        # 参照ありと参照なしの差を、枠の参照の強さの分だけ強める・弱める
+                        plain = region_out(r["pos"], "p", r.get("pc"), "pr", True)
+                        out_c = plain + gain * (out_c - plain)
                     mask = _make_mask(place(r, x, to), x, out, r.get("shape"), feather)
-                    out = out * (1 - mask) + full * mask
+                    out = paste(out, out_c)
+                    if 0 < area_rate < 1:
+                        # 適用率は枠の文章の効き目だけに掛ける。参照画像の効き目(参照あり - 参照なし)は、そのまま残す
+                        if (areas is not None and r["index"] in areas["boxes"]) or (own is not None and r["index"] in (to or {}).get("cca_area_noref", {})):
+                            bare = region_out(r["pos"], "p", r.get("pc"), "pr", True)
+                            floor = paste(floor, main[..., y0:y1, x0:x1] + out_c - bare)
+                        else:
+                            floor = floor * (1 - mask) + main * mask
+                if area_rate < 1:  # 範囲別指定の適用率: 100 は枠の指定のまま、0 は使わないのと同じ
+                    out = (floor if area_rate > 0 else main) + area_rate * (out - (floor if area_rate > 0 else main))
             return out, base_out
 
         def compute(x, cc, cu, run, t=None, to=None):
@@ -457,7 +544,7 @@ class CCAGenAdv:
                 out_pc = run(swap(cc, cu, n, pc, None))
                 gain = gain_t
                 mu = None
-                if any(regions) and x.dim() >= 4:
+                if any(regions) and x.dim() >= 4 and not main_only(t, to):
                     mu = torch.zeros_like(out_pc[:1, :1])
                     for r in (r for r in regions if r):
                         mu = torch.maximum(mu, _make_mask(place(r, x, to), x, out, r.get("shape"), feather).to(mu.dtype))
@@ -490,10 +577,10 @@ class CCAGenAdv:
                 cu = (transformer_options or {}).get("cond_or_uncond")
                 cc = dict(kw, c_concat=c_concat, c_crossattn=c_crossattn, control=control)
 
-                def run(c2, xx=None):
+                def run(c2, xx=None, options=None):
                     c2 = dict(c2)
                     return executor(x if xx is None else xx, t, c2.pop("c_concat", None), c2.pop("c_crossattn", None),
-                                    c2.pop("control", None), transformer_options, **c2)
+                                    c2.pop("control", None), options or transformer_options, **c2)
                 return guarded(x, cc, cu, run, t, transformer_options)
             m.add_wrapper_with_key(WrappersMP.APPLY_MODEL, "cca_adv", apply_wrapper)
             installed = "APPLY_MODEL"
@@ -503,8 +590,10 @@ class CCAGenAdv:
             def wrapper(apply_model, args):
                 x, t, cc, cu = args["input"], args["timestep"], dict(args["c"]), args["cond_or_uncond"]
 
-                def run(c2, xx=None):
+                def run(c2, xx=None, options=None):
                     xi = x if xx is None else xx
+                    if options is not None:
+                        c2 = dict(c2, transformer_options=options)
                     if prev is not None:
                         return prev(apply_model, {"input": xi, "timestep": t, "c": c2, "cond_or_uncond": cu})
                     return apply_model(xi, t, **c2)

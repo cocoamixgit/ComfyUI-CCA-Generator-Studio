@@ -2,11 +2,11 @@ import copy
 import json
 import logging
 
-from .layout import apply_layout
+from .layout import apply_layout, boxes_used
 from .regional import NEGW_META_KEYS, REGIONAL_META_KEYS, adv_supported, build_config, extract_negw, strip_boxes
 from .panel import OUTPUT_MAP, PARTS
 from .refer import KEYS as REFER_KEYS
-from .refer import as_edit, kind_of, moss_see
+from .refer import as_edit, draw_prompt, kind_of, moss_see
 from .refer import build_config as build_refer
 from .wildcards import resolve as resolve_wildcards
 
@@ -88,6 +88,11 @@ def split_panels(prompt):
                                   "_meta": {"title": f"{title} (マイナスプロンプト/範囲別指定)"}}
         except Exception:  # noqa: BLE001
             logging.exception("[CCA Generator] マイナスプロンプト / 範囲別指定 を組み込めませんでした")
+        try:
+            if not refer_error:
+                text = draw_prompt(inputs, text)
+        except Exception:  # noqa: BLE001
+            logging.exception("[CCA Generator] 参照画像の指定を足せませんでした")
         boxes = inputs.get("layout_boxes", "") or ""
         try:
             pp["positive"] = apply_layout(inputs.get("model_type"), inputs.get("task"), text, boxes,
@@ -117,11 +122,14 @@ def split_panels(prompt):
         supported = adv_supported(inputs.get("model_type"), inputs.get("task"))
         terms = []
         if supported and inputs.get("negw_enable"):
-            terms = extract_negw(orig_text)[1] + strip_boxes(orig_boxes)[1]
-        rng_on = supported and bool(orig_boxes)
+            terms = extract_negw(orig_text)[1] + (strip_boxes(orig_boxes)[1] if boxes_used(inputs) else [])
+        rng_on = supported and bool(orig_boxes) and boxes_used(inputs)
+        if not boxes_used(inputs):
+            pp.pop("layout_boxes", None)  # 使わない枠は履歴・PNG の生成情報に残さない
         if pp["positive"] != orig_text or terms or rng_on:
             pp["positive_text"] = orig_text
-            pp["layout_boxes"] = orig_boxes
+            if boxes_used(inputs):
+                pp["layout_boxes"] = orig_boxes
         if terms:
             pp["negw_settings"] = json.dumps({"terms": [[w, x] for w, x in terms],
                                               "settings": {k: inputs[k] for k in NEGW_META_KEYS if k in inputs}},

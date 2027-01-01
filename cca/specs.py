@@ -334,7 +334,6 @@ TYPE_DEFAULTS = {
     "Krea2": dict(
         unet_name="Krea2cocoamix3", clip_name="qwen3vl_4b_fp8_scaled",
         clip_type="krea2", vae_name=QWEN_VAE,
-        loras=[dict(name="krea2cocoasketch_dataset", strength=0.72, on=False)],
     ),
     "Qwen Image": dict(
         clip_name="qwen_2.5_vl_7b_fp8_scaled", clip_type="qwen_image", vae_name=QWEN_VAE,
@@ -626,7 +625,10 @@ ALL_WIDGETS = [
     "vram_mode",
     "prism_quality", "gpu_gb", "cpu_gb", "prism_audio_unet", "prism_bridge_unet",
     "refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file",
-    "mask_detail",
+    "mask_detail", "refer_area", "refer_area_2", "refer_area_3", "regional_rate",
+    "refer_start", "refer_end", "refer_weight_type", "refer_combine", "refer_scaling", "refer_correction", "refer_ref_size", "refer_guide",
+    "regional_main_rate",
+    "regional_main_first",
 ]
 
 LABELS = {
@@ -653,14 +655,14 @@ LABELS = {
     **{f"image_{i}": f"入力画像{i} (任意)" for i in range(4, MAX_IMAGE_SLOTS + 1)},
     "clip_name_2": "テキストエンコーダー 2(CLIP-L)", "latent_upscale_name": "潜在アップスケーラー",
     "layout_boxes": "枠で配置を指定",
-    "refer_enable": "参照画像を使う", "refer_image": "参照画像", "refer_use": "使い方", "refer_subject": "何の画像か(英語)", "refer_strength": "参照の強さ",
+    "refer_area": "使う範囲", "refer_area_2": "使う範囲(2 枚目)", "refer_area_3": "使う範囲(3 枚目)", "refer_enable": "参照画像を使う", "refer_image": "参照画像", "refer_use": "使い方", "refer_subject": "何の画像か(英語)", "refer_strength": "参照の強さ",
     "refer_image_2": "参照画像2", "refer_use_2": "使い方(2 枚目)", "refer_subject_2": "何の画像か(英語・2 枚目)", "refer_image_3": "参照画像3", "refer_use_3": "使い方(3 枚目)", "refer_subject_3": "何の画像か(英語・3 枚目)",
-    "refer_pose": "ポーズ(OpenPose の画像)", "refer_pose_strength": "ポーズの強さ", "refer_file": "使うファイル", "refer_pose_file": "使うファイル(ポーズ)",
+    "refer_pose": "ポーズ(OpenPose の画像)", "refer_pose_strength": "ポーズの強さ", "refer_start": "参照の効き始め(%)", "refer_end": "参照の効き終わり(%)", "refer_weight_type": "参照の反映のしかた", "refer_combine": "複数の画像のまとめ方", "refer_scaling": "特徴の掛け方", "refer_correction": "色の崩れの補正", "refer_ref_size": "参照画像を読む大きさ(MP)", "refer_guide": "参照を強める量", "refer_file": "使うファイル", "refer_pose_file": "使うファイル(ポーズ)",
     "negw_enable": "マイナスプロンプトを使う", "negw_strength": "打ち消しの強さ",
     "regional_enable": "範囲別指定を使う", "regional_mode": "区切り方",
     "regional_ratio": "区切りの比率", "regional_common": "各場所のプロンプトの前に、メインのプロンプトを付ける",
     "regional_prompts": "場所ごとのプロンプト", "regional_negatives": "場所ごとのネガティブ",
-    "regional_crop": "領域の描き方(使わない)", "regional_switch": "枠の中に収める強さ(%)", "layout_native": "枠を配置の指定として使う",
+    "regional_crop": "領域の描き方(使わない)", "regional_switch": "枠の中に収める強さ(%)", "regional_rate": "範囲別指定の適用率(%)", "regional_main_rate": "メインのプロンプトの適用率(使わない)", "regional_main_first": "メインのプロンプトの適用率(%)", "layout_native": "枠を配置の指定として使う",
     "negw_preset": "おすすめ設定", "regional_preset": "おすすめ設定", "negw_method": "マイナスの処理方法", "negw_turbo_gain": "CFG が無いモデルでの倍率",
     "regional_feather": "範囲の縁のぼかし", "regional_margin": "範囲の外側の余白",
     "mid_frame_pos": "途中のフレームの位置(%)",
@@ -794,10 +796,15 @@ def visible_widgets(model_type, task):
     from .regional import adv_supported
     if adv_supported(model_type, task):
         v += ["negw_preset", "negw_enable", "negw_method", "negw_strength", "negw_turbo_gain", "regional_enable", "regional_preset", "regional_common",
-              "regional_switch", "regional_feather", "regional_margin"]
+              "regional_switch", "regional_main_first", "regional_rate", "regional_feather", "regional_margin"]
     from .refer import refer_supported
     if refer_supported(model_type, task):
-        v += ["refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file"]
+        v += ["refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file", "refer_area", "refer_area_2", "refer_area_3"]
+    if refer_supported(model_type, task):  # 詳しい設定は、そのモデルの処理が使う物だけ
+        from .refer import kind_of
+        mt = str(model_type)
+        v += {"ipa": ["refer_start", "refer_end", "refer_weight_type", "refer_combine", "refer_scaling"],
+              "anima": ["refer_end", "refer_correction", "refer_ref_size"]}.get(kind_of(mt), ["refer_guide"] if mt.startswith("MOSS") else [])
     v += ["image_output_prefix", "video_output_prefix"]
     if loader == "prism" and info["is_turbo"]:
         # FreeVideo: the steps, CFG and shift come from the quality; the GPU / CPU memory is split by the two limits

@@ -1647,7 +1647,7 @@ class CCAGeneratorPanel:
                 "regional_prompts": ("STRING", {"default": "", "multiline": True}),
                 "regional_negatives": ("STRING", {"default": "", "multiline": True}),
                 "regional_crop": (["領域の範囲だけを見て描く", "前半は領域の範囲だけ、後半は全体を見て描く", "画像全体を見て描き、領域でつなぐ"], {"default": "領域の範囲だけを見て描く"}),
-                "regional_switch": ("INT", {"default": 100, "min": 0, "max": 100, "step": 1}),
+                "regional_switch": ("INT", {"default": 0, "min": 0, "max": 100, "step": 1}),
                 "layout_native": ("BOOLEAN", {"default": False}),
                 "negw_preset": (["おすすめ", "自分の設定"], {"default": "おすすめ"}),
                 "negw_method": (["自動(モデルに合わせる)", "Value に負の重みを掛ける(UNet 系だけ)", "予測の差を引く"],
@@ -1666,20 +1666,34 @@ class CCAGeneratorPanel:
                 "cpu_gb": ("FLOAT", {"default": 0.0, "min": 0.0, "max": 512.0, "step": 1.0}),
                 "refer_enable": ("BOOLEAN", {"default": False}),
                 "refer_image": (c["images"], {"default": NONE}),
-                "refer_use": (list(REFER_USES), {"default": REFER_USES[0]}),
+                "refer_use": (["指定なし", *REFER_USES], {"default": "このキャラクターを描く"}),
                 "refer_subject": ("STRING", {"default": "", "multiline": False}),
                 "refer_strength": ("FLOAT", {"default": 0.8, "min": 0.0, "max": 2.0, "step": 0.05}),
                 "refer_image_2": (c["images"], {"default": NONE}),
-                "refer_use_2": (list(REFER_USES), {"default": REFER_USES[4]}),
+                "refer_use_2": (["指定なし", *REFER_USES], {"default": "このキャラクターを描く"}),
                 "refer_subject_2": ("STRING", {"default": "", "multiline": False}),
                 "refer_image_3": (c["images"], {"default": NONE}),
-                "refer_use_3": (list(REFER_USES), {"default": REFER_USES[4]}),
+                "refer_use_3": (["指定なし", *REFER_USES], {"default": "このキャラクターを描く"}),
                 "refer_subject_3": ("STRING", {"default": "", "multiline": False}),
                 "refer_pose": (c["images"], {"default": NONE}),
                 "refer_pose_strength": ("FLOAT", {"default": 1.0, "min": 0.0, "max": 2.0, "step": 0.05}),
                 "refer_file": ("STRING", {"default": "", "multiline": False}),
                 "refer_pose_file": ("STRING", {"default": "", "multiline": False}),
                 "mask_detail": ("BOOLEAN", {"default": True}),
+                **{k: (["全体"] + [f"枠{i}" for i in range(1, 9)], {"default": "全体"}) for k in ("refer_area", "refer_area_2", "refer_area_3")},
+                # 後から足した項目は、保存済みのワークフローの値がずれないように最後に置く
+                "regional_rate": ("INT", {"default": 100, "min": 0, "max": 100, "step": 1}),
+                "refer_start": ("INT", {"default": 25, "min": 0, "max": 100, "step": 1}),
+                "refer_end": ("INT", {"default": 100, "min": 0, "max": 100, "step": 1}),
+                "refer_weight_type": (["おすすめ", "linear", "ease in", "ease out", "ease in-out", "reverse in-out", "weak input", "weak output", "weak middle", "strong middle",
+                                       "style transfer", "composition", "strong style transfer", "style and composition", "style transfer precise", "composition precise"], {"default": "おすすめ"}),
+                "refer_combine": (["おすすめ", "concat", "add", "subtract", "average", "norm average"], {"default": "おすすめ"}),
+                "refer_scaling": (["V only", "K+V", "K+V w/ C penalty", "K+mean(V) w/ C penalty"], {"default": "V only"}),
+                "refer_correction": (["apg", "rescale", "none"], {"default": "apg"}),
+                "refer_ref_size": ("FLOAT", {"default": 1.0, "min": 0.25, "max": 4.0, "step": 0.05}),
+                "refer_guide": ("FLOAT", {"default": 1.5, "min": 0.0, "max": 5.0, "step": 0.05}),
+                "regional_main_rate": ("INT", {"default": 100, "min": 0, "max": 100, "step": 1}),
+                "regional_main_first": ("INT", {"default": 0, "min": 0, "max": 100, "step": 1}),
             }
         }
 
@@ -1705,8 +1719,8 @@ class CCAGeneratorPanel:
         img1, mask1, img2, ref1, img3, mid, refs = image_values(**{k: kw[k] for k in IMAGE_KEYS if k in kw})
         width, height, steps, cfg, sampler, scheduler, denoise, auto, split, scaled, vlen, vfps, vshift = sampling_values(
             **{k: kw[k] for k in SAMPLING_KEYS if k in kw})
-        from .layout import apply_layout
-        positive = apply_layout(mt, task, kw["positive"], kw.get("layout_boxes", ""), width, height)
+        from .layout import apply_layout, boxes_used
+        positive = apply_layout(mt, task, kw["positive"], kw.get("layout_boxes", "") if boxes_used(kw) else "", width, height)
         return (
             positive, kw["negative"], width, height, img1, mask1, img2,
             int(kw["seed"]), steps, cfg, sampler, scheduler, denoise,

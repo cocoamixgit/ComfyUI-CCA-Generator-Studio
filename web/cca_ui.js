@@ -345,7 +345,7 @@ ${METER_CSS}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .cca-select-wrap{width:auto !important;flex:0 1 auto;min-width:0;max-width:320px !important}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > [data-field="loras"]{display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;flex:0 1 auto;margin:0 !important;padding:0;border:0;background:none !important;box-shadow:none}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > [data-field="loras"] > .row{margin:0 !important}
-#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .lora > :not(:has(select[data-k="name"])):not(select[data-k="name"]):not(.lorabtn){display:none !important}
+#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .lora > :not(:has(select[data-k="name"])):not(select[data-k="name"]):not(.lorabtn):not([data-k="del"]){display:none !important}
 #cca-ui #cca-body [data-sec="model"].sec-folded > h3.sec-head, #cca-ui #cca-body [data-sec="model"].sec-folded > .row.tasksel{display:contents !important}
 #cca-ui #cca-body [data-sec="model"].sec-folded > h3 > .sp{display:none}
 #cca-ui #cca-body [data-sec="model"].sec-folded #cca-tasks{order:1;display:flex !important}
@@ -489,7 +489,7 @@ function rangeField(name, min, max, step) {
 const ADV_PRESET_REC = "おすすめ", ADV_PRESET_CUSTOM = "自分の設定";
 const ADV_KEYS = {
   negw: ["negw_method", "negw_strength", "negw_turbo_gain"],
-  regional: ["regional_common", "regional_switch", "regional_feather", "regional_margin"],
+  regional: ["regional_common", "regional_switch", "regional_feather", "regional_margin", "regional_rate", "regional_main_first"],
 };
 const advKeysOf = (g) => CCA.SPEC?.adv_keys?.[g] || ADV_KEYS[g];
 const advRead = (g, mt) => { try { return JSON.parse(localStorage.getItem(`cca_adv_${g}_${mt}`) || "null"); } catch { return null; } };
@@ -678,20 +678,17 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </details>
 
       <details class="card" id="cca-sec-reg" data-sec="reg" data-remember>
-        <summary>範囲別指定${ib("reg")}</summary>${ibox("reg", "画像に範囲(四角・円・三角)を枠で描き、範囲ごとに別のプロンプトを使います。通常のプロンプトは、どの範囲にも入っていない部分を埋めます。")}
+        <summary>範囲別指定${ib("reg")}</summary>${ibox("reg", '<div><b>範囲別指定</b></div><div>画像に範囲(四角・円・三角)を枠で描き、範囲ごとに別のプロンプトを使います。通常のプロンプトは、どの範囲にも入っていない部分を埋めます。</div><div><b>枠の指定</b></div><div id="cca-layout-text"></div><div>何も書いていない範囲は使われません。「範囲別指定を使う」のチェックを外すと、枠があっても領域としては使われません。</div><div>「枠を配置の指定として使う」は MOSS / FLUX.3 専用の書き方です。範囲別指定を使うときは、チェックが無くても使います。</div><div><b>おすすめ設定</b></div><div>「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div><div><b>枠の中に収める強さ(%)</b></div><div>上げるほど、はみ出しにくくなります。0 ははみ出ることがあります(初期値)。100 は枠の中に収まります。</div><div><b>メインのプロンプトの適用率(%)</b></div><div>生成の最初のこの割合は、画像全体をメインのプロンプトで描いて構図を決め、その後は範囲ごとに描きます。0 は使いません(初期値)。上げるほどメインのプロンプトの構図が残り、範囲の指定は弱くなります。</div><div><b>範囲別指定の適用率(%)</b></div><div>100 は枠の指定がそのまま効きます(初期値)。下げるほど通常のプロンプトが強くなり、0 は範囲別指定を使わないのと同じになります。</div><div>範囲の参照画像は、適用率を下げても弱くなりません(0 を除く)。</div><div><b>範囲の縁のぼかし</b></div><div>境界線だけをなじませます。上げるほど、境目がなめらかになります。</div>')}
         <label class="row" style="margin-bottom:8px" data-field="regional_enable"><input type="checkbox" data-w="regional_enable"> <b>範囲別指定を使う</b></label>
         <div class="layoutrow hide" id="cca-layout-row">
-          <div class="row" style="gap:6px"><button id="cca-layout-open">▭ 枠で配置を指定する</button>${ib("layout")}
+          <div class="row" style="gap:6px"><button id="cca-layout-open">▭ 枠で配置を指定する</button>
             <span class="hint grow" id="cca-layout-sum">枠はまだありません</span><button id="cca-layout-clear" class="hide">枠を外す</button></div>
-          ${ibox("layout", '<div id="cca-layout-text"></div>')}
-          <label class="row" style="margin:6px 0" data-field="layout_native"><input type="checkbox" data-w="layout_native"> <span>枠を配置の指定として使う(MOSS / FLUX.3 専用の書き方。範囲別指定を使うときは、チェックが無くても使います)</span></label>
+          <label class="row" style="margin:6px 0" data-field="layout_native" title="オン: 枠の位置と中に書いた内容を、プロンプトに加えます。"><input type="checkbox" data-w="layout_native"> <span>枠を配置の指定として使う</span></label>
         </div>
-        <div class="hint" style="margin:4px 0 8px">上の「▭ 枠で配置を指定する」で範囲を描き、範囲ごとに「そこに描きたいもの」を書いてください(範囲の形は四角・円・三角から選べます)。通常のプロンプトは、枠で指定していない部分を埋めます。何も書いていない範囲は使われません。「範囲別指定を使う」のチェックを外すと、枠があっても領域としては使われません。</div>
         ${field("regional_preset", sel("regional_preset"))}
-        <div class="hint" style="margin:4px 0 8px">「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div>
         <label class="row" style="margin-bottom:8px" data-field="regional_common"><input type="checkbox" data-w="regional_common"> <span>各場所のプロンプトの前に、メインのプロンプトを付ける</span></label>
-        <div class="grid">${rangeField("regional_switch", 0, 100, 1)}${rangeField("regional_feather", 0.5, 32, 0.5)}${field("regional_margin", num("regional_margin", 1, 'min="0" max="64"'))}</div>
-        <div class="hint" style="margin:4px 0 8px">枠の中に収める強さ: 100 にすると、領域ごとに最後まで枠の中だけを見て描くので、物が枠からはみ出しません(初期値)。小さくすると、途中から画像全体を見て仕上げるので、枠の境目が自然になりますが、物が枠からはみ出しやすくなります。0 は最初から画像全体を見て描きます。物が枠からはみ出すときは数字を上げ、境目が不自然なときは数字を下げてください。</div>
+        <div class="hint" style="margin:4px 0 8px">枠の中に収める強さ: 上げるほど、はみ出しにくくなります。<br>範囲の縁のぼかし: 境界線だけをなじませます。</div>
+        <div class="grid">${rangeField("regional_switch", 0, 100, 1)}${rangeField("regional_main_first", 0, 100, 1)}${rangeField("regional_rate", 0, 100, 1)}${rangeField("regional_feather", 0.5, 32, 0.5)}${field("regional_margin", num("regional_margin", 1, 'min="0" max="64"'))}</div>
       </details>
 
       ${tileHtml(ib, ibox)}
@@ -754,11 +751,12 @@ ${wildcardHtml()}${ttsTagsHtml()}
 
       <section class="card" id="cca-sec-refer" data-sec="refer">
         <h3>参照画像 ${ib("refer")}</h3>${ibox("refer", '<div id="cca-refer-help"></div>')}
-        <label class="row" style="margin-bottom:8px" data-field="refer_enable"><input type="checkbox" data-w="refer_enable"> <b>参照画像を使う</b></label>
+        <label class="row" style="margin-bottom:8px" data-field="refer_enable"><input type="checkbox" data-w="refer_enable"> <b>参照画像を使う</b> <span id="cca-refer-note"></span></label>
         <div class="code" id="cca-refer-box"><code id="cca-refer-text"></code><button id="cca-refer-add">プロンプトに追加</button></div>
         <div class="slots">${slotHtml("refer_image", 0)}
           <div style="display:flex;flex-direction:column;gap:8px">
             ${field("refer_use", sel("refer_use"))}
+            ${field("refer_area", sel("refer_area"))}
             <div class="f" data-field="refer_subject"><label class="l"><span data-label="refer_subject"></span></label>
               <div class="row"><input class="grow" type="text" data-w="refer_subject" placeholder="fluffy toy"><button id="cca-refer-name" title="参照画像を、画像を読めるテキストエンコーダーで見て、短い英語の言葉にします">📝 画像から作る</button></div></div>
             ${rangeField("refer_strength", 0, 2, 0.05)}
@@ -767,6 +765,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
         ${["_2", "_3"].map((k) => `<div class="slots" data-refmore="${k}" style="margin-top:10px">${slotHtml("refer_image" + k, 0)}
           <div style="display:flex;flex-direction:column;gap:8px">
             ${field("refer_use" + k, sel("refer_use" + k))}
+            ${field("refer_area" + k, sel("refer_area" + k))}
             <div class="f" data-field="refer_subject${k}"><label class="l"><span data-label="refer_subject${k}"></span></label>
               <div class="row"><input class="grow" type="text" data-w="refer_subject${k}" placeholder="fluffy toy"><button data-refname="${k}" title="参照画像を、画像を読めるテキストエンコーダーで見て、短い英語の言葉にします">📝 画像から作る</button></div></div>
           </div>
@@ -781,6 +780,9 @@ ${wildcardHtml()}${ttsTagsHtml()}
               <button id="cca-pose-apply" style="align-self:flex-start;justify-self:start;width:auto" title="上の大きさを、幅と高さに入れます">サイズを反映する</button></div>
           </div>
         </div>
+        <details id="cca-refer-more"><summary>詳しい設定</summary>
+          <div class="grid">${rangeField("refer_start", 0, 100, 1)}${rangeField("refer_end", 0, 100, 1)}${field("refer_weight_type", sel("refer_weight_type"))}${field("refer_combine", sel("refer_combine"))}${field("refer_scaling", sel("refer_scaling"))}${field("refer_correction", sel("refer_correction"))}${rangeField("refer_ref_size", 0.25, 4, 0.05)}${rangeField("refer_guide", 0, 5, 0.05)}</div>
+        </details>
         <div class="hint" id="cca-refer-need" style="margin-top:8px"></div>
       </section>
 
@@ -1518,7 +1520,10 @@ function bind() {
   $("#cca-mguide-open").onclick = () => openGuideForCurrent();
   $("#cca-audio-ex").onclick = () => insertAudioExample();
   $("#cca-layout-open").onclick = () => openLayout();
-  $("#cca-layout-clear").onclick = async () => { await setW("layout_boxes", ""); refresh(); };
+  $("#cca-layout-clear").onclick = async () => {
+    await setW("layout_boxes", "");
+    refresh();
+  };
   $("#cca-clear-hist").onclick = async () => {
     if (!history.length) return;
     if (!await confirm(`下の一覧(${history.length} 件)を消去しますか?\nファイルは消えません(フォルダに残ります)。`)) return;
@@ -1637,7 +1642,7 @@ function referAddText(n, tp) {
   const has = (k) => { const v = W(n, k)?.value; return !!v && v !== NONE; }, pose = has("refer_pose"), first = Object.values(tp)[0];
   const L = ["", "_2", "_3"].filter((k) => has("refer_image" + k)), K = L.length || pose ? L : [""], [names, bones] = first.at[`${K.length}${pose ? "P" : ""}`], use = (k) => W(n, "refer_use" + k)?.value, whoU = "このキャラクターを描く", who = first.many ? names.filter((_, i) => use(K[i]) === whoU) : [], sub = (k) => String(W(n, "refer_subject" + k)?.value || "").trim(), named = tp[whoU]?.named, whoK = K.filter((k) => use(k) === whoU), out = who.length > 1 ? [first.many.split("{list}").join(who.map((x, i) => `the ${(named && sub(whoK[i])) || "character"} from ${x}`).join(" and "))] : [];
   const pos = String(W(n, "positive")?.value || "");
-  K.forEach((k, i) => { if (who.length > 1 && use(k) === whoU) return; if (first.inline && sub(k) && referHit(pos, sub(k))) { out.push(`${sub(k)} from ${names[i]}`); return; } const t = tp[use(k)] || first; out.push((sub(k) && t.named || t.add).split("{img}").join(names[i]).split("{s}").join(sub(k) || t.empty)); });
+  K.forEach((k, i) => { if (use(k) === "指定なし") return; if (who.length > 1 && use(k) === whoU) return; if (first.inline && sub(k) && referHit(pos, sub(k))) { out.push(`${sub(k)} from ${names[i]}`); return; } const t = tp[use(k)] || first; out.push((sub(k) && t.named || t.add).split("{img}").join(names[i]).split("{s}").join(sub(k) || t.empty)); });
   if (pose && first.pose) out.push(first.pose.split("{img}").join(bones));
   return out.map((x) => x.trim()).filter(Boolean).join(first.many ? " " : ", ");
 }
@@ -1659,14 +1664,24 @@ async function addReferText() {
 function refreshRefer(n) {
   const mt = W(n, "model_type")?.value, tp = CCA.SPEC.refer?.[mt], sec = $("#cca-sec-refer"), on = !!tp && visibleSet(n).has("refer_image"); if (!sec) return;
   sec.classList.toggle("hide", !on); if (!on) return;
-  const add = Object.keys(REFER_NAMES).some((k) => { const v = W(n, k)?.value; return !!v && v !== NONE; }) ? referAddText(n, tp) : "", box = $("#cca-refer-text"), t = add || T("画像がないときは、ここに通常のプロンプトに入力する参考プロンプトが表示されます"); if (box.textContent !== t) box.textContent = t;
+  const first = Object.values(tp)[0], name = first.at?.["1"]?.[0]?.[0] || "Picture 1";
+  $("#cca-refer-note").textContent = (/^(Anima|SDXL|Illustrious)/.test(mt) ? T("{name} は書かなくて大丈夫です") : T("プロンプトに {name} がないときは、最低限の指定だけを自動で足します(「指定なし」は何も足しません)")).replaceAll("{name}", name);
+  const add = Object.keys(REFER_NAMES).some((k) => { const v = W(n, k)?.value; return !!v && v !== NONE; }) ? referAddText(n, tp) : "", box = $("#cca-refer-text"), t = add || (["", "_2", "_3"].some((k) => { const v = W(n, "refer_image" + k)?.value; return !!v && v !== NONE && W(n, "refer_use" + k)?.value === "指定なし"; }) ? T("「指定なし」は、プロンプトに何も足しません") : T("画像がないときは、ここに通常のプロンプトに入力する参考プロンプトが表示されます")); if (box.textContent !== t) box.textContent = t;
   $("#cca-refer-box").classList.toggle("empty", !add);
   $("#cca-refer-add").classList.toggle("hide", !add);
   for (const k of ["", "_2", "_3"]) {
-    const sl = $(`[data-w="refer_use${k}"]`); if (sl) for (const o of sl.options) { o.hidden = o.disabled = !tp[o.value]; }
-    if (!tp[W(n, "refer_use" + k)?.value]) setW("refer_use" + k, Object.keys(tp)[0]);
+    const sl = $(`[data-w="refer_use${k}"]`); if (sl) for (const o of sl.options) { o.hidden = o.disabled = o.value !== "指定なし" && !tp[o.value]; }
+    if (W(n, "refer_use" + k)?.value !== "指定なし" && !tp[W(n, "refer_use" + k)?.value]) setW("refer_use" + k, tp["このキャラクターを描く"] ? "このキャラクターを描く" : "指定なし");
+    // 初期値は「この画像を描く」(保存する値は今までと同じ)
+    if (sl) for (const o of sl.options) if (o.value === "このキャラクターを描く") o.textContent = T("この画像を描く");
+    if (sl) { const o = [...sl.options], top = o.find((x) => x.value === "このキャラクターを描く"), last = o.find((x) => x.value === "指定なし"); if (top) sl.prepend(top); if (last) sl.append(last); }
+    if (!W(n, "refer_use" + k)?.value && tp["このキャラクターを描く"]) { setW("refer_use" + k, "このキャラクターを描く"); if (sl) sl.value = "このキャラクターを描く"; }
+    $(`[data-field="refer_area${k}"]`)?.classList.add("hide"); // 指定は範囲別指定の画面で行う
+    if (W(n, "refer_area" + k)?.value && W(n, "refer_area" + k).value !== "全体") setW("refer_area" + k, "全体"); // メインの参照画像は画像全体に使う
     const has = (q) => { const v = W(n, q)?.value; return !!v && v !== NONE; }; if (k) $(`[data-refmore="${k}"]`)?.classList.toggle("hide", !has("refer_image" + k) && !has(k === "_2" ? "refer_image" : "refer_image_2"));
   }
+  const shown = visibleSet(n);
+  $("#cca-refer-more").classList.toggle("hide", !["refer_start", "refer_end", "refer_guide"].some((k) => shown.has(k)));
   referNeed(mt);
   const help = $("#cca-refer-help"); if (help._ccaKey === mt) return; help._ccaKey = mt;
   const base = CCA.SPEC.types_info[mt]?.base;
@@ -1730,8 +1745,8 @@ async function referNeed(mt, force = false) {
 }
 // 参照画像に写っている物を、英語の言葉にする。見た目は参照画像から入るので、文には「何なのか」だけを短く書く(色や特徴まで書くと、文と画像がけんかして似なくなる)。Illustrious と SDXL はタグ
 const referTag = (n) => ["Illustrious", "SDXL"].includes(CCA.SPEC.types_info[W(n, "model_type")?.value]?.base);
-async function nameRefer(btn, k = "") {
-  const n = node(), v = W(n, "refer_image" + k)?.value; if (!v || v === NONE) { notify("先に、参照画像を入れてください", "info", btn); return; }
+async function nameRefer(btn, k = "", image = null, done = null) {
+  const n = node(), v = image ?? W(n, "refer_image" + k)?.value; if (!v || v === NONE) { notify("先に、参照画像を入れてください", "info", btn); return; }
   const enc = captionEncoder(); if (!enc) { notify("画像を読めるテキストエンコーダーが必要です(「この画像からプロンプトを作る」と同じもの)", "error", btn); return; }
   const label = btn.textContent; btn.disabled = true; btn.textContent = T("読み取り中…");
   try {
@@ -1744,7 +1759,7 @@ async function nameRefer(btn, k = "") {
     });
     const raw = String(out?.outputs?.["4"]?.text?.[0] ?? "").split("\n")[0].replace(/^["'\s]+|["'.\s]+$/g, "").replace(/^(a|an|the)\s+/i, "").replace(/,\s*$/, "").replace(/^real\s+/i, ""), text = referTag(n) ? [...new Set(raw.split(",").map((x) => x.trim()).filter((x) => x && !/^no\b/i.test(x)))].slice(0, 25).join(", ") : raw.split(/[,.;]/)[0].trim().toLowerCase();
     if (!text) throw new Error(T("文章が返ってきませんでした"));
-    await setW("refer_subject" + k, text);
+    if (done) done(text); else await setW("refer_subject" + k, text);
   } catch (e) { notify(`${T("参照画像を読み取れませんでした")}: ${e.message}`, "error", btn); }
   finally { btn.disabled = false; btn.textContent = label; }
 }
@@ -4461,6 +4476,7 @@ function refreshLayout(n, vis) {
   const kind = vis.has("layout_boxes") ? layoutKind(n) : null;
   $("#cca-layout-row").classList.toggle("hide", !kind);
   if (!kind) return;
+  $('[data-field="layout_native"]').classList.toggle("hide", !vis.has("layout_native"));
   const boxes = parseLayout(W(n, "layout_boxes")?.value);
   const sum = layoutSummary(boxes);
   $("#cca-layout-sum").textContent = sum || "枠はまだありません(使わなくても生成できます)";
@@ -4476,14 +4492,40 @@ function openLayout() {
   const img = W(n, "image")?.value;
   const useImage = task === "I2I";
   if (useImage && (!img || img === NONE)) { notify("先に入力画像1を入れてください(画像の上に枠を描きます)。", "error", $("#cca-layout-open")); return; }
+  const refs = /^(Anima|Illustrious|SDXL|Krea2|MOSS)( |$)/.test(W(n, "model_type")?.value);
   openLayoutEditor({
+    picker: !refs ? null : {
+      none: NONE, url: (v) => (v && v !== NONE ? imageUrl(v) : ""),
+      list: () => [...root.querySelector('select[data-w="refer_image"]').options].map((o) => [o.value, o.textContent]),
+      upload: async (f) => {
+        try { return await uploadImage(f); } catch (e) { notify(`画像を挿入できませんでした: ${e.message}`, "error", $("#cca-layout-open")); return ""; }
+      },
+      reload: async () => { await root.querySelector("[data-relist]").onclick(); },
+      uses: () => [...root.querySelector('select[data-w="refer_use"]').options].filter((o) => !o.hidden).map((o) => [o.value, o.textContent]),
+      labels: () => ["refer_use", "refer_subject", "refer_strength"].map((k) => root.querySelector(`[data-label="${k}"]`)?.textContent || ""),
+      name: (btn, image) => new Promise((ok) => { nameRefer(btn, "", image, ok).then(() => ok(null)); }),
+      // 「プロンプトに追加」: この枠の文に、参照画像の指示を足す。番号は、全体の参照画像の次
+      add: (r, desc) => {
+        const t = CCA.SPEC.refer?.[W(n, "model_type")?.value]?.[r.use];
+        if (!t) return desc;
+        const whole = W(n, "refer_enable")?.value ? ["", "_2", "_3"].filter((k) => { const v = W(n, "refer_image" + k)?.value; return !!v && v !== NONE; }).length : 0;
+        const name = `Picture ${whole + 1}`, s = String(r.subject || "").trim(), cur = desc.replace(/[,\s]+$/, ""), h = t.inline && s ? referHit(cur, s) : null;
+        if (h) return h.done ? desc : `${cur.slice(0, h.at)} from ${name}${cur.slice(h.at)}`;
+        const x = ((s && t.named) || t.add).split("{img}").join(name).split("{s}").join(s || t.empty).trim();
+        return !x || cur.includes(x) ? desc : [cur, x].filter(Boolean).join(", ");
+      },
+    },
     kind,
     regional: !!W(n, "regional_enable")?.value,
     background: useImage ? imageUrl(img) : null,
     width: Number(W(n, "width")?.value) || 1024,
     height: Number(W(n, "height")?.value) || 1024,
     boxes: parseLayout(W(n, "layout_boxes")?.value),
-    onSave: async (boxes) => { await setW("layout_boxes", boxes.length ? JSON.stringify({ v: 1, boxes }) : ""); refresh(); },
+    onSave: async (boxes) => {
+      if (boxes.some((b) => b.ref?.image)) await setW("regional_enable", true);
+      await setW("layout_boxes", boxes.length ? JSON.stringify({ v: 1, boxes }) : "");
+      refresh();
+    },
     onCite: async (k, anchor) => { await addWord("positive", `<obj_${k}>`); notify(`プロンプトの最後に <obj_${k}> を入れました`, "info", anchor, { toast: false }); },
   });
 }

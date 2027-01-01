@@ -26,7 +26,8 @@ from .i18n import tr
 
 KIND = {"Anima": "anima", "Illustrious": "ipa", "SDXL": "ipa", "Krea2": "krea2", "MOSS": "edit", "Qwen Image": "edit"}
 KEYS = ("refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2",
-        "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file")
+        "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file", "refer_area", "refer_area_2", "refer_area_3",
+        "refer_start", "refer_end", "refer_weight_type", "refer_combine", "refer_scaling", "refer_correction", "refer_ref_size", "refer_guide")
 SLOTS = ("", "_2", "_3")
 USES = ["抱っこさせる", "手に持たせる", "そばに置く", "身に着けさせる", "このキャラクターを描く", "画風をまねる"]
 USE_KEYS = dict(zip(USES, ("hug", "hold", "beside", "wear", "chara", "style")))
@@ -34,16 +35,20 @@ SUBJECT_EMPTY = {"hug": "stuffed toy", "hold": "object", "beside": "object", "we
 # プロンプトに足す文。{s} = 参照画像に写っているもの
 TAGS = {"hug": "{s}, hugging object, object hug, arms around object", "hold": "{s}, holding, holding object", "beside": "{s}, on side, beside",
         "wear": "{s}", "chara": "{s}", "style": "{s}"}
+# 「この画像を描く」の指示(ポーズ・背景はプロンプトに従う)
+KEEP = "keeping its appearance, colors and design. Follow the prompt for the pose and background."
 TEXT = {"hug": "The character hugs the {s} from {img} with both arms, keeping its shape, colors and material.",
         "hold": "The character holds the {s} from {img} in the hands, keeping its shape, colors and material.",
         "beside": "The {s} from {img} sits right beside the character, keeping its shape, colors and material.",
         "wear": "The character wears the {s} from {img}, keeping its design, colors and material.",
-        "chara": "the character from {img}", "style": "in the exact art style of {img}"}
-EDIT = {**TEXT, "chara": "Draw a new picture of the character from {img} in this new scene and pose, keeping the face, hair, eyes and clothes.",
+        "chara": "Draw the subject of {img}, " + KEEP, "style": "in the exact art style of {img}"}
+OLD_KEEP_CHARA = "Draw the subject of {img}, keeping the face, hair, clothes, colors and design. Follow the prompt for the pose and background."  # 前の版の文(MOSS で取り除く)
+OLD_CHARA = "Draw a new picture of the character from {img} in this new scene and pose, keeping the face, hair, eyes and clothes."  # 前の版の文(MOSS で取り除く)
+EDIT = {**TEXT,
         "style": "Draw a new picture in the same art style, line work and coloring as {img}."}
 # 「何の画像か」が書いてあるとき。プロンプトにその物が出てきても、別の物をもう 1 つ描かせず、参照画像の物として描かせる
 NAMED = {"edit": "Draw a completely new picture. The {s} in it is the one from {img}, with the same look, colors and material. Do not copy the pose, framing or background of {img}.",
-         "krea2": "the {s} from {img}"}
+         "krea2": "Draw the {s} from {img}, " + KEEP}
 CHARAS = "Draw a new picture of {list} together in this new scene, keeping each one's face, hair, eyes and clothes."
 POSE_TEXT = "Match the body pose of the stick-figure skeleton in {img} exactly. Do not draw the skeleton itself."
 # このモデルで選べる使い方(参照用に学習された内容に合わせる)
@@ -170,12 +175,23 @@ def _texts(table, refs, names, named=""):
 
 # MOSS: 編集の指示の文は足さない。プロンプトの中のその物に、どの画像の物かだけを付ける。書いていないときだけ、短い語句を後ろに足す
 MOSS_ADD = {"hug": "hugging the {s} from {img}", "hold": "holding the {s} from {img}", "beside": "the {s} from {img} beside", "wear": "wearing the {s} from {img}",
-            "chara": "the {s} from {img}", "style": "in the art style of {img}"}
+            "chara": "the {s} from {img} with the same appearance, colors and design", "style": "in the art style of {img}"}
+
+
+# 生成時に自動で足すのは、この最低限の指定だけ(詳しい文は「プロンプトに追加」で入れる)
+AUTO = {**MOSS_ADD, "chara": "the {s} from {img}"}
+
+
+def auto_text(text, refs, names):
+    """画像の呼び名(Picture 1 など)が文にないときだけ足す。「指定なし」は、どんなときも足さない"""
+    add = [AUTO[r["use"]].replace("{img}", n).replace("{s}", r["subject"] or SUBJECT_EMPTY[r["use"]] or "subject")
+           for r, n in zip(refs, names) if not r.get("none") and not re.search(re.escape(n) + r"(?!\d)", text, re.I)]
+    return ", ".join(x for x in (text.strip().rstrip(","), *add) if x) if add else text
 
 
 def _moss_clean(text):
     """前の版で自動で入った、編集の指示の文(MOSS では使わない)を取り除く"""
-    for t in {NAMED["edit"], CHARAS, *EDIT.values()}:
+    for t in {NAMED["edit"], CHARAS, OLD_CHARA, OLD_KEEP_CHARA, *EDIT.values()}:
         rx = re.escape(t).replace(re.escape("{s}"), r"[^\n]{1,120}?").replace(re.escape("{img}"), r"(?:Picture|Image) \d+(?:(?:, | and )(?:Picture|Image) \d+)*").replace(re.escape("{list}"), r"[^\n]{1,300}?")
         text = re.sub(rx, "", text)
     text = re.sub(re.escape(POSE_TEXT).replace(re.escape("{img}"), r"(?:the [\w ]{3,40} of )?Picture \d+"), "", text)
@@ -203,10 +219,37 @@ def _on(v):
     return bool(v) and v != "(none)"
 
 
+def _area(v):
+    m = re.search(r"\d+", str(v or ""))
+    return int(m[0]) if m else 0
+
+
+def _boxes(inputs, refs):
+    # 「使う範囲」で選んだ枠の形と位置
+    if not any(r["area"] for r in refs):
+        return []
+    from .layout import parse_boxes
+    boxes = parse_boxes(inputs.get("layout_boxes") or "")
+    for r in refs:
+        if r["area"] > len(boxes):
+            raise ValueError(tr("参照画像の使う範囲に選んだ枠{n}がありません。", n=r["area"]))
+    return boxes
+
+
 def _refs(inputs):
-    """入れた参照画像(前から順に): 画像・使い方・何の画像か"""
-    return [{"image": inputs[f"refer_image{s}"], "use": USE_KEYS.get(inputs.get(f"refer_use{s}"), "chara"), "subject": str(inputs.get(f"refer_subject{s}") or "").strip()}
-            for s in SLOTS if _on(inputs.get(f"refer_image{s}"))]
+    """入れた参照画像(前から順に): 画像・使い方・何の画像か。メインの画像は画像全体に、枠の画像はその枠だけに使う"""
+    refs = []
+    if inputs.get("refer_enable"):
+        strength = _num(inputs, "refer_strength", 0.8, 2.0)
+        refs = [{"image": inputs[f"refer_image{s}"], "use": USE_KEYS.get(inputs.get(f"refer_use{s}"), "chara"), "subject": str(inputs.get(f"refer_subject{s}") or "").strip(), "area": 0, "strength": strength, "none": inputs.get(f"refer_use{s}") == "指定なし"}
+                for s in SLOTS if _on(inputs.get(f"refer_image{s}"))]
+    if inputs.get("regional_enable"):
+        from .layout import parse_boxes
+        for i, b in enumerate(parse_boxes(inputs.get("layout_boxes") or "")):
+            r = b.get("ref")
+            if r and _on(r.get("image")):
+                refs.append({"image": r["image"], "use": USE_KEYS.get(r.get("use"), "chara"), "subject": str(r.get("subject") or "").strip(), "area": i + 1, "strength": _num(r, "strength", 0.8, 2.0), "none": r.get("use") == "指定なし"})
+    return [r for r in refs if r["strength"] > 0]
 
 
 def _num(inputs, key, d, hi=1.0):
@@ -231,7 +274,7 @@ def templates(model_type):
     k = kind_of(model_type)
     moss = str(model_type).startswith("MOSS")
     t = TAGS if k in ("anima", "ipa") else TEXT if k == "krea2" else MOSS_ADD if moss else EDIT
-    return {n: {"inline": moss, "add": t[u], "named": _named(model_type) if u == "chara" and not moss else "", "empty": SUBJECT_EMPTY[u], "at": {f"{c}{'P' if q else ''}": _places(model_type, c, q)[1:] for c in range(4) for q in (False, True)}, "many": CHARAS if k == "edit" and not moss else "", "pose": POSE_TEXT if k == "edit" and not moss else ""} for n, u in USE_KEYS.items() if u in KIND_USES[k]}
+    return {n: {"inline": moss, "add": t[u], "named": _named(model_type) if u == "chara" and not moss else "", "empty": SUBJECT_EMPTY[u] or ("subject" if moss else ""), "at": {f"{c}{'P' if q else ''}": _places(model_type, c, q)[1:] for c in range(4) for q in (False, True)}, "many": CHARAS if k == "edit" and not moss else "", "pose": POSE_TEXT if k == "edit" and not moss else ""} for n, u in USE_KEYS.items() if u in KIND_USES[k]}
 
 
 def _find(kind, folder, want):
@@ -402,19 +445,46 @@ def fetch(model_type, pose=False, want="", pwant=""):
     return status(model_type, want, pwant)
 
 
+def draw_prompt(inputs, text):
+    """全体の参照画像の、最低限の指定を足す。タグで書くモデル(Anima・SDXL 系)には足さない"""
+    mt = inputs.get("model_type")
+    if kind_of(mt) not in ("krea2", "edit"):
+        return text
+    c = build_config(inputs, mt, inputs.get("task"))
+    if not c:
+        return text
+    names = _places(mt, len(c["refs"]), bool(c["pose"]))[1]
+    keep = [(r, n) for r, n in zip(c["refs"], names) if not r["area"]]
+    return auto_text(text, [r for r, _ in keep], [n for _, n in keep])
+
+
 def build_config(inputs, model_type, task, exists=None):
-    if not refer_supported(model_type, task) or not inputs.get("refer_enable"):
+    if not refer_supported(model_type, task):
         return None
-    refs, strength = _refs(inputs), _num(inputs, "refer_strength", 0.8, 2.0)
-    if strength <= 0:
-        refs = []
+    refs = _refs(inputs)
+    if kind_of(model_type) not in ("anima", "ipa", "krea2") and not str(model_type).startswith("MOSS"):
+        refs = [r for r in refs if not r["area"]]
+    strength = max((r["strength"] for r in refs), default=0.8)
     pose = None
-    if _on(inputs.get("refer_pose")) and _num(inputs, "refer_pose_strength", 1.0, 2.0) > 0:
+    if inputs.get("refer_enable") and _on(inputs.get("refer_pose")) and _num(inputs, "refer_pose_strength", 1.0, 2.0) > 0:
         pose = {"image": inputs["refer_pose"], "strength": _num(inputs, "refer_pose_strength", 1.0, 2.0)}
     if not refs and not pose:
         return None
     k = kind_of(model_type)
-    return {"kind": k, "refs": refs, "pose": pose, "strength": strength, "base": str(model_type), "cfg": _num(inputs, "cfg", 4.0, 100.0),
+    boxes = _boxes(inputs, refs)
+    if k not in ("ipa",) and boxes:
+        if not inputs.get("regional_enable"):
+            raise ValueError(tr("このモデルで参照画像を枠だけに使うには、「範囲別指定を使う」にチェックを入れてください。"))
+        written = [i for i, b in enumerate(boxes) if b["desc"]]
+        for r in refs:
+            if r["area"] and r["area"] - 1 not in written:
+                raise ValueError(tr("参照画像の使う範囲に選んだ枠{n}に、描きたいものを書いてください。", n=r["area"]))
+    # 画面の「詳しい設定」
+    opt = {"start": _num(inputs, "refer_start", 25, 100) / 100.0, "end": _num(inputs, "refer_end", 100, 100) / 100.0,
+           "weight_type": inputs.get("refer_weight_type") or "おすすめ", "combine": inputs.get("refer_combine") or "おすすめ",
+           "scaling": inputs.get("refer_scaling") or "V only", "correction": inputs.get("refer_correction") or "apg",
+           "ref_size": max(0.25, _num(inputs, "refer_ref_size", 1.0, 4.0)), "guide": _num(inputs, "refer_guide", MOSS_GUIDE, 5.0)}
+    return {"opt": opt, "common": bool(inputs.get("regional_common", False)), "boxes": boxes, "kind": k, "refs": refs, "pose": pose, "strength": strength, "base": str(model_type), "cfg": _num(inputs, "cfg", 4.0, 100.0),
             "size": [int(inputs.get("width") or 1024), int(inputs.get("height") or 1024)], "clip": k == "krea2" or k == "ipa", "file": _want(inputs.get("refer_file"), model_type), "pose_file": _want(inputs.get("refer_pose_file"), model_type), "text": str(inputs.get("positive") or ""), "neg": str(inputs.get("negative") or "")}
 
 
@@ -439,12 +509,10 @@ def as_edit(inputs):
     c = build_config(inputs, mt, inputs.get("task"))
     refs, pose = c["refs"], c["pose"]
     files = [r["image"] for r in refs] + ([pose["image"]] if pose else [])
-    groups, names, bones = _places(mt, len(refs), bool(pose))
+    groups, names = _places(mt, len(refs), bool(pose))[:2]
     images = [files[g[0]] if len(g) == 1 else _joined([files[i] for i in g]) for g in groups]
     out = dict(inputs, task="I2I", **{f"image{'' if i == 0 else f'_{i + 1}'}": images[i] if i < len(images) else "(none)" for i in range(4)}, denoise=1.0, auto_image_size=False, size_mode=SIZE_MODE_KEEP, resize_mode=RESIZE_FILL)
-    text = str(inputs.get("positive") or "")
-    if not any(_img(mt, i).lower() in text.lower() for i in range(len(images))):
-        out["positive"] = " ".join([*_texts(EDIT, refs, names, _named(mt)), *([POSE_TEXT.replace("{img}", bones)] if pose else []), text]).strip()
+    out["positive"] = auto_text(str(inputs.get("positive") or ""), refs, names)
     unet = _edit_file(mt)
     if not unet:
         raise ValueError(tr("参照画像を使うには、画像を編集できるモデル({name})が必要です。models/diffusion_models に入れてください。", name="Qwen-Image-Edit"))
@@ -462,16 +530,15 @@ def moss_see(inputs, cfg):
     cfg = json.loads(cfg) if isinstance(cfg, str) else cfg
     if not cfg or not str(cfg["base"]).startswith("MOSS"):
         return None, inputs
-    names = [f"Picture {i + 1}" for i in range(len(cfg["refs"]))]
-    text = _moss_clean(str(inputs.get("positive") or ""))
-    if names and not any(n.lower() in text.lower() for n in names):
-        text = moss_text(cfg["refs"], names, text)
+    whole = [r for r in cfg["refs"] if not r.get("area")]
+    text = _moss_clean(str(inputs.get("positive") or ""))  # プロンプトには何も足さない
     return {**cfg, "kind": "moss_see", "clip": True}, dict(inputs, positive=text)
 
 
 # MOSS は、参照画像を見る学習をしていないモデル。キャラクター参照用の LoRA(配布元: pleiades7/moss-image-edit-charref-v2)を付けて、はじめて参照できる。
 # 使い方は配布元のとおり: 参照画像は白い正方形 448px に収め、出力の「下」に並べた位置で渡す。ネガティブにも同じ画像を渡し、参照なしの計算との差を強める(参照の強さ)
 MOSS_REF_PX, MOSS_GUIDE = 448, 1.5
+MOSS_GAIN = 2.0  # 参照の強さの倍率。画面の 1 が、内部の 2 になる
 
 
 MOSS_BONES, MOSS_REFS = "index_timestep_zero_isolated", "cca_refs_isolated"
@@ -528,7 +595,7 @@ def _moss_look(model, tokens, boost):
         run = type(block).forward.__get__(block)
 
         def forward(x, mod, pe, transformer_options={}, ref=None, ref_kv=None, kv_out=None, mask=None):
-            if ref_kv is not None and ref_kv.shape[2] == tokens:
+            if ref_kv is not None and ref_kv.shape[2] in range((MOSS_REF_PX // 16) ** 2, tokens + 1, (MOSS_REF_PX // 16) ** 2):
                 m = torch.zeros(1, 1, 1, x.shape[1] + tokens, device=x.device, dtype=x.dtype)
                 m[..., x.shape[1]:] = math.log(boost)
                 mask = m if mask is None else mask + m
@@ -591,9 +658,9 @@ def _moss_see(model, clip, vae, refs, strength, c, pose=None):
     if see:
         stages[MOSS_REFS] = lora(FILES, 1.0)
         _moss_layout(model, max(1, h // 16))
-        _moss_guide(model, MOSS_GUIDE * strength)
-        if strength > 0.8:  # 0.8 が配布元の標準。それより上げた分だけ、参照画像を強く見る(1 で 1.5 倍、2 で 4 倍)
-            _moss_look(model, len(see) * (MOSS_REF_PX // 16) ** 2, 1.0 + 2.5 * (strength - 0.8))
+        _moss_guide(model, c.get("opt", {}).get("guide", MOSS_GUIDE) * strength * MOSS_GAIN)
+        if strength * MOSS_GAIN > 0.8:  # 内部の 0.8 が配布元の標準。それより上げた分だけ、参照画像を強く見る(画面の 1 で 4 倍)
+            _moss_look(model, len(see) * (MOSS_REF_PX // 16) ** 2, 1.0 + 2.5 * (strength * MOSS_GAIN - 0.8))
     if pose:
         p = float(pose["strength"])
         # 配布元の強さは 1.0(弱めても 0.7 まで)。それより弱いと骨格の意味が伝わらず、線をそのまま描いてしまうため、弱めるときは見せる手順を短くする
@@ -729,6 +796,8 @@ class CCAGenRef:
         refs, pose, strength = [{**r, "px": _load(r["image"])} for r in c.get("refs", [])], c.get("pose"), float(c.get("strength", 0.8))
         if pose:
             pose = {**pose, "px": _load(pose["image"], (0, 0, 0))}
+        if c["kind"] in ("moss_see", "krea2") and any(r.get("area") for r in refs):
+            return _by_area(_moss_see if c["kind"] == "moss_see" else _krea2, model, clip, vae, refs, strength, c, pose)
         if c["kind"] == "moss_see":
             return _moss_see(model, clip, vae, refs, strength, c, pose)
         if c["kind"] == "krea2":
@@ -739,6 +808,63 @@ class CCAGenRef:
         if refs:
             model, clip = {"anima": _anima, "ipa": _ipa}[c["kind"]](model, clip, vae, refs, strength, c)
         return model, clip
+
+
+def _by_area(make, model, clip, vae, refs, strength, c, pose):
+    # 枠ごとの参照画像(Krea2・MOSS): 枠ごとに、その枠の画像を読ませた条件を作っておく
+    whole = [r for r in refs if not r["area"]]
+
+    def cond(group, text):
+        got = make(model, clip, vae, group, strength, c, None)[1]
+        out = got.encode_from_tokens_scheduled(got.tokenize(text))
+        return next(([x[0], x[1]] for x in out if x[1].get("reference_latents")), None)
+    boxes, bare = {}, {}
+    main = ""
+    if c.get("common"):  # 「各場所のプロンプトの前に、メインのプロンプトを付ける」を、参照画像を使うときの枠の条件にも効かせる
+        from .regional import extract_negw
+        main = extract_negw(c.get("text", ""))[0]
+        if make is _moss_see:
+            main = _moss_clean(main)
+
+    def full(desc):
+        return ", ".join(s for s in (main, desc) if s)
+    for a in sorted({r["area"] for r in refs if r["area"]}):
+        index = sum(1 for b in c["boxes"][:a - 1] if b["desc"])
+        own = [r for r in refs if r["area"] == a]
+        # この枠の参照画像の呼び名が枠の文になければ、最低限の指定を足す
+        desc = auto_text(c["boxes"][a - 1]["desc"], own, [f"Picture {len(whole) + i + 1}" for i in range(len(own))])
+        boxes[index] = cond(whole + own, full(desc))
+        bare[index] = cond(whole, full(c["boxes"][a - 1]["desc"])) if whole else None  # この枠の参照画像を外した条件(適用率で使う)
+    rest = {i: cond(whole, full(b["desc"])) if whole else None for i, b in enumerate(b for b in c["boxes"] if b["desc"]) if i not in boxes}
+    base_clip = make(model, clip, vae, whole, strength, c, pose)[1] if whole or pose else clip
+    m = make(model, clip, vae, refs, strength, c, pose)[0]
+    to = m.model_options["transformer_options"] = dict(m.model_options["transformer_options"])
+    to["cca_area_conds"] = {**rest, **boxes}
+    to["cca_area_noref"] = bare
+    if make is _krea2:  # 枠ごとの参照の強さ: 参照画像の効き目に掛ける倍率(0.8 で 1 倍、0.4 で半分、2 で 1.6 倍)
+        own_strength = {}
+        for r in (r for r in refs if r["area"]):
+            i = sum(1 for b in c["boxes"][:r["area"] - 1] if b["desc"])
+            own_strength[i] = max(own_strength.get(i, 0.0), r["strength"])
+        to["cca_area_strength"] = {i: v / 0.8 if v <= 0.8 else 1.0 + (v - 0.8) * 0.5 for i, v in own_strength.items()}
+    if make is _moss_see and not whole:
+        _area_guide(m, c.get("opt", {}).get("guide", MOSS_GUIDE) * strength * MOSS_GAIN)
+    return m, base_clip
+
+
+def _area_guide(model, scale):
+    """枠だけに参照画像があるときの参照の強さ: ネガティブを、枠の参照画像ありと無しで計算して、差を足す"""
+    import comfy.samplers
+
+    def run(args):
+        unc = args.get("uncond")
+        if not unc or args.get("uncond_denoised") is None or args.get("cond_scale") == 1.0:
+            return args["denoised"]
+        to = {k: v for k, v in args["model_options"].get("transformer_options", {}).items() if k != "cca_area_conds"}
+        opts = {**args["model_options"], "transformer_options": to}
+        no = comfy.samplers.calc_cond_batch(args["model"], [unc], args["input"], args["sigma"], opts)[0]
+        return args["denoised"] + scale * (args["uncond_denoised"] - no)
+    model.set_model_sampler_post_cfg_function(run)
 
 
 def _need(kind, table=None, want=""):
@@ -759,17 +885,70 @@ def _side_by_side(images):
 
 
 def _anima(model, clip, vae, refs, strength, c):
-    image = _side_by_side([r["px"] for r in refs])
-    style = all(r["use"] == "style" for r in refs)
-    name = _need("anima", None, c.get("file", ""))
-    from ..third_party.anima_ref import AnimaRefAdapter
+    if not any(r["area"] for r in refs):
+        return _anima_one(model, clip, vae, refs, strength, c)
+    from ..third_party.anima_ref import OPTIONS_REF_KEY
+
+    def latents(group):
+        if not group:
+            return []
+        got = _anima_one(model, clip, vae, group, strength, c)[0].model_options["transformer_options"]
+        if OPTIONS_REF_KEY not in got:
+            raise ValueError(tr("この Anima の参照用ファイルは、枠ごとの指定に対応していません。anima_ref_adapter_v2 を使ってください。"))
+        return got[OPTIONS_REF_KEY]
+    whole = [r for r in refs if not r["area"]]
+    boxes = {sum(1 for b in c["boxes"][:a - 1] if b["desc"]): latents(whole + [r for r in refs if r["area"] == a]) for a in sorted({r["area"] for r in refs if r["area"]})}
+    base = latents(whole)
+    m = _anima_one(model, clip, vae, whole or refs, strength, c)[0]
+    to = m.model_options["transformer_options"] = dict(m.model_options["transformer_options"])
+    to[OPTIONS_REF_KEY] = base
+    to["cca_area_refs"] = {"whole": base, "boxes": boxes}
+    if not whole:  # 枠だけに参照画像があるとき: 参照の強さと色の補正は、その枠の中だけに掛ける
+        rects = [(b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]) for b in (c["boxes"][a - 1] for a in sorted({r["area"] for r in refs if r["area"]}))]
+        post = list(m.model_options.get("sampler_post_cfg_function", []))
+        m.model_options["sampler_post_cfg_function"] = post[:-1] + [_anima_area_guide(rects, _anima_guidance(refs, strength, c), c)]
+    return m, clip
+
+
+def _anima_area_guide(rects, scale, c):
+    import math
+    from ..third_party.anima_ref import NO_REF_KEY, _correct, _in_window
+    correction, end = c.get("opt", {}).get("correction", "apg"), c.get("opt", {}).get("end", 1.0)
+
+    def run(args):
+        import comfy.samplers
+        out, pos = args["denoised"].clone(), args["cond_denoised"]
+        guided = args["denoised"]
+        if scale != 1.0 and _in_window(args["model"].model_sampling, args["sigma"], 0.0, end):
+            cond, ref = (args["uncond"], args["uncond_denoised"]) if args["uncond"] is not None else (args["cond"], pos)
+            options = args["model_options"].copy()
+            options["transformer_options"] = {**options["transformer_options"], NO_REF_KEY: True}
+            (base,) = comfy.samplers.calc_cond_batch(args["model"], [cond], args["input"], args["sigma"], options)
+            guided = guided + (scale - 1.0) * (ref - base)
+        H, W = out.shape[-2], out.shape[-1]
+        for x0, y0, x1, y1 in rects:
+            box = (..., slice(max(0, int(y0 * H)), min(H, math.ceil(y1 * H))), slice(max(0, int(x0 * W)), min(W, math.ceil(x1 * W))))
+            out[box] = _correct(guided[box], pos[box], correction, 0.5)
+        return out
+
+    return run
+
+
+def _anima_guidance(refs, strength, c):
     # 強さ 0.8 で配布元の標準になるようにする。通常は ref_guidance 4.5、手順の少ないターボ(cfg 1)は 1(4.5 のままだと色が焼ける)。
     # 画風をまねるときも 1 にする(強いと、プロンプトの人物より、参照画像の人物がそのまま出るため)
-    if float(c.get("cfg", 4)) <= 1.01 or style:
-        g = strength * 1.25 if strength <= 0.8 else 1.0 + (strength - 0.8) * 5.0
-    else:
-        g = 1.0 + strength * 4.375
-    return AnimaRefAdapter().apply(model, vae, image, name, ref_guidance=g, correction="apg")[0], clip
+    if float(c.get("cfg", 4)) <= 1.01 or all(r["use"] == "style" for r in refs):
+        return strength * 1.25 if strength <= 0.8 else 1.0 + (strength - 0.8) * 5.0
+    return 1.0 + strength * 4.375
+
+
+def _anima_one(model, clip, vae, refs, strength, c):
+    image = _side_by_side([r["px"] for r in refs])
+    name = _need("anima", None, c.get("file", ""))
+    from ..third_party.anima_ref import AnimaRefAdapter
+    g = _anima_guidance(refs, strength, c)
+    return AnimaRefAdapter().apply(model, vae, image, name, ref_guidance=g, correction=c.get("opt", {}).get("correction", "apg"),
+                                    ref_end=c.get("opt", {}).get("end", 1.0), ref_megapixels=c.get("opt", {}).get("ref_size", 1.0))[0], clip
 
 
 POSE_UNTIL = 0.45  # 参照画像と一緒のとき、骨格を効かせる手順の割合(姿勢は前半で決まる)
@@ -1114,11 +1293,21 @@ def _place_only(model, clip, words):
     return model, new
 
 
+def _area_mask(c, area):
+    if not area:
+        return None
+    from .regional import _make_mask
+    b, (w, h) = c["boxes"][area - 1], c["size"]
+    blank = torch.zeros((1, 1, h, w))
+    return _make_mask((b["x"], b["y"], b["x"] + b["w"], b["y"] + b["h"]), blank, blank, b, 16.0)[0]
+
+
 def _ipa(model, clip, vae, refs, strength, c):
     def _call(name, **kw):
         cls = _ipa_node(name)
         got = getattr(cls(), cls.FUNCTION)(**kw)
         return getattr(got, "result", got)
+    o = c.get("opt", {})
     found = ipa_files(c.get("base", ""), want=c.get("file", ""))
     if not found:
         raise ValueError(tr("参照画像用のファイルか、それと組になる画像エンコーダーがありません。生成パネルの「参照画像」にある案内を見てください。"))
@@ -1126,14 +1315,20 @@ def _ipa(model, clip, vae, refs, strength, c):
     # 人物も描く絵で、参照画像が人物ではない物(ぬいぐるみなど)のときは、その物を描いている所だけに効かせる
     words = [_said(r.get("subject"), c.get("text") or "") for r in refs]
     only = clip is not None and all(r["use"] != "style" and w and not re.search(PERSON, w, re.I) for r, w in zip(refs, words)) and re.search(PERSON, c.get("text") or "", re.I)
+    only = only and not any(r["area"] for r in refs)
     if only:
         strength = 0.6 + 0.85 * strength
     # 同じ使い方の画像は、特徴を 1 つにまとめる。使い方が違う画像は、順に重ねる
-    for style in (False, True):
-        px = [_fit(r["px"], 768, 768, 0.0) for r in refs if (r["use"] == "style") == style]
+    for style, area in [(s, a) for s in (False, True) for a in sorted({r["area"] for r in refs})]:
+        px = [_fit(r["px"], 768, 768, 0.0) for r in refs if (r["use"] == "style") == style and r["area"] == area]
         if px:
-            model = _call("IPAdapterAdvanced", model=model, ipadapter=ip, image=torch.cat(px), clip_vision=eye, weight=strength, weight_type="style transfer" if style else "linear",
-                          combine_embeds="concat" if len(px) == 1 else "average", start_at=0.0, end_at=1.0, embeds_scaling="V only")[0]
+            mask = _area_mask(c, area)
+            model = _call("IPAdapterAdvanced", model=model, ipadapter=ip, image=torch.cat(px), clip_vision=eye, weight=max(r.get("strength", strength) for r in refs if r["area"] == area) if area else strength, weight_type=o.get("weight_type") if o.get("weight_type") not in (None, "おすすめ") else "style transfer" if style else "linear",
+                          combine_embeds=o.get("combine") if o.get("combine") not in (None, "おすすめ") else "concat" if len(px) == 1 else "average",
+                          start_at=o.get("start", 0.25), end_at=o.get("end", 1.0), embeds_scaling=o.get("scaling", "V only"), **({} if mask is None else {"attn_mask": mask}))[0]
+    if any(r["area"] for r in refs):
+        model = model.clone()
+        model.model_options["transformer_options"] = {**model.model_options["transformer_options"], "cca_no_crop": True}
     return _place_only(model, clip, words) if only else (model, clip)
 
 
@@ -1191,7 +1386,7 @@ def _stage_loras(model, stages):
 
     @contextlib.contextmanager
     def within(how):
-        if busy:  # もう効かせている中から、もう一度呼ばれたとき
+        if busy or not stages.get(how):  # もう効かせている中からの呼び出しと、足す LoRA が無い段階は素通し
             yield
             return
         put = []
@@ -1216,6 +1411,14 @@ def _stage_loras(model, stages):
         with within(getattr(c.get("ref_latents_method"), "cond", c.get("ref_latents_method"))):
             return before(apply_model, args) if before else apply_model(args["input"], args["timestep"], **c)
     model.set_model_unet_function_wrapper(run)
+    # 枠ごとの参照画像は、範囲別指定の処理の中で参照の潜在画像が足される。その内側でも LoRA を選び直す
+    from comfy.patcher_extension import WrappersMP
+
+    def inner(executor, *a, **k):
+        v = k.get("ref_latents_method")
+        with within(getattr(v, "cond", v)):
+            return executor(*a, **k)
+    model.add_wrapper_with_key(WrappersMP.APPLY_MODEL, "cca_ref_lora", inner)
     return within
 
 
@@ -1331,7 +1534,7 @@ def _krea2(model, clip, vae, refs, strength, c, pose=None):
         if min(begin, 1.0) > end:
             add(enc(plain(no), *a, **k), end, min(begin, 1.0))
         if refs and begin < 1.0:
-            x = "" if neg else t if any(n.lower() in t.lower() for n in names) else moss_text(refs, names, t)
+            x = "" if neg else t if any(n.lower() in t.lower() for n in names) else ", ".join([t, *(f"from {n}" for n in names[:len(refs)])])
             for n, w in zip(names, called):
                 x = re.sub(rf"(?i)\b{n}\b", w, x)
             add(see(x, eyes, KREA_EDIT.replace("{img}", "<|vision_start|><|image_pad|><|vision_end|>" * len(eyes))), begin, 1.0, lats, REFS)

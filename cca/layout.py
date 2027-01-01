@@ -38,7 +38,7 @@ def parse_boxes(value):
         shape = b.get("shape") if b.get("shape") in ("circle", "tri1", "tri2", "tri3") else "rect"
         out.append({"x": x, "y": y, "w": w, "h": h, "type": typ, "desc": desc, "text": text,
                     "character": bool(b.get("character")) and typ == "obj",
-                    "shape": shape, "fx": bool(b.get("fx")), "fy": bool(b.get("fy")),
+                    "shape": shape, "ref": b["ref"] if isinstance(b.get("ref"), dict) else None, "fx": bool(b.get("fx")), "fy": bool(b.get("fy")),
                     "rot": max(-180.0, min(180.0, rot))})
     return out
 
@@ -67,6 +67,14 @@ def build_elements(boxes):
 def _exec(node_name, **kwargs):
     r = comfy_nodes.NODE_CLASS_MAPPINGS[node_name].execute(**kwargs)
     return (r.result if hasattr(r, "result") else r)[0]
+
+
+def boxes_used(inputs):
+    """枠を生成に使うか: 「範囲別指定を使う」、MOSS / FLUX.3 は「枠を配置の指定として使う」でも使う"""
+    if inputs.get("regional_enable"):
+        return True
+    kind = layout_kind(inputs.get("model_type"), inputs.get("task"))
+    return kind in ("moss", "flux3") and bool(inputs.get("layout_native"))
 
 
 def apply_layout(model_type, task, positive, layout_boxes, width=1024, height=1024):

@@ -23,6 +23,9 @@ const isRegion = () => !!ctx && (ctx.kind === "region" || !!ctx.regional);
 let ui = null;
 let ctx = null;
 const st = { boxes: [], sel: -1, drag: null, aspect: 1 };
+const hist = { past: [], next: [], cur: "[]" };
+let snapOn = true;
+const SNAP_PX = 8;
 const NEWBOX = { x: 0, y: 0, w: 0, h: 0, type: "obj", desc: "", text: "", character: false, shape: "rect", fx: false, fy: false, rot: 0 };
 
 function css() {
@@ -54,8 +57,9 @@ function css() {
 #cca-layout .bx .h[data-c=ne]{right:-7px;top:-7px;cursor:nesw-resize}#cca-layout .bx .h[data-c=sw]{left:-7px;bottom:-7px;cursor:nesw-resize}
 #cca-layout .side{width:400px;border-left:1px solid #303744;display:flex;flex-direction:column;min-height:0}
 #cca-layout .list{flex:1;overflow:auto;padding:10px;display:flex;flex-direction:column;gap:10px}
-#cca-layout .row{border:1px solid #303744;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;background:#151920}
+#cca-layout .row{position:relative;border:1px solid #303744;border-radius:8px;padding:8px;display:flex;flex-direction:column;gap:6px;background:#151920}
 #cca-layout .row.on{border-color:#3db4a6}
+#cca-layout .row .edge{position:absolute;inset:-1px;border:1px solid;border-radius:inherit;pointer-events:none}
 #cca-layout .row .top{display:flex;gap:6px;align-items:center}
 #cca-layout .row .no{font-weight:700;color:black !important;border-radius:4px;padding:0 8px;background:var(--c) !important}
 #cca-layout .bx.shaped{border:1px dashed var(--c) !important;background:none !important}
@@ -64,10 +68,18 @@ function css() {
 #cca-layout .row .rotrow{flex-wrap:nowrap;align-items:center;gap:8px}
 #cca-layout .row .rotrow input[type=range]{flex:1;width:auto;min-width:0;padding:0;border:0;background:none !important}
 #cca-layout .row input:not([type=radio]),#cca-layout .row textarea{width:100%;box-sizing:border-box}
-#cca-layout .row textarea{resize:vertical;min-height:4.6em;line-height:1.45}
+#cca-layout .row textarea{resize:vertical;min-height:9.2em;line-height:1.45}
 #cca-layout .row .shp{display:flex;flex-wrap:wrap;gap:2px 12px;font-size:13px;color:inherit}
 #cca-layout .row .shp label{display:flex;align-items:center;gap:4px;cursor:pointer}
 #cca-layout .row .shp input{width:auto;margin:0}
+#cca-layout .row .pick{display:flex;flex-direction:column;gap:6px}
+#cca-layout .row .pick .drop{height:190px;flex:none;border:2px dashed var(--line,#3a4250);border-radius:8px;display:flex;align-items:center;justify-content:center;text-align:center;cursor:pointer;overflow:hidden;padding:8px}
+#cca-layout .row .pick .drop img{max-width:100%;max-height:100%;object-fit:contain}
+#cca-layout .row .pick .line{display:flex;gap:6px}
+#cca-layout .row .pick select{flex:1;min-width:0}
+#cca-layout .row .pick .line input[type=text],#cca-layout .row .pick .line input[type=range]{flex:1;width:auto;min-width:0}
+#cca-layout .row .pick .line input[type=range]{padding:0;border:0;background:none !important}
+#cca-layout .row .pick .line input[type=number]{flex:none;width:5em}
 #cca-layout .row .sp{flex:1}
 #cca-layout .row button{padding:3px 8px}
 #cca-layout .empty{color:inherit;padding:10px}
@@ -87,7 +99,7 @@ function build() {
       <div class="stagewrap"><div class="stage"><div class="grid"></div></div></div>
       <div class="side"><div class="list"></div></div>
     </div>
-    <div class="ft"><button data-a="clear">すべて消す</button><span class="hint" style="color:inherit;font-size:13px">選んだ枠は Delete キーでも消せます</span>
+    <div class="ft"><button data-a="snap">スナップ</button><button data-a="undo" title="元に戻す(Ctrl+Z)">元に戻す</button><button data-a="redo" title="やり直す(Ctrl+Y)">やり直す</button><button data-a="clear">すべて消す</button><span class="hint" style="color:inherit;font-size:13px">選んだ枠は Delete キーでも消せます</span>
       <span class="sp"></span><button data-a="cancel">キャンセル</button><button class="pri" data-a="ok">この枠を使う</button></div>
   </div>`;
   document.body.appendChild(ui);
@@ -98,12 +110,24 @@ function build() {
       if (weightKey(e.target, e.key === "ArrowUp" ? 1 : -1)) e.preventDefault();
       return;
     }
+    const inText = /TEXTAREA/.test(e.target?.tagName || "") || e.target?.type === "text";
+    const key = e.key.toLowerCase();
+    if ((e.ctrlKey || e.metaKey) && !inText && (key === "z" || key === "y")) {
+      e.preventDefault();
+      step(key === "y" || e.shiftKey ? 1 : -1);
+      return;
+    }
     if (e.key === "Escape") close();
     else if ((e.key === "Delete" || e.key === "Backspace") && !typing && st.sel >= 0) { remove(st.sel); }
   });
   ui.querySelector('[data-a="clear"]').onclick = () => { st.boxes = []; st.sel = -1; render(); };
+  ui.querySelector('[data-a="snap"]').onclick = () => { snapOn = !snapOn; buttons(); };
+  ui.querySelector('[data-a="undo"]').onclick = () => step(-1);
+  ui.querySelector('[data-a="redo"]').onclick = () => step(1);
+  ui.addEventListener("change", commit);
+  ui.addEventListener("input", () => { ui.querySelector('[data-a="undo"]').disabled = false; });
   ui.querySelector('[data-a="cancel"]').onclick = () => close();
-  ui.querySelector('[data-a="ok"]').onclick = () => { ctx?.onSave?.(st.boxes.map((b) => ({ ...b }))); close(); };
+  ui.querySelector('[data-a="ok"]').onclick = () => { ctx?.onSave?.(st.boxes.map(({ ref, ...b }) => (ref?.image ? { ...b, ref } : b))); close(); };
   const stage = ui.querySelector(".stage");
   stage.addEventListener("pointerdown", onDown);
   stage.addEventListener("pointermove", onMove);
@@ -128,11 +152,60 @@ function frac(e) {
   return [clamp((e.clientX - r.left) / r.width, 0, 1), clamp((e.clientY - r.top) / r.height, 0, 1)];
 }
 
+// 元に戻す・やり直す: 枠の内容が変わるたびに 1 件残す
+function commit() {
+  if (st.drag) return;
+  const now = JSON.stringify(st.boxes);
+  if (now !== hist.cur) {
+    hist.past.push(hist.cur);
+    if (hist.past.length > 100) hist.past.shift();
+    hist.next = [];
+    hist.cur = now;
+  }
+  buttons();
+}
+function step(dir) {
+  commit();
+  const from = dir < 0 ? hist.past : hist.next, to = dir < 0 ? hist.next : hist.past;
+  if (!from.length || st.drag) return;
+  to.push(hist.cur);
+  hist.cur = from.pop();
+  st.boxes = JSON.parse(hist.cur);
+  st.sel = Math.min(st.sel, st.boxes.length - 1);
+  render();
+}
+function buttons() {
+  ui.querySelector('[data-a="undo"]').disabled = !hist.past.length;
+  ui.querySelector('[data-a="redo"]').disabled = !hist.next.length;
+  ui.querySelector('[data-a="snap"]').classList.toggle("pri", snapOn);
+}
+
+// スナップ: 画像の端・中央・10% の目盛り・ほかの枠の端と中央に吸着する
+function snapTargets(axis, skip) {
+  const pos = axis === "x" ? "x" : "y", size = axis === "x" ? "w" : "h";
+  const list = [];
+  for (let k = 0; k <= 10; k++) list.push(k / 10);
+  st.boxes.forEach((b, i) => {
+    if (i !== skip && !(isRegion() && Number(b.rot))) list.push(b[pos], b[pos] + b[size] / 2, b[pos] + b[size]);
+  });
+  return list;
+}
+// points のどれかが近い目標に合うように、ずらす量を返す
+function snapShift(axis, points, skip) {
+  if (!snapOn) return 0;
+  let best = 0, dist = SNAP_PX / pxSize()[axis === "x" ? 0 : 1];
+  for (const t of snapTargets(axis, skip)) {
+    for (const p of points) if (Math.abs(t - p) <= dist) { dist = Math.abs(t - p); best = t - p; }
+  }
+  return best;
+}
+const snapAt = (axis, v, skip) => v + snapShift(axis, [v], skip);
+
 function onDown(e) {
   if (e.button !== 0) return;
   const stage = e.currentTarget;
   stage.setPointerCapture(e.pointerId);
-  const [x, y] = frac(e);
+  let [x, y] = frac(e);
   const h = e.target.closest(".h");
   const bx = e.target.closest(".bx");
   if (h && bx) {
@@ -142,6 +215,7 @@ function onDown(e) {
     st.sel = Number(bx.dataset.i);
     st.drag = { mode: "move", i: st.sel, x0: x, y0: y, orig: { ...st.boxes[st.sel] } };
   } else {
+    x = snapAt("x", x, -1); y = snapAt("y", y, -1);
     st.boxes.push({ ...NEWBOX, x, y, ci: nextColor() });
     st.sel = st.boxes.length - 1;
     st.drag = { mode: "new", i: st.sel, x0: x, y0: y };
@@ -151,13 +225,20 @@ function onDown(e) {
 function onMove(e) {
   const d = st.drag;
   if (!d) return;
-  const [x, y] = frac(e);
+  let [x, y] = frac(e);
   const b = st.boxes[d.i];
+  const turned = isRegion() && Number(d.orig?.rot);
+  if (d.mode === "new" || (d.mode === "resize" && !turned)) { x = snapAt("x", x, d.i); y = snapAt("y", y, d.i); }
   if (d.mode === "new") {
     b.x = Math.min(d.x0, x); b.y = Math.min(d.y0, y); b.w = Math.abs(x - d.x0); b.h = Math.abs(y - d.y0);
   } else if (d.mode === "move") {
-    b.x = clamp(d.orig.x + x - d.x0, 0, 1 - d.orig.w);
-    b.y = clamp(d.orig.y + y - d.y0, 0, 1 - d.orig.h);
+    let nx = d.orig.x + x - d.x0, ny = d.orig.y + y - d.y0;
+    if (!turned) {
+      nx += snapShift("x", [nx, nx + d.orig.w / 2, nx + d.orig.w], d.i);
+      ny += snapShift("y", [ny, ny + d.orig.h / 2, ny + d.orig.h], d.i);
+    }
+    b.x = clamp(nx, 0, 1 - d.orig.w);
+    b.y = clamp(ny, 0, 1 - d.orig.h);
   } else {
     const o = d.orig;
     const west = d.c.includes("w"), north = d.c.includes("n");
@@ -251,6 +332,52 @@ function renderBoxes() {
     stage.appendChild(el);
   });
 }
+function pickerHtml(r) {
+  const p = ctx.picker, v = r.image, [lu, ls, lw] = p.labels();
+  const opts = (list, sel) => list.map(([o, t]) => `<option value="${esc(o)}"${o === sel ? " selected" : ""}>${esc(t)}</option>`).join("");
+  const list = p.list();
+  if (v && !list.some(([o]) => o === v)) list.push([v, v]);
+  return `<div class="pick"><div class="drop">${v ? `<img src="${esc(p.url(v))}" alt="">` : "<span>クリックして選ぶ<br>またはここにドロップ</span>"}</div>
+    <div class="line"><select data-pick>${opts(list, v || p.none)}</select><button data-a="relist">更新</button></div>
+    <div class="line"><button data-a="upload">${v ? "入れ替え" : "挿入"}</button><button data-a="unset">外す</button></div>
+    <span>${esc(lu)}</span><div class="line"><select data-f="use">${opts(p.uses(), r.use)}</select></div>
+    <span>${esc(ls)}</span><div class="line"><input type="text" data-f="subject" value="${esc(r.subject || "")}" placeholder="fluffy toy"><button data-a="name">📝 画像から作る</button></div>
+    <span>${esc(lw)}</span><div class="line"><input type="range" data-f="strength" min="0" max="2" step="0.05" value="${r.strength}"><input type="number" data-f="strength" min="0" max="2" step="0.05" value="${r.strength}"></div></div>`;
+}
+function bindPicker(row, b) {
+  const use = row.querySelector("[data-useref]");
+  if (use) use.onchange = () => {
+    b.ref = use.checked ? { image: "", use: ctx.picker.uses()[0]?.[0] || "", subject: "", strength: 0.8 } : null;
+    render();
+  };
+  const box = row.querySelector(".pick");
+  if (!box) return;
+  const p = ctx.picker, r = b.ref;
+  const setImage = (v) => { if (ctx) { r.image = v && v !== p.none ? v : ""; render(); } };
+  const take = async (f) => { const v = await p.upload(f); if (v) setImage(v); };
+  const choose = () => {
+    const f = document.createElement("input");
+    f.type = "file"; f.accept = "image/*";
+    f.onchange = () => { if (f.files[0]) take(f.files[0]); };
+    f.click();
+  };
+  const drop = box.querySelector(".drop");
+  drop.onclick = choose;
+  drop.ondragover = (e) => e.preventDefault();
+  drop.ondrop = (e) => { e.preventDefault(); const f = [...e.dataTransfer.files].find((x) => x.type.startsWith("image/")); if (f) take(f); };
+  box.querySelector('[data-a="upload"]').onclick = choose;
+  box.querySelector("[data-pick]").onchange = (e) => setImage(e.target.value);
+  box.querySelector('[data-a="relist"]').onclick = async () => { await p.reload(); if (ctx) render(); };
+  box.querySelector('[data-a="unset"]').onclick = () => setImage("");
+  for (const el of box.querySelectorAll("[data-f]")) el.oninput = el.onchange = () => {
+    for (const o of box.querySelectorAll(`[data-f="${el.dataset.f}"]`)) if (o !== el) o.value = el.value;
+    r[el.dataset.f] = el.dataset.f === "strength" ? Number(el.value) : el.value;
+  };
+  const add = row.querySelector('[data-a="addtext"]');
+  if (add) add.onclick = () => { b.desc = p.add(r, b.desc || ""); render(); };
+  const name = box.querySelector('[data-a="name"]');
+  name.onclick = async () => { const t = await p.name(name, r.image); if (t && ctx) { r.subject = t; render(); } };
+}
 function renderList() {
   const list = ui.querySelector(".list");
   if (!st.boxes.length) {
@@ -261,6 +388,7 @@ function renderList() {
   list.innerHTML = st.boxes.map((b, i) => {
     const kind = b.type === "text" ? "text" : b.character ? "character" : "obj";
     return `<div class="row${i === st.sel ? " on" : ""}" data-i="${i}">
+      <span class="edge" data-no-theme style="border-color:${colorOf(b, i)}"></span>
       <div class="top"><span class="no" data-no-theme style="--c:${colorOf(b, i)};background:${colorOf(b, i)}">${i + 1}</span>
         <select data-k="kind"><option value="obj">物</option><option value="character">人物</option><option value="text">文字</option></select>
         <span class="sp"></span>
@@ -268,13 +396,17 @@ function renderList() {
         <button data-a="up" title="奥へ(番号を小さく)">↑</button><button data-a="down" title="手前へ(番号を大きく)">↓</button><button data-a="del" title="この枠を消す">✕</button></div>
       ${region ? `<div class="shp">${SHAPES.map(([k, t]) => `<label><input type="radio" name="shp-${i}" value="${k}"${(b.shape || "rect") === k ? " checked" : ""}> ${t}</label>`).join("")}</div>` : ""}
       ${region ? `<div class="shp rotrow"><span>回転(度)</span><input type="range" data-k="rot" min="-180" max="180" step="1" value="${Number(b.rot) || 0}"><input type="number" data-k="rot" min="-180" max="180" step="1" value="${Number(b.rot) || 0}" style="width:5em;flex:none"></div>` : ""}
-      <textarea data-k="desc" rows="3" placeholder="何を置くか(英語) 例: a red sports car">${esc(b.desc)}</textarea>
+      ${region && ctx.picker ? `<div class="shp"><label><input type="checkbox" data-useref${b.ref ? " checked" : ""}> この範囲で参照画像を使う</label></div>` : ""}
+      ${region && b.ref && ctx.picker ? pickerHtml(b.ref) : ""}
+      ${region && b.ref?.image && ctx.picker ? `<div><button data-a="addtext">プロンプトに追加</button> <button data-a="ratio">参照画像の比率に合わせる</button></div>` : ""}
+      <textarea data-k="desc" rows="6" placeholder="何を置くか(英語) 例: a red sports car">${esc(b.desc)}</textarea>
       ${kind === "text" ? `<input data-k="text" placeholder="書く文字 例: SUMMER SALE" value="${esc(b.text)}">` : ""}
     </div>`;
   }).join("");
   for (const row of list.querySelectorAll(".row")) {
     const i = Number(row.dataset.i);
     const b = st.boxes[i];
+    row.style.setProperty("border", "1px solid transparent", "important"); // 番号の色の縁は .edge で描く(テーマの色の置き換えを受けないように)
     row.querySelector('[data-k="kind"]').value = b.type === "text" ? "text" : b.character ? "character" : "obj";
     row.onpointerdown = () => { if (st.sel !== i) { st.sel = i; renderBoxes(); for (const r of list.querySelectorAll(".row")) r.classList.toggle("on", r === row); } };
     row.querySelector('[data-k="kind"]').onchange = (e) => {
@@ -289,6 +421,18 @@ function renderList() {
       renderBoxes();
     };
     for (const rd of row.querySelectorAll('.shp input[type="radio"]')) rd.onchange = () => { b.shape = rd.value; fitShape(b); render(); };
+    bindPicker(row, b);
+    const ratio = row.querySelector('[data-a="ratio"]');
+    if (ratio) ratio.onclick = () => {
+      const img = new Image();
+      img.onload = () => {
+        const q = img.naturalWidth / img.naturalHeight / st.aspect; // 枠の幅÷高さ(割合)
+        const w = Math.min(b.w, b.h * q), h = w / q;
+        b.x += (b.w - w) / 2; b.y += (b.h - h) / 2; b.w = w; b.h = h;
+        render();
+      };
+      img.src = ctx.picker.url(b.ref.image);
+    };
     row.querySelector('[data-a="up"]').onclick = () => move(i, -1);
     row.querySelector('[data-a="down"]').onclick = () => move(i, 1);
     row.querySelector('[data-a="del"]').onclick = () => remove(i);
@@ -296,7 +440,7 @@ function renderList() {
     if (cite) cite.onclick = () => ctx?.onCite?.(i + 1, cite);
   }
 }
-function render() { renderBoxes(); renderList(); }
+function render() { renderBoxes(); renderList(); commit(); }
 
 function close() {
   ui?.classList.remove("open");
@@ -307,8 +451,10 @@ export function openLayoutEditor(opts) {
   if (!ui) build();
   ctx = opts;
   st.boxes = (opts.boxes || []).map((b, i) => ({ ...NEWBOX, ci: i, ...b }));
+  for (const b of st.boxes) b.ref = b.ref ? { ...b.ref } : null;
   st.sel = -1;
   st.aspect = Math.max(0.1, (opts.width || 1024) / (opts.height || 1024));
+  Object.assign(hist, { past: [], next: [], cur: JSON.stringify(st.boxes) });
   ui.querySelector(".help").textContent = (isRegion() ? HELP.region : HELP[opts.kind]) || HELP.flux3;
   const stage = ui.querySelector(".stage");
   stage.querySelector("img")?.remove();

@@ -1802,7 +1802,9 @@ class CCAHiresFix:
         cfg_h = float(hires["cfg"]) or float(cfg)
         out = comfy_nodes.common_ksampler(m, int(seed), steps_h, cfg_h, sampler_name, scheduler, pos, neg,
                                           latent, denoise=float(hires["denoise"]))[0]
-        return (_call("VAEDecode", samples=out, vae=vae)[0],)
+        img = _call("VAEDecode", samples=out, vae=vae)[0]
+        # 動画系の VAE は (B, T, H, W, C) で返すので、画像の並び (B, H, W, C) にそろえる
+        return img.reshape(-1, *img.shape[-3:]) if img.ndim == 5 else img
 
 
 class CCAEditLatent:

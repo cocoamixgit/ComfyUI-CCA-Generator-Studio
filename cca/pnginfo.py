@@ -308,6 +308,8 @@ class CCASaveImage:
 
     def save_images(self, images, filename_prefix="ComfyUI", prompt=None, extra_pnginfo=None):
         from comfy.cli_args import args
+        if images.ndim == 5:
+            images = images.reshape(-1, *images.shape[-3:])
         full_output_folder, filename, counter, subfolder, filename_prefix = folder_paths.get_save_image_path(
             filename_prefix, self.output_dir, images[0].shape[1], images[0].shape[0])
         params = None

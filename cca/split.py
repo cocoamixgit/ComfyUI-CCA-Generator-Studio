@@ -2,7 +2,7 @@ import copy
 import json
 import logging
 
-from .layout import apply_layout, boxes_used
+from .layout import apply_layout, boxes_in_prompt, boxes_used
 from .regional import NEGW_META_KEYS, REGIONAL_META_KEYS, adv_supported, build_config, extract_negw, strip_boxes
 from .panel import OUTPUT_MAP, PARTS
 from .refer import KEYS as REFER_KEYS
@@ -93,7 +93,7 @@ def split_panels(prompt):
                 text = draw_prompt(inputs, text)
         except Exception:  # noqa: BLE001
             logging.exception("[CCA Generator] 参照画像の指定を足せませんでした")
-        boxes = inputs.get("layout_boxes", "") or ""
+        boxes = (inputs.get("layout_boxes", "") or "") if boxes_in_prompt(inputs) else ""
         try:
             pp["positive"] = apply_layout(inputs.get("model_type"), inputs.get("task"), text, boxes,
                                           inputs.get("width"), inputs.get("height"))

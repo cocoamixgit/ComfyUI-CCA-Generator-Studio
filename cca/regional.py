@@ -16,7 +16,7 @@ METHOD_VALUE = "Value に負の重みを掛ける(UNet 系だけ)"
 METHOD_DIFF = "予測の差を引く"
 FEATHER_DEFAULT, MARGIN_DEFAULT = 3.0, 8
 NEGW_PRESET_KEYS = ("negw_method", "negw_strength", "negw_turbo_gain")
-REGIONAL_PRESET_KEYS = ("regional_common", "regional_switch", "regional_feather", "regional_margin", "regional_rate", "regional_main_first")
+REGIONAL_PRESET_KEYS = ("regional_common", "regional_switch", "regional_feather", "regional_margin", "regional_rate", "regional_main_first", "regional_main_start")
 PRESET_KEYS = {"negw": NEGW_PRESET_KEYS, "regional": REGIONAL_PRESET_KEYS}
 NEGW_META_KEYS = ("negw_enable",) + NEGW_PRESET_KEYS
 REGIONAL_META_KEYS = ("regional_enable", "layout_native") + REGIONAL_PRESET_KEYS
@@ -35,7 +35,7 @@ def adv_presets():
                           "negw_turbo_gain": TURBO_GAIN},
                  "regional": {"regional_common": False, "regional_switch": 0,
                               "regional_feather": FEATHER_DEFAULT, "regional_margin": MARGIN_DEFAULT,
-                               "regional_rate": 100, "regional_main_first": 0}}
+                               "regional_rate": 100, "regional_main_first": 0, "regional_main_start": 0}}
             for mt in TYPE_INFO if adv_supported(mt, "T2I")}
 
 
@@ -101,6 +101,7 @@ def _build_config(inputs, model_type, task, positive, negative, boxes=""):
                              "gain": max(0.0, _f(inputs.get("negw_turbo_gain"), TURBO_GAIN))}
     from .layout import parse_boxes
     boxes_obj = [b for b in (parse_boxes(boxes) if boxes else []) if b["desc"]]
+    from .layout import boxes_in_prompt
     if inputs.get("regional_enable"):
         if not boxes_obj:
             print("[CCA Generator] 範囲別指定: 何か書いた枠がありません"
@@ -117,8 +118,11 @@ def _build_config(inputs, model_type, task, positive, negative, boxes=""):
                 "margin": max(0, int(_f(inputs.get("regional_margin"), MARGIN_DEFAULT))),
                 "common": bool(inputs.get("regional_common", False)),
                 "rate": max(0.0, min(100.0, _f(inputs.get("regional_rate"), 100))) / 100.0,
+                "main_start": max(0.0, min(100.0, _f(inputs.get("regional_main_start"), 0))) / 100.0,
                 "main_first": max(0.0, min(100.0, _f(inputs.get("regional_main_first"), 0))) / 100.0,
                 "pos": pos, "neg": str(negative or ""),
+                # 枠の内容をメインに組み込んだときは、メインだけの区間は枠なしの文で描く
+                "plain_main": boxes_in_prompt(dict(inputs, model_type=model_type, task=task)),
             }
     return (json.dumps(cfg) if cfg else None), pos, boxes
 
@@ -337,6 +341,11 @@ class CCAGenAdv:
             state["mode"] = "sub"
             enc_pc = _encode(clip, ", ".join(t for t in (neg.get("base", ""), neg["text"]) if t))
             enc_nu = _encode(clip, ", ".join(t for t in (neg.get("neg", ""), neg["text"]) if t))
+        enc_main = enc_main_pc = None
+        if reg and reg.get("plain_main") and reg.get("main_first", 0) > reg.get("main_start", 0):
+            enc_main = _encode(clip, reg["pos"])
+            if neg and not unet:
+                enc_main_pc = _encode(clip, ", ".join(t for t in (reg["pos"], neg["text"]) if t))
         regions = []
         if reg:
             for i, rect in enumerate(reg["rects"]):
@@ -379,7 +388,11 @@ class CCAGenAdv:
             try:
                 if sig is not None and len(sig) > 1:
                     n = max(len(sig) - 1, 1)
-                    idx = min(int(round(pct_cfg * n)) - 1, n - 1)
+                    # 枠の中に収める強さは、メインだけで描く手順を除いた範囲別の手順に対する割合
+                    m0 = int(round(main_start * n))
+                    m1 = int(round(main_first * n)) if main_first > main_start else m0
+                    k = int(round(pct_cfg * (n - (m1 - m0))))
+                    idx = min((k if k <= m0 else k + (m1 - m0)) - 1, n - 1)
                     thr = None if idx < 0 else float(sig[idx])
                     if idx < 0:
                         return False
@@ -399,20 +412,28 @@ class CCAGenAdv:
 
         main_first = float((reg or {}).get("main_first", 0.0))
 
-        def main_only(t, to):
-            # メインのプロンプトの適用率: 手順の最初のこの割合は、画像全体をメインのプロンプトだけで描いて構図を決める
-            if main_first <= 0.0 or t is None:
+        main_start = float((reg or {}).get("main_start", 0.0))
+
+        def middle_phase(t, to):
+            # 範囲別 → メイン → 範囲別 の真ん中: main_start から main_first の位置まで
+            if main_first <= main_start or main_only(t, to, main_start):
                 return False
-            if main_first >= 1.0:
+            return main_only(t, to, main_first)
+
+        def main_only(t, to, upto):
+            # 手順の最初から upto の位置までに入っているか
+            if upto <= 0.0 or t is None:
+                return False
+            if upto >= 1.0:
                 return True
             sig = (to or {}).get("sample_sigmas")
             if sig is not None and len(sig) > 1:
-                idx = int(round(main_first * (len(sig) - 1))) - 1
+                idx = int(round(upto * (len(sig) - 1))) - 1
                 if idx < 0:
                     return False
                 thr = float(sig[idx])
             else:
-                thr = float(base.model_sampling.percent_to_sigma(main_first))
+                thr = float(base.model_sampling.percent_to_sigma(upto))
             return float(t.flatten()[0]) >= thr * (1.0 - 1e-4) - 1e-6
 
         def conds(x, key, enc):
@@ -456,12 +477,14 @@ class CCAGenAdv:
 
         def body(x, cc, cu, run, t, to, n, aug, tur):
             use_tok = state["mode"] == "unet"
+            main_pos = conds(x, ("main",), enc_main) if enc_main and x.dim() >= 4 and middle_phase(t, to) else None
             if aug:
-                out = run(swap(cc, cu, n, None, conds(x, ("nu",), enc_nu)))
+                out = run(swap(cc, cu, n, main_pos, conds(x, ("nu",), enc_nu)))
             else:
-                out = run(with_neg(cc, cu, n, x) if use_tok else cc)
+                c0 = swap(cc, cu, n, main_pos, None) if main_pos is not None else cc
+                out = run(with_neg(c0, cu, n, x) if use_tok else c0)
             base_out = out.clone() if (any(regions) and state["mode"] == "sub") else out
-            if any(regions) and x.dim() >= 4 and not main_only(t, to):
+            if any(regions) and x.dim() >= 4 and not middle_phase(t, to):
                 H, W = x.shape[-2], x.shape[-1]
                 early = early_phase(t, to) if t is not None else True
                 areas = (to or {}).get("cca_area_refs")
@@ -540,11 +563,14 @@ class CCAGenAdv:
                 return out
             out, base_out = body(x, cc, cu, run, t, to, n, False, sub and 0 in cu)
             if sub and 0 in cu:
-                pc = conds(x, ("pc",), enc_pc)
+                if enc_main_pc and x.dim() >= 4 and middle_phase(t, to):
+                    pc = conds(x, ("main_pc",), enc_main_pc)
+                else:
+                    pc = conds(x, ("pc",), enc_pc)
                 out_pc = run(swap(cc, cu, n, pc, None))
                 gain = gain_t
                 mu = None
-                if any(regions) and x.dim() >= 4 and not main_only(t, to):
+                if any(regions) and x.dim() >= 4 and not middle_phase(t, to):
                     mu = torch.zeros_like(out_pc[:1, :1])
                     for r in (r for r in regions if r):
                         mu = torch.maximum(mu, _make_mask(place(r, x, to), x, out, r.get("shape"), feather).to(mu.dtype))

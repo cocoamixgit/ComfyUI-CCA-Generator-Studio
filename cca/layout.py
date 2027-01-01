@@ -77,6 +77,11 @@ def boxes_used(inputs):
     return kind in ("moss", "flux3") and bool(inputs.get("layout_native"))
 
 
+def boxes_in_prompt(inputs):
+    """MOSS / FLUX.3 の書き方で枠をプロンプトに組み込むか。範囲別指定を使うときは、チェックが無くても使う"""
+    return boxes_used(inputs)
+
+
 def apply_layout(model_type, task, positive, layout_boxes, width=1024, height=1024):
     kind = layout_kind(model_type, task)
     if kind == "region":

@@ -629,6 +629,7 @@ ALL_WIDGETS = [
     "refer_start", "refer_end", "refer_weight_type", "refer_combine", "refer_scaling", "refer_correction", "refer_ref_size", "refer_guide",
     "regional_main_rate",
     "regional_main_first",
+    "regional_main_start",
 ]
 
 LABELS = {
@@ -662,7 +663,7 @@ LABELS = {
     "regional_enable": "範囲別指定を使う", "regional_mode": "区切り方",
     "regional_ratio": "区切りの比率", "regional_common": "各場所のプロンプトの前に、メインのプロンプトを付ける",
     "regional_prompts": "場所ごとのプロンプト", "regional_negatives": "場所ごとのネガティブ",
-    "regional_crop": "領域の描き方(使わない)", "regional_switch": "枠の中に収める強さ(%)", "regional_rate": "範囲別指定の適用率(%)", "regional_main_rate": "メインのプロンプトの適用率(使わない)", "regional_main_first": "メインのプロンプトの適用率(%)", "layout_native": "枠を配置の指定として使う",
+    "regional_crop": "領域の描き方(使わない)", "regional_switch": "枠の中に収める強さ(%)", "regional_rate": "範囲別指定の適用率(%)", "regional_main_rate": "メインのプロンプトの適用率(使わない)", "regional_main_first": "メインプロンプトから範囲別指定の切り替え位置(%)", "regional_main_start": "範囲別指定からメインプロンプトの切り替え位置(%)", "layout_native": "枠を配置の指定として使う",
     "negw_preset": "おすすめ設定", "regional_preset": "おすすめ設定", "negw_method": "マイナスの処理方法", "negw_turbo_gain": "CFG が無いモデルでの倍率",
     "regional_feather": "範囲の縁のぼかし", "regional_margin": "範囲の外側の余白",
     "mid_frame_pos": "途中のフレームの位置(%)",
@@ -796,7 +797,7 @@ def visible_widgets(model_type, task):
     from .regional import adv_supported
     if adv_supported(model_type, task):
         v += ["negw_preset", "negw_enable", "negw_method", "negw_strength", "negw_turbo_gain", "regional_enable", "regional_preset", "regional_common",
-              "regional_switch", "regional_main_first", "regional_rate", "regional_feather", "regional_margin"]
+              "regional_switch", "regional_main_start", "regional_main_first", "regional_rate", "regional_feather", "regional_margin"]
     from .refer import refer_supported
     if refer_supported(model_type, task):
         v += ["refer_enable", "refer_image", "refer_use", "refer_subject", "refer_strength", "refer_image_2", "refer_use_2", "refer_subject_2", "refer_image_3", "refer_use_3", "refer_subject_3", "refer_pose", "refer_pose_strength", "refer_file", "refer_pose_file", "refer_area", "refer_area_2", "refer_area_3"]

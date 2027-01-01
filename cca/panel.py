@@ -1694,6 +1694,7 @@ class CCAGeneratorPanel:
                 "refer_guide": ("FLOAT", {"default": 1.5, "min": 0.0, "max": 5.0, "step": 0.05}),
                 "regional_main_rate": ("INT", {"default": 100, "min": 0, "max": 100, "step": 1}),
                 "regional_main_first": ("INT", {"default": 0, "min": 0, "max": 100, "step": 1}),
+                "regional_main_start": ("INT", {"default": 0, "min": 0, "max": 100, "step": 1}),
             }
         }
 
@@ -1719,8 +1720,8 @@ class CCAGeneratorPanel:
         img1, mask1, img2, ref1, img3, mid, refs = image_values(**{k: kw[k] for k in IMAGE_KEYS if k in kw})
         width, height, steps, cfg, sampler, scheduler, denoise, auto, split, scaled, vlen, vfps, vshift = sampling_values(
             **{k: kw[k] for k in SAMPLING_KEYS if k in kw})
-        from .layout import apply_layout, boxes_used
-        positive = apply_layout(mt, task, kw["positive"], kw.get("layout_boxes", "") if boxes_used(kw) else "", width, height)
+        from .layout import apply_layout, boxes_in_prompt
+        positive = apply_layout(mt, task, kw["positive"], kw.get("layout_boxes", "") if boxes_in_prompt(dict(kw, model_type=mt, task=task)) else "", width, height)
         return (
             positive, kw["negative"], width, height, img1, mask1, img2,
             int(kw["seed"]), steps, cfg, sampler, scheduler, denoise,

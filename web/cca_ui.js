@@ -184,7 +184,7 @@ ${WILDCARD_CSS}
 #cca-ui textarea{resize:vertical;line-height:1.5}
 #cca-ui textarea.pos{min-height:130px}
 #cca-ui textarea.neg{min-height:70px}
-#cca-ui input[type=checkbox]{width:auto;accent-color:var(--accent)}
+#cca-ui input[type=checkbox],#cca-ui input[type=radio]{width:auto;accent-color:var(--accent)}
 #cca-ui input[type=range]{padding:0;accent-color:var(--accent);border:none;background:transparent}
 #cca-ui .rng{display:grid;grid-template-columns:1fr 82px;gap:8px;align-items:center}
 #cca-ui .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
@@ -489,7 +489,7 @@ function rangeField(name, min, max, step) {
 const ADV_PRESET_REC = "おすすめ", ADV_PRESET_CUSTOM = "自分の設定";
 const ADV_KEYS = {
   negw: ["negw_method", "negw_strength", "negw_turbo_gain"],
-  regional: ["regional_common", "regional_switch", "regional_feather", "regional_margin", "regional_rate", "regional_main_first"],
+  regional: ["regional_common", "regional_switch", "regional_feather", "regional_margin", "regional_rate", "regional_main_first", "regional_main_start"],
 };
 const advKeysOf = (g) => CCA.SPEC?.adv_keys?.[g] || ADV_KEYS[g];
 const advRead = (g, mt) => { try { return JSON.parse(localStorage.getItem(`cca_adv_${g}_${mt}`) || "null"); } catch { return null; } };
@@ -678,17 +678,22 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </details>
 
       <details class="card" id="cca-sec-reg" data-sec="reg" data-remember>
-        <summary>範囲別指定${ib("reg")}</summary>${ibox("reg", '<div><b>範囲別指定</b></div><div>画像に範囲(四角・円・三角)を枠で描き、範囲ごとに別のプロンプトを使います。通常のプロンプトは、どの範囲にも入っていない部分を埋めます。</div><div><b>枠の指定</b></div><div id="cca-layout-text"></div><div>何も書いていない範囲は使われません。「範囲別指定を使う」のチェックを外すと、枠があっても領域としては使われません。</div><div>「枠を配置の指定として使う」は MOSS / FLUX.3 専用の書き方です。範囲別指定を使うときは、チェックが無くても使います。</div><div><b>おすすめ設定</b></div><div>「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div><div><b>枠の中に収める強さ(%)</b></div><div>上げるほど、はみ出しにくくなります。0 ははみ出ることがあります(初期値)。100 は枠の中に収まります。</div><div><b>メインのプロンプトの適用率(%)</b></div><div>生成の最初のこの割合は、画像全体をメインのプロンプトで描いて構図を決め、その後は範囲ごとに描きます。0 は使いません(初期値)。上げるほどメインのプロンプトの構図が残り、範囲の指定は弱くなります。</div><div><b>範囲別指定の適用率(%)</b></div><div>100 は枠の指定がそのまま効きます(初期値)。下げるほど通常のプロンプトが強くなり、0 は範囲別指定を使わないのと同じになります。</div><div>範囲の参照画像は、適用率を下げても弱くなりません(0 を除く)。</div><div><b>範囲の縁のぼかし</b></div><div>境界線だけをなじませます。上げるほど、境目がなめらかになります。</div>')}
-        <label class="row" style="margin-bottom:8px" data-field="regional_enable"><input type="checkbox" data-w="regional_enable"> <b>範囲別指定を使う</b></label>
-        <div class="layoutrow hide" id="cca-layout-row">
-          <div class="row" style="gap:6px"><button id="cca-layout-open">▭ 枠で配置を指定する</button>
-            <span class="hint grow" id="cca-layout-sum">枠はまだありません</span><button id="cca-layout-clear" class="hide">枠を外す</button></div>
-          <label class="row" style="margin:6px 0" data-field="layout_native" title="オン: 枠の位置と中に書いた内容を、プロンプトに加えます。"><input type="checkbox" data-w="layout_native"> <span>枠を配置の指定として使う</span></label>
+        <summary>範囲別指定${ib("reg")}</summary>${ibox("reg", '<div><b>範囲別指定</b></div><div>画像に範囲(四角・円・三角)を枠で描き、範囲ごとに別のプロンプトを使います。通常のプロンプトは、どの範囲にも入っていない部分を埋めます。</div><div><b>枠の指定</b></div><div id="cca-layout-text"></div><div>何も書いていない範囲は使われません。範囲別指定をオフにすると、枠があっても領域としては使われません。</div><div>枠の使い方を選んでください。MOSS / FLUX.3 では、CCAの範囲別指定とモデル本来の配置指示を切り替えられます。</div><div><b>おすすめ設定</b></div><div>「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div><div><b>枠の中に収める強さ(%)</b></div><div>上げるほど、はみ出しにくくなります。0 ははみ出ることがあります(初期値)。100 は枠の中に収まります。</div><div><b>範囲別指定からメインプロンプトの切り替え位置(%)</b></div><div><b>メインプロンプトから範囲別指定の切り替え位置(%)</b></div><div>上の2つで、範囲別 → メインプロンプト → 範囲別 の順に切り替えます。1つ目の位置までは範囲ごとに描き、そこから2つ目の位置までは画像全体をメインのプロンプトで描き、残りは範囲ごとに描きます。2つ目が1つ目以下のときは、メインプロンプトだけの区間はありません(初期値はどちらも 0)。</div><div><b>範囲別指定の適用率(%)</b></div><div>100 は枠の指定がそのまま効きます(初期値)。下げるほど通常のプロンプトが強くなり、0 は範囲別指定を使わないのと同じになります。</div><div>範囲の参照画像は、適用率を下げても弱くなりません(0 を除く)。</div><div><b>範囲の縁のぼかし</b></div><div>境界線だけをなじませます。上げるほど、境目がなめらかになります。</div>')}
+          <div id="cca-layout-modes" class="hide" role="radiogroup" aria-label="枠の使い方">
+            <label class="row" style="margin-bottom:8px"><input type="radio" name="cca-layout-mode" data-layout-mode="off"> <b>機能オフ</b></label>
+            <label class="row" style="margin-bottom:8px" data-layout-option="region"><input type="radio" name="cca-layout-mode" data-layout-mode="region"> <b>CCAの範囲別指定として利用</b></label>
+            <label class="row" style="margin-bottom:8px" data-layout-option="native"><input type="radio" name="cca-layout-mode" data-layout-mode="native"> <b>MOSS / FLUX.3 の標準の配置指示として利用</b></label>
+          </div>
+        <div class="layoutrow hide" id="cca-layout-row" style="margin:0 0 10px">
+          <div class="row" style="gap:6px;justify-content:flex-start"><button id="cca-layout-open">▭ 枠で配置を指定する</button></div>
+          <label class="row hide" data-field="layout_native"><input type="checkbox" data-w="layout_native"></label>
+          <div class="hint" id="cca-layout-sum" style="margin-top:4px;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden">枠はまだありません</div>
         </div>
+        <label class="row" style="margin-bottom:8px" data-field="regional_enable"><input type="checkbox" data-w="regional_enable"> <b>範囲別指定を使う</b></label>
         ${field("regional_preset", sel("regional_preset"))}
         <label class="row" style="margin-bottom:8px" data-field="regional_common"><input type="checkbox" data-w="regional_common"> <span>各場所のプロンプトの前に、メインのプロンプトを付ける</span></label>
         <div class="hint" style="margin:4px 0 8px">枠の中に収める強さ: 上げるほど、はみ出しにくくなります。<br>範囲の縁のぼかし: 境界線だけをなじませます。</div>
-        <div class="grid">${rangeField("regional_switch", 0, 100, 1)}${rangeField("regional_main_first", 0, 100, 1)}${rangeField("regional_rate", 0, 100, 1)}${rangeField("regional_feather", 0.5, 32, 0.5)}${field("regional_margin", num("regional_margin", 1, 'min="0" max="64"'))}</div>
+        <div class="grid">${rangeField("regional_switch", 0, 100, 1)}${rangeField("regional_main_start", 0, 100, 1)}${rangeField("regional_main_first", 0, 100, 1)}${rangeField("regional_rate", 0, 100, 1)}${rangeField("regional_feather", 0.5, 32, 0.5)}${field("regional_margin", num("regional_margin", 1, 'min="0" max="64"'))}</div>
       </details>
 
       ${tileHtml(ib, ibox)}
@@ -1154,7 +1159,7 @@ async function setW(name, value) {
   } finally {
     busy = false;
   }
-  if (["model_type", "task"].includes(name)) refresh();
+  if (["model_type", "task", "regional_enable"].includes(name)) refresh();
   else refreshLight();
 }
 
@@ -1239,6 +1244,15 @@ function bind() {
     advWrite(g, mt, advValues(n, g));
     if (W(n, `${g}_preset`)?.value !== ADV_PRESET_CUSTOM) await setW(`${g}_preset`, ADV_PRESET_CUSTOM);
   };
+  for (const el of $$("[data-layout-mode]")) {
+    el.addEventListener("change", async () => {
+      if (!el.checked) return;
+      const mode = el.dataset.layoutMode;
+      await setW("regional_enable", mode === "region");
+      await setW("layout_native", mode === "native");
+      refresh();
+    });
+  }
   for (const el of $$("[data-w], [data-range]")) {
     const name = el.dataset.w || el.dataset.range;
     const pg = Object.keys(ADV_KEYS).find((g) => name === `${g}_preset`);
@@ -1520,10 +1534,6 @@ function bind() {
   $("#cca-mguide-open").onclick = () => openGuideForCurrent();
   $("#cca-audio-ex").onclick = () => insertAudioExample();
   $("#cca-layout-open").onclick = () => openLayout();
-  $("#cca-layout-clear").onclick = async () => {
-    await setW("layout_boxes", "");
-    refresh();
-  };
   $("#cca-clear-hist").onclick = async () => {
     if (!history.length) return;
     if (!await confirm(`下の一覧(${history.length} 件)を消去しますか?\nファイルは消えません(フォルダに残ります)。`)) return;
@@ -4474,13 +4484,23 @@ function layoutKind(n) {
 }
 function refreshLayout(n, vis) {
   const kind = vis.has("layout_boxes") ? layoutKind(n) : null;
+  // 「枠の使い方」を出すときは、同じ役目のチェックボックスを隠す
+  $('[data-field="regional_enable"]').classList.toggle("hide", !!kind || !vis.has("regional_enable"));
   $("#cca-layout-row").classList.toggle("hide", !kind);
+  $("#cca-layout-modes").classList.toggle("hide", !kind);
+  $("#cca-layout-modes").classList.toggle("hide", !kind);
   if (!kind) return;
-  $('[data-field="layout_native"]').classList.toggle("hide", !vis.has("layout_native"));
+  $('[data-field="layout_native"]').classList.add("hide");
+  const hasRegion = vis.has("regional_enable");
+  const hasNative = vis.has("layout_native");
+  $('[data-layout-option="region"]').classList.toggle("hide", !hasRegion);
+  $('[data-layout-option="native"]').classList.toggle("hide", !hasNative);
+  const mode = W(n, "layout_native")?.value ? "native" : W(n, "regional_enable")?.value ? "region" : "off";
+  for (const el of $$("[data-layout-mode]")) el.checked = el.dataset.layoutMode === mode;
   const boxes = parseLayout(W(n, "layout_boxes")?.value);
   const sum = layoutSummary(boxes);
   $("#cca-layout-sum").textContent = sum || "枠はまだありません(使わなくても生成できます)";
-  $("#cca-layout-clear").classList.toggle("hide", !boxes.length);
+  $("#cca-layout-sum").title = sum || "";
   $("#cca-layout-open").textContent = boxes.length ? "▭ 枠を編集する" : "▭ 枠で配置を指定する";
   $("#cca-layout-text").innerHTML = LAYOUT_HELP[kind] || "";
 }

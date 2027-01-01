@@ -474,7 +474,7 @@ def build_config(inputs, model_type, task, exists=None):
     boxes = _boxes(inputs, refs)
     if k not in ("ipa",) and boxes:
         if not inputs.get("regional_enable"):
-            raise ValueError(tr("このモデルで参照画像を枠だけに使うには、「範囲別指定を使う」にチェックを入れてください。"))
+            raise ValueError(tr("このモデルで参照画像を枠だけに使うには、範囲別指定をオンにしてください。"))
         written = [i for i, b in enumerate(boxes) if b["desc"]]
         for r in refs:
             if r["area"] and r["area"] - 1 not in written:

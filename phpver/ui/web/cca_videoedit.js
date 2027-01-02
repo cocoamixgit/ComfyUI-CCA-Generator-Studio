@@ -1,9 +1,9 @@
 import "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm, prompt } from "./cca_i18n.js";
-import { setFontPreview } from "./cca_theme.js";
+import { setFontPreview, setDrawPreview } from "./cca_theme.js";
 import { easeF, EASES, easeDef, MOTION_IN, PER_CHAR, CLIP_TYPES, MOTION_DIR, DIR_VEC, LOOPS, pcOn, pcLoop, trList, loopList, transFields, loopFields, fxValue, hash01, randRank, transAt, slidePos, applyMotion, charFx, applyLoop, loopMark, loopIo, clipCss } from "./cca_vmotion.js";
-import { blendOf, blendOptions, viewBg, setViewBg, attachDroppers, pickColor, selectKey } from "./cca_text.js";
+import { keepInPlace, keepTyping, dragPos, styleSample, blendOf, blendOptions, viewBg, setViewBg, attachDroppers, pickColor, selectKey } from "./cca_text.js";
 import { isPdf, pdfToImages, pdfKey, PDF_ACCEPT } from "./cca_pdf.js";
 import { adjOn, adjSig, adjustCanvas, adjStats, adjPanelHtml, adjPanelCss, bindAdjPanel, lerpAdj, syncAdjPanel, syncAdjAll, adjActive, selSig, selOn, keepOutsideSel, flattenPath } from "./cca_adjust.js";
 import { openWatermark, watermarkKey } from "./cca_watermark.js";
@@ -13,7 +13,7 @@ import { frameHlHtml, frameHlCss, bindFrameHl, frameHlPad } from "./cca_framehl.
 import { rulesHtml, setRule, addRule, SHAPES, SHAPE_KEYS, MASK_DEF, applyShapeMask, PATTERNS, PAT_KEYS, patSizeSpace, patFromSizeSpace, outlineCanvas, outlineSides, innerOutlineCanvas, shapeMaskCanvas, decodePath, tracePath, toggleCurvePoint, nearPathLine, askClose, sideSplitter } from "./cca_shapes.js";
 import { saveEntry, openHistory, historyKey, makeThumb, newSid, fmtTime, HIST_EVERY } from "./cca_history.js";
 import { exportMovie } from "./cca_vexport.js";
-import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss } from "./cca_sections.js";
+import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss, sideCss, mirrorButtons } from "./cca_sections.js";
 import { sectionCss, wrapLines, bboxHtml, bboxCss, bboxDrag, textSectionsHtml, STYLE_RESET, clipboard, pickText, isField, isTextField, textLayout, drawTextAt, textItems,
   holdShift, snapLines, snapMove, snapResize, showSnapGuides, enhanceNotes } from "./cca_text.js";
 
@@ -107,6 +107,8 @@ function css() {
 #cca-vedit .ov.txt .tfil{position:relative;display:block;z-index:1}
 #cca-vedit .ov.txt .tstk{position:absolute;left:0;top:0;right:0;z-index:0;white-space:pre;pointer-events:none;
   color:var(--sc);-webkit-text-stroke:var(--sw) var(--sc);transform:translate(var(--sdx),var(--sdy));opacity:var(--sa)}
+#cca-vedit .ov.txt.typing{width:max-content!important}
+#cca-vedit .ov.txt.typing :is(.tfil,.tstk){max-width:var(--typew)}
 #cca-vedit .ov.txt .tw{visibility:hidden}
 #cca-vedit .ov.txt .tcv{position:absolute;pointer-events:none;z-index:2;display:none}
 #cca-vedit .ov.txt.cvm .tcv{display:block}
@@ -120,7 +122,7 @@ ${bboxCss("#cca-vedit")}
 ${adjPanelCss("#cca-vedit")}
 ${SECTIONS_CSS("#cca-vedit")}
 ${cardCss("#cca-vedit .side", "> section[data-sec]", { export: "yellow", insp: "blue", guide: "gray" })}
-#cca-vedit .secbar{gap:6px;order:999;margin-top:6px}
+#cca-vedit .secbar{gap:6px;order:999;margin-top:6px}${sideCss("#cca-vedit", "360px", ":not(.mob)")}
 @container (max-width:300px){#cca-vedit label.rg,#cca-vedit label.fl{display:flex;flex-wrap:wrap;gap:2px 6px}#cca-vedit label.rg::before,#cca-vedit label.fl::before{content:"";order:1;flex-basis:100%;height:0}#cca-vedit label.rg>*,#cca-vedit label.fl>*{order:2}#cca-vedit label.rg>input[type=range]{flex:1 1 0;min-width:0}#cca-vedit label.rg>input:not([type=range]){width:4.5em}#cca-vedit label.fl>*{flex:1 1 100%;min-width:0}}
 #cca-vedit .secbar button{font-size:12px;padding:3px 8px}
 #cca-vedit .ov.txt .tbg{position:absolute;pointer-events:none}
@@ -284,25 +286,6 @@ ${frameHlCss("#cca-vedit")}
 #cca-vedit .bb-h{width:14px;height:14px;margin:-7px 0 0 -7px}#cca-vedit .bb-h::after{content:"";position:absolute;inset:-12px}#cca-vedit .bb-e,#cca-vedit .bb-w{width:10px;height:18px;margin:-9px 0 0 -5px}#cca-vedit .bb-n,#cca-vedit .bb-s{width:18px;height:10px;margin:-5px 0 0 -9px}#cca-vedit .bb-rot{width:28px;height:28px;line-height:28px;margin-left:-14px}
 #cca-vedit .crop .bb-h::after{inset:-16px}
 }
-#cca-vpick{position:fixed;inset:0;z-index:1002;background:#0009;display:none;align-items:center;justify-content:center;font:14px system-ui,sans-serif;color:#e4e7eb}
-#cca-vpick.open{display:flex}
-#cca-vpick .ph3{padding:8px 12px 0;font-size:13px;opacity:.85}
-#cca-vpick .lib{display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:8px;padding:8px 12px 14px;overflow:auto;-webkit-overflow-scrolling:touch}
-#cca-vpick .lib .note{grid-column:1/-1;padding:10px 4px}
-#cca-vpick .lib .it{display:flex;flex-direction:column;gap:4px;align-items:stretch;padding:6px;border:1px solid var(--border,#303744);border-radius:10px;background:var(--card2,#13161b);color:inherit;font:inherit;text-align:left;cursor:pointer;min-width:0}
-#cca-vpick .lib .it.on{outline:3px solid var(--accent,#3db4a6);opacity:.7}
-#cca-vpick .lib .th{height:92px;border-radius:7px;overflow:hidden;display:flex;align-items:center;justify-content:center;background:#8883;font-size:30px}
-#cca-vpick .lib .th img,#cca-vpick .lib .th video{width:100%;height:100%;object-fit:contain;pointer-events:none}
-#cca-vpick .lib .nm{font-size:12.5px;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-#cca-vpick .lib small{font-size:11.5px;opacity:.75}
-@media (max-width:760px){#cca-vpick{align-items:stretch}#cca-vpick .pb{width:100vw;max-width:none;max-height:none;height:100dvh;border-radius:0;border:0}#cca-vpick .ph2{flex-wrap:wrap}#cca-vpick .ph2 b{flex:1 0 100%}#cca-vpick .ph2 button{min-height:40px}#cca-vpick .lib{grid-template-columns:repeat(2,minmax(0,1fr))}}
-#cca-vpick .pb{background:#1a1e25;border:1px solid #303744;border-radius:10px;width:min(720px,94vw);max-height:80vh;display:flex;flex-direction:column}
-#cca-vpick .ph2{display:flex;gap:8px;align-items:center;padding:10px 12px;border-bottom:1px solid #303744}
-#cca-vpick input{flex:1;background:#0e1115;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 8px}
-#cca-vpick button{background:#20252e;color:#e4e7eb;border:1px solid #3a4250;border-radius:6px;padding:5px 10px;cursor:pointer}
-#cca-vpick .ls{overflow-y:auto;padding:6px}
-#cca-vpick .it{padding:6px 8px;border-radius:6px;cursor:pointer;font-size:13px;word-break:break-all}
-#cca-vpick .it:hover{background:#2b8f8433}
 `;
   document.head.appendChild(s);
 }
@@ -380,6 +363,7 @@ function build() {
             <select data-c="vbg" style="flex:1;min-width:0"><option value="checker">透明柄</option><option value="white">白</option><option value="black">黒</option><option value="color">色を選ぶ</option></select>
             <input type="color" data-c="vbgc" style="width:3em"></span></label>
           <div data-c="expopts"></div>
+          <div class="row" data-c="outbtns" style="margin-top:8px"></div>
           <div class="note" data-c="fmtnote"></div>
           <div class="note" data-c="info"></div>
           <div data-c="fontwarn" hidden></div></section>
@@ -2377,21 +2361,46 @@ const cShift = (res, s0, r) => (res.dcx || res.dcy ? { x: r3(s0.x + (res.dcx || 
 let ovEdit = null;
 // 文字の箱の大きさ(傾き・拡大の前)
 const ovTextBox = (id) => { const el = st.ovEls.get(id); return el && el.style.display !== "none" ? [el.offsetWidth, el.offsetHeight] : null; };
-// 文字や大きさを変える(fn)前と後で、左上(中央寄せは中央、右寄せは右)の場所を変えない。動き(キーフレーム)があれば全部同じだけずらす
+// 文字を打つ(fn)前と後で、左上(中央寄せは中央、右寄せは右)の場所を変えない。動き(キーフレーム)があれば全部同じだけずらす
 function keepOvEdge(o, fn) {
   const a = ovTextBox(o.id), ok = fn(); if (!a || ok === false) return ok; renderOverlays(); const b = ovTextBox(o.id); if (!b) return ok;
-  const r = frameRect(), [dx, dy] = holdShift(o, a[0], a[1], b[0], b[1]); if (!dx && !dy) return ok;
-  for (const q of [o, ...(o.kf || [])]) { if (q.x != null) q.x = Math.round((q.x + dx / r.fw) * 1e6) / 1e6; if (q.y != null) q.y = Math.round((q.y + dy / r.fh) * 1e6) / 1e6; }
-  renderOverlays(); return ok;
+  shiftOv(o, a, b); return ok;
+}
+function shiftOv(o, a, b) {
+  const r = frameRect(), [dx, dy] = holdShift(o, a[0], a[1], b[0], b[1]);
+  if (dx || dy) {
+    for (const q of [o, ...(o.kf || [])]) { if (q.x != null) q.x = Math.round((q.x + dx / r.fw) * 1e6) / 1e6; if (q.y != null) q.y = Math.round((q.y + dy / r.fh) * 1e6) / 1e6; }
+    renderOverlays();
+  }
+  ovBoxes.set(o, { box: b, sig: ovSig(o) });
+}
+// フォントのファイルは、打った後から届いて文字の幅が変わることがある。そのときも同じ端を動かさない
+const ovBoxes = new WeakMap();
+const ovSig = (o) => [o.x, o.y, o.size, o.font, o.text, o.wrap, frameRect().fw].join("|");
+function holdOvBoxes() {
+  for (const o of P().overlays) {
+    const a = o.kind === "text" && ovBoxes.get(o), b = a && a.sig === ovSig(o) && ovTextBox(o.id);
+    if (!b) continue;
+    shiftOv(o, a.box, b);
+    if (ovEdit?.id === o.id) ovEdit.box = b;
+  }
 }
 function endOvTextEdit() {
   if (!ovEdit) return;
-  const { fil, stk, before, ac } = ovEdit;
+  const { id, fil, stk, before, ac, text0, pos0 } = ovEdit, o = P().overlays.find((x) => x.id === id), box = ovTextBox(id);
   ovEdit = null;
   ac.abort();
   fil.removeAttribute("contenteditable");
   for (const x of [fil, stk]) { x.style.whiteSpace = ""; x.style.cursor = ""; x.style.userSelect = ""; x.style.outline = ""; }
   fil._h = null;
+  st.ovEls.get(id)?.classList.remove("typing");
+  { const fr = $('[data-c="frame"]'); fr.scrollLeft = fr.scrollTop = 0; }
+  if (o) {
+    renderOverlays();
+    const b = ovTextBox(id);
+    if (o.text === text0) for (const [q, x, y] of pos0) { q.x = x; q.y = y; }
+    else if (box && b) shiftOv(o, box, b);
+  }
   if (snapshot() !== before) commit(before);
   refresh();
 }
@@ -2406,7 +2415,8 @@ function beginOvTextEdit(id) {
   const fil = el.querySelector(".tfil"), stk = el.querySelector(".tstk");
   const before = snapshot();
   const ac = new AbortController(), sg = { signal: ac.signal };
-  ovEdit = { id, fil, stk, before, ac };
+  const box0 = ovTextBox(id);
+  ovEdit = { id, fil, stk, before, ac, text0: o.text, pos0: [o, ...(o.kf || [])].filter((q) => q.x != null).map((q) => [q, q.x, q.y]) };
   fil.textContent = o.text || "";
   const wrapPx = Number(o.wrap) > 0 ? o.wrap * frameRect().fw : 0;
   for (const x of [fil, stk]) { x.style.whiteSpace = "pre-wrap"; if (wrapPx) x.style.width = `${wrapPx}px`; }
@@ -2415,10 +2425,18 @@ function beginOvTextEdit(id) {
   try { fil.contentEditable = "plaintext-only"; } catch { }
   if (fil.contentEditable !== "plaintext-only") fil.contentEditable = "true";
   fil.spellcheck = false;
-  let box = ovTextBox(id);
+  // 打っている間は、動かさない端から画面の端までの幅で折り返して、全部見えるようにする
+  if (!wrapPx) {
+    const fr = frameRect(), cx = parseFloat(el.style.left) || 0, hw = (box0?.[0] || 0) / 2;
+    const room = o.align === "center" ? 2 * Math.min(cx, fr.fw - cx) : o.align === "right" ? cx + hw : fr.fw - (cx - hw);
+    el.style.setProperty("--typew", `${Math.round(clamp(room - 4, fr.fw * 0.3, fr.fw))}px`);
+    el.classList.add("typing");
+  }
+  ovEdit.box = ovTextBox(id);
+  if (box0 && ovEdit.box) shiftOv(o, box0, ovEdit.box);
   fil.addEventListener("input", () => {
     o.text = fil.textContent.replace(/\u00a0/g, " "); st.dirty = true; renderOverlays();
-    const b = ovTextBox(id), r = frameRect(); if (box && b) { const [dx, dy] = holdShift(o, box[0], box[1], b[0], b[1]); if (dx || dy) { for (const q of [o, ...(o.kf || [])]) { if (q.x != null) q.x = Math.round((q.x + dx / r.fw) * 1e6) / 1e6; if (q.y != null) q.y = Math.round((q.y + dy / r.fh) * 1e6) / 1e6; } renderOverlays(); } } box = b || box;
+    const a = ovEdit?.box, b = ovTextBox(id); if (a && b) shiftOv(o, a, b); if (b && ovEdit) ovEdit.box = b;
   }, sg);
   fil.addEventListener("paste", (e) => { e.preventDefault(); document.execCommand("insertText", false, (e.clipboardData?.getData("text/plain") || "").replace(/\r\n?/g, "\n")); }, sg);
   fil.addEventListener("keydown", (e) => { e.stopPropagation(); if (e.key === "Escape") { e.preventDefault(); endOvTextEdit(); } }, sg);
@@ -2450,7 +2468,7 @@ function startOvDrag(e, id, mode) {
     cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: el.offsetWidth, h: el.offsetHeight, rot: s0.rot, handle: mode,
     onMove: (res, ev) => {
       if (!(o.kind === "text" && res.w != null)) res = previewSnap(res, ev, box0, lines, s0.rot);
-      if (res.dx != null) setAnim("ov", o, { x: r3(clamp(s0.x + res.dx / r.fw, -0.5, 1.5)), y: r3(clamp(s0.y + res.dy / r.fh, -0.5, 1.5)) });
+      if (res.dx != null) setAnim("ov", o, { x: r3(dragPos(s0.x, res.dx / r.fw, br.width / (2 * r.fw))), y: r3(dragPos(s0.y, res.dy / r.fh, br.height / (2 * r.fh))) });
       else if (res.rot != null) setAnim("ov", o, { rot: res.rot });
       else if (o.kind === "text") {
         if (res.k != null) setAnim("ov", o, { size: r3(clamp(s0.size * res.k, 0.005, 1)), ...cShift(res, s0, r) });
@@ -2538,7 +2556,7 @@ function startClipDrag(e) {
     cx: br.left + br.width / 2, cy: br.top + br.height / 2, w: win.offsetWidth, h: win.offsetHeight, rot: s0.rot, handle: mode,
     onMove: (res, ev) => {
       res = previewSnap(res, ev, box0, lines, s0.rot);
-      if (res.dx != null) setAnim("clip", c, { x: r3(clamp(s0.x + res.dx / r.fw, -0.5, 1.5)), y: r3(clamp(s0.y + res.dy / r.fh, -0.5, 1.5)) });
+      if (res.dx != null) setAnim("clip", c, { x: r3(dragPos(s0.x, res.dx / r.fw, br.width / (2 * r.fw))), y: r3(dragPos(s0.y, res.dy / r.fh, br.height / (2 * r.fh))) });
       else if (res.rot != null) setAnim("clip", c, { rot: res.rot });
       else if (res.k != null) setAnim("clip", c, { s: r3(clamp(s0.s * res.k, 0.05, 8)), ...cShift(res, s0, r) });
       placeMain();
@@ -3244,7 +3262,7 @@ const FDEF = { colorA: 1, strokeWidth: 0.08, strokeGap: 0, "tin.stagger": 0.7, "
   bgRadius: 0, wrap: 0, align: "center", "loop.speed": 1, "loop.amt": 1, strokeBlur: 0, "edge.size": 0.15, "edge.amt": 1, block: 0.03, mosaic: "pixel", shape: "rect",
   ...Object.fromEntries(Object.entries(MASK_DEF).map(([k, v]) => [`mask.${k}`, v])), "ol.w": 0.01, "ol.blur": 0, "ol.color": "#ffffff", "ol.alpha": 1, "ol.iw": 0, "ol.ib": 0, "ol.ic": "#ffffff", "ol.ia": 1,
   fill: "#ffffff", fillA: 1, radius: 0.25, points: 5, pitch: 0.25, gap: 0.15, offX: 0, offY: 0, "mask.offX": 0, "mask.offY": 0, odd: 1, even: 1, rodd: 1, reven: 1, round: 0, stagger: false, strokeW: 0.01 };
-const FRANGE = { x: [-1, 2], y: [-1, 2], s: [0.01, 8], w: [0.01, 4], h: [0.01, 4], size: [0.005, 1], rot: [-3600, 3600], opacity: [0, 1],
+const FRANGE = { x: [-50, 50], y: [-50, 50], s: [0.01, 8], w: [0.01, 4], h: [0.01, 4], size: [0.005, 1], rot: [-3600, 3600], opacity: [0, 1],
   colorA: [0, 1], strokeWidth: [0, 0.5], strokeGap: [-1, 1], strokeDx: [-1, 1], strokeDy: [-1, 1], strokeAlpha: [0, 1], bgAlpha: [0, 1], bgPadX: [0, 3], bgPadY: [0, 3], bgOffX: [-3, 3], bgOffY: [-3, 3],
   "tin.stagger": [0, 0.95], "tout.stagger": [0, 0.95], ...Object.fromEntries(["visT", "visB", "visL", "visR"].flatMap((x) => [[`tin.${x}`, [-0.5, 5]], [`tout.${x}`, [-0.5, 5]]])), "tin.visF": [0, 1], "tout.visF": [0, 1],
   volume: [0, 4], speed: [0.05, 16], fadeIn: [0, 600], fadeOut: [0, 600], "key.tol": [0, 1], "key.soft": [0.001, 1], "tin.dur": [0.05, 30], "tout.dur": [0.05, 30],
@@ -3551,9 +3569,9 @@ function tplSelect(s) {
   const S = st.styles;
   if (!S) { loadStyles(); return `<div class="note">テンプレートを読み込んでいます…</div>`; }
   const opt = (pfx, it, star) => `<option value="${pfx}:${esc(it.name)}" ${st.tplSel === `${pfx}:${it.name}` ? "selected" : ""}>${star}${esc(T(it.name))}</option>`;
-  return `<label class="fl">テンプレート<select data-c="tpl" title="選ぶと、この文字に当てはめます"><option value="">(選んで当てはめる)</option>
-    <optgroup label="${T("★ おすすめ")}">${S.builtin.map((it) => opt("b", it, "★ ")).join("")}</optgroup>
-    ${S.user.length ? `<optgroup label="${T("保存したもの")}">${S.user.map((it) => opt("u", it, "")).join("")}</optgroup>` : ""}</select></label>
+  return `<label class="fl">テンプレート<select data-c="tpl" data-draw-preview="vidtpl" title="選ぶと、この文字に当てはめます"><option value="">(選んで当てはめる)</option>
+    ${S.user.length ? `<optgroup label="${T("保存したもの")}">${S.user.map((it) => opt("u", it, "")).join("")}</optgroup>` : ""}
+    <optgroup label="${T("★ おすすめ")}">${S.builtin.map((it) => opt("b", it, "★ ")).join("")}</optgroup></select></label>
     <div class="row" style="margin-top:4px"><button data-a="tplsave" title="今の文字の色・縁・背景・フォント・大きさを、名前をつけて保存します">💾 今の書式を保存</button>
     <button data-a="tpldel" ${st.tplSel ? "" : "disabled"} title="選んでいるテンプレートを消します(おすすめは隠します)">🗑 消す</button>
     ${S.hidden?.length ? `<button data-a="tplunhide" title="隠したおすすめを戻します">↺ おすすめを戻す(${S.hidden.length})</button>` : ""}</div>`;
@@ -3913,6 +3931,8 @@ function applyField(s, type, k, el) {
   }
   return true;
 }
+// いっしょに選んでいるほかの文字(ロック中は除く)。書式はまとめて変え、文章と位置は 1 つずつ
+const textMates = (s) => (s?.kind === "text" ? selOvs().filter((o) => o.kind === "text" && o !== s && !o.locked) : []);
 function onInspectorInput(e) {
   const el = e.target;
   if (findSel()?.locked) { lockedNotifyV(); renderInspector(); return; }
@@ -3922,7 +3942,8 @@ function onInspectorInput(e) {
   if (!k || !s) return;
   const type = st.sel.type;
   const before = snapshot();
-  if (!(type === "ov" && s.kind === "text" && ["text", "size", "font", "wrap"].includes(k) ? keepOvEdge(s, () => applyField(s, type, k, el)) : applyField(s, type, k, el))) return;
+  if (!(type === "ov" && s.kind === "text" && ["text", "wrap"].includes(k) ? keepOvEdge(s, () => applyField(s, type, k, el)) : applyField(s, type, k, el))) return;
+  if (type === "ov" && MATE_KEYS.has(k)) for (const o of textMates(s)) { const put = () => applyField(o, type, k, el); if (k === "wrap") keepOvEdge(o, put); else put(); }
   if (k === "fx.vp") { const v = VOICES.find((x) => x[0] === el.value); if (v) { s.fx.pitch = v[2]; s.fx.formant = v[3]; delete s.fx.vkeep; } }
   if (k === "fx.pitch" || k === "fx.formant") { s.fx.vp = "custom"; const q = el.closest("details")?.querySelector('[data-k="fx.vp"]'); if (q) q.value = "custom"; }
   if (k === "fx.eqp") { const p = EQ_PRESETS.find((x) => x[0] === el.value); const g = p ? p[2] : userEq; if (g) g.forEach((v, i) => { s.fx["eq" + i] = v; }); }
@@ -3968,6 +3989,7 @@ async function kfAction(a, s, i) {
   }
 }
 const STYLE_KEYS = ["font", "size", "color", "stroke", "strokeWidth", "strokeDx", "strokeDy", "strokeAlpha", "strokeBlur", "bg", "bgAlpha", "bgPadX", "bgPadY", "bgOffX", "bgOffY", "bgRadius"];
+const MATE_KEYS = new Set([...STYLE_KEYS, "colorA", "strokeGap", "strokeFront", "align", "curve", "wrap"]);
 let stylesLoading = null;
 function loadStyles(force = false) {
   if (stylesLoading && !force) return stylesLoading;
@@ -3977,7 +3999,7 @@ function loadStyles(force = false) {
       if (r.ok) st.styles = await r.json();
     } catch { }
     if (!st.styles) st.styles = { builtin: [], user: [], hidden: [] };
-    if (ui?.classList.contains("open")) { delete $('[data-c="insp"]').dataset.for; renderInspector(); }
+    if (ui?.classList.contains("open")) { delete $('[data-c="insp"]').dataset.for; keepTyping($('[data-c="insp"]'), renderInspector); }
   })();
   return stylesLoading;
 }
@@ -4000,9 +4022,11 @@ function applyTemplate(v) {
   if (!s || s.kind !== "text" || !it) { renderInspector(); return; }
   change(() => {
     const style = { ...it.style };
-    Object.assign(s, STYLE_RESET, style);
-    if (style?.font === "") delete s.font;  // 「(標準)」のフォントで保存したテンプレート
-    if (style.size != null && s.kf?.length) for (const k of s.kf) k.size = style.size;
+    for (const o of [s, ...textMates(s)]) {
+      Object.assign(o, STYLE_RESET, style);
+      if (style?.font === "") delete o.font;  // 「(標準)」のフォントで保存したテンプレート
+      if (style.size != null && o.kf?.length) for (const k of o.kf) k.size = style.size;
+    }
   });
   delete $('[data-c="insp"]').dataset.for;
   renderInspector();
@@ -4194,8 +4218,13 @@ let fontCtx = null;
 const fontNote = (...a) => (ctx || fontCtx)?.notify?.(...a);
 const vopen = () => !!ui?.classList.contains("open");
 function fontChanged(info) {
-  if (vopen()) renderOverlays();
+  if (vopen()) { renderOverlays(); holdOvBoxes(); }
   for (const fn of fontListeners) { try { fn(info || {}); } catch { } }
+}
+// 書体のファイルを読み終えたとき。一覧は変わらないので、描き直しだけを知らせる(続けて読み終えた分は 1 回にまとめる)
+let faceWait = 0;
+function faceReady() {
+  if (!faceWait) faceWait = requestAnimationFrame(() => { faceWait = 0; fontChanged({ face: true }); });
 }
 function loadFonts(refresh = false) {
   if (fontsLoading && !refresh) return fontsLoading;
@@ -4240,8 +4269,8 @@ function fontCss(key) {
   if (f.css) {
     if (!document.querySelector(`link[data-cca-gf="${CSS.escape(f.css)}"]`)) {
       const l = document.createElement("link"); l.rel = "stylesheet"; l.href = f.css; l.dataset.ccaGf = f.css; document.head.appendChild(l);
-      l.onload = () => { document.fonts.load(`${f.weight || 400} 16px "${f.family}"`).then(() => fontChanged()).catch(() => {}); };
-      if (!st.gfWatch) { st.gfWatch = true; document.fonts.addEventListener?.("loadingdone", () => fontChanged()); }
+      l.onload = () => { document.fonts.load(`${f.weight || 400} 16px "${f.family}"`).then(faceReady).catch(() => {}); };
+      if (!st.gfWatch) { st.gfWatch = true; document.fonts.addEventListener?.("loadingdone", faceReady); }
     }
     return { fontFamily: `"${f.family}", sans-serif`, fontWeight: String(f.weight || 400), fontStyle: "normal" };
   }
@@ -4251,7 +4280,7 @@ function fontCss(key) {
       face = { name: `cca-vf-${st.fontFaces.size + 1}`, ok: false };
       st.fontFaces.set(f.key, face);
       const ff = new FontFace(face.name, `url(${api.apiURL(`/cca_generator/videoedit/font_file?key=${encodeURIComponent(f.key)}`)})`);
-      face.p = ff.load().then((x) => { document.fonts.add(x); face.ok = true; fontChanged(); }).catch(() => { face.bad = true; fontChanged(); });
+      face.p = ff.load().then((x) => { document.fonts.add(x); face.ok = true; faceReady(); }).catch(() => { face.bad = true; faceReady(); });
     }
     if (face.ok) return { fontFamily: `"${face.name}", sans-serif`, fontWeight: "normal", fontStyle: "normal" };
   }
@@ -4265,6 +4294,7 @@ function fontPreview(key, el) {
   if (face && !face.ok && face.p) face.p.then(put);
 }
 setFontPreview(fontPreview);
+setDrawPreview("vidtpl", (v, cv) => { const s = findSel(); styleSample(cv, s?.kind === "text" ? s : null, findTemplate(v)?.style, fontApi); });
 async function openGoogleFonts() {
   css();
   let m = document.getElementById("cca-gfont");
@@ -4327,7 +4357,7 @@ async function openGoogleFonts() {
       const pickF = got.find((f) => f.weight === 700) || got[0];
       if (vopen()) {
         const s = findSel();
-        if (pickF && s?.kind === "text") change(() => { s.font = pickF.key; });
+        if (pickF && s?.kind === "text") change(() => { for (const o of [s, ...textMates(s)]) o.font = pickF.key; });
         $('[data-c="insp"]').dataset.for = "";
         renderInspector();
         renderOverlays();
@@ -4448,7 +4478,7 @@ async function openWatermarkVideo(btn) {
       const o = { id: uid++, kind: "image", src: item.value, name: `💧 ${item.name}`, start: 0, end: r3(D), opacity: r3(rect.opacity), rot: 0,
         x: r3((rect.x + rect.w / 2) / W), y: r3((rect.y + rect.h / 2) / H), w: r3(rect.w / W), h: r3(rect.h / H), aspect: natural[0] / natural[1], wm: true };
       change(() => { P().overlays.push(o); st.sel = { type: "ov", id: o.id }; });
-      ctx.notify("透かしを入れました(最初から最後まで・いちばん手前)。位置や大きさはプレビューや右の欄で直せます", "info", btn);
+      ctx.notify("透かしを入れました(最初から最後まで・いちばん手前)。位置や大きさはプレビューやメニューで直せます", "info", btn);
     },
   });
 }
@@ -4507,7 +4537,9 @@ function bind() {
   $('[data-c="close"]').onclick = () => close();
   $('[data-c="undo"]').onclick = () => undo();
   $('[data-c="redo"]').onclick = () => redo();
+  for (const k of ["stage", "frame", "win", "ovl"]) keepInPlace($(`[data-c="${k}"]`), () => k !== "frame" || !ovEdit);
   $('[data-c="export"]').onclick = (e) => exportVideo(e.currentTarget);
+  mirrorButtons($('[data-c="outbtns"]'), [$('[data-c="export"]')]);
   $('[data-c="hsave"]').onclick = (e) => histSave(false, e.currentTarget);
   $('[data-c="hist"]').onclick = () => histList();
   $('[data-c="cancel"]').onclick = () => exportStop?.abort();
@@ -4614,7 +4646,7 @@ function bind() {
   });
   sideSplitter($(".main"), "vedit", $(".side"));
   st.secs = { side: setupSections($(".side"), { name: "vedit" }), insp: setupSections($('[data-c="insp"]'), { name: "vedit.insp" }) };
-  sectionEditBar($('[data-c="secbar"]'), [st.secs.side, st.secs.insp]);
+  sectionEditBar($('[data-c="secbar"]'), [st.secs.side, st.secs.insp], { main: $(".main"), name: "vedit" });
   for (const k of ["w", "h", "fps"]) {
     $(`[data-p="${k}"]`).onchange = (e) => {
       const n = Number(e.target.value);
@@ -4796,6 +4828,7 @@ function bind() {
       return;
     }
     if (e.key === "Escape") {
+      if (ovEdit) { e.preventDefault(); endOvTextEdit(); return; }
       if (st.cropMode) cancelCrop();
       else if (!inField && (st.sel || st.msel.length)) { st.sel = null; st.msel = []; refresh(); }
       else close();
@@ -5128,10 +5161,29 @@ export const fontApi = {
   load: (refresh = false) => loadFonts(refresh),
   options: (cur) => fontOptions(cur),
   css: (key) => fontCss(key),
+  entry: (key) => st.fonts?.find((f) => f.key === (key || st.fontDefault?.key)) || null,
   google: () => openGoogleFonts(),
   onChange: (fn) => { fontListeners.add(fn); return () => fontListeners.delete(fn); },
   fontDir: async () => { if (!st.media.font_dir) await loadMedia(); return st.media.font_dir; },
   defaultKey: () => st.fontDefault?.key || "",
+  // CCA のファイルに入れる/取り出すフォント(ユーザーフォルダのもの)
+  fileOf: async (key) => {
+    const f = st.fonts?.find((x) => x.key === key);
+    if (!f || f.css) return null;
+    const r = await api.fetchApi(`/cca_generator/videoedit/font_file?key=${encodeURIComponent(key)}`);
+    return r.ok ? { info: f, blob: await r.blob() } : null;
+  },
+  addFile: async (info, data) => {
+    await loadFonts();
+    if (st.fonts?.some((x) => x.key === info.key)) return;
+    const face = { name: `cca-vf-${st.fontFaces.size + 1}`, ok: false };
+    const ff = new FontFace(face.name, data);
+    await ff.load();
+    document.fonts.add(ff);
+    face.ok = true;
+    st.fonts = [...(st.fonts || []), info];
+    st.fontFaces.set(info.key, face);
+  },
   faceKey: (name) => { for (const [k, v] of st.fontFaces) if (v.name === name) return k; return ""; },
 };
 window.CCA_VEDIT = { state: st, seek: (t) => seek(t), total: () => total(), refresh: () => refresh(), GUT, histSave: (auto) => histSave(auto), snapshot: () => snapshot(), migrate: (p) => migrateProject(p) };

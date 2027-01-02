@@ -110,6 +110,10 @@ function injectStyles() {
 #cca-ui details>summary::before{content:"▸";color:var(--muted)}
 #cca-ui details[open]>summary::before{content:"▾"}
 #cca-ui .hint{color:var(--text);font-size:13px;font-weight:400}
+#cca-ui .onoff{display:inline-block;max-width:100%;margin-left:6px;color:var(--text);font-size:13px;font-weight:400}
+#cca-ui .onoff:empty{display:none}
+#cca-ui .onoff .sw{display:inline-block;margin-right:5px;padding:0 8px;border:1px solid var(--muted);border-radius:999px;color:var(--text);font-size:12px;font-weight:700;line-height:1.55}
+#cca-ui #cca-body .onoff.on .sw{background:var(--text);border-color:var(--text);color:var(--card) !important}
 #cca-ui details.card :is(div.hint,div.ibox){font-weight:400 !important}
 .ib{display:inline-flex;align-items:center;justify-content:center;width:22px;height:22px;min-width:22px;max-width:22px;min-height:22px;box-sizing:border-box;aspect-ratio:1/1;padding:0!important;border-radius:999px!important;
   font-size:13px!important;line-height:1;background:transparent!important;color:inherit!important;border:1px solid #4a5566!important;cursor:pointer;flex:none}
@@ -336,7 +340,7 @@ ${METER_CSS}
 #cca-ui #cca-body [data-sec="model"].sec-folded{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]){display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;padding-top:6px;padding-bottom:6px}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open])::details-content{content-visibility:visible;display:contents}
-#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > summary{flex:none;margin:0 !important;padding:0 !important;border:0 !important}
+#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > summary{flex:none;max-width:100%;flex-wrap:wrap;white-space:normal;margin:0 !important;padding:0 !important;border:0 !important}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > :not(summary):not(.grid):not([data-field="loras"]),#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .ibox,#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .warn,#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .lora.hint{display:none !important}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > .grid,#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) #cca-loras,#cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) .lora{display:contents}
 #cca-ui #cca-body :is([data-sec="models"],[data-sec="models2"]):not([open]) > .grid > .f:not(.hide){display:flex;flex-direction:row;align-items:center;gap:6px;flex:0 1 auto;min-width:0}
@@ -617,7 +621,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </section>
 
       <details class="card" id="cca-sec-models" data-sec="models" data-remember open>
-        <summary>ベースモデル・LoRA / Turbo</summary>
+        <summary>ベースモデル・LoRA / Turbo <span class="onoff" data-onoff="loras"></span> <span class="onoff" data-onoff="turbo"></span></summary>
         <div class="grid">
           ${field("ckpt_name", sel("ckpt_name"))}
           ${field("unet_name", sel("unet_name"))}
@@ -657,7 +661,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </details>
 
       <details class="card" id="cca-sec-hires" data-sec="hires" data-remember>
-        <summary>Hires. fix <span class="hint" id="cca-hires-sum">オフ</span>${ib("hires")}</summary>${ibox("hires", "生成した画像を拡大してから、もう一度描き込んで細部を整えます。テキスト→画像のときだけ使えます。")}
+        <summary>Hires. fix <span class="onoff" data-onoff="hires"></span>${ib("hires")}</summary>${ibox("hires", "生成した画像を拡大してから、もう一度描き込んで細部を整えます。テキスト→画像のときだけ使えます。")}
         <label class="row" style="margin-bottom:8px" data-field="hires_enable"><input type="checkbox" data-w="hires_enable"> <b>Hires. fix を使う</b></label>
         <div class="grid">
           ${field("hires_upscaler", sel("hires_upscaler"))}
@@ -669,7 +673,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </details>
 
 <details class="card" id="cca-sec-neg" data-sec="neg" data-remember>
-        <summary>マイナスプロンプト<span> (beta)</span>${ib("neg")}</summary>${ibox("neg", "プロンプトの中に (red:-1.0) のように「単語:-数字」と書くと、その要素を絵から外そうとします。ネガティブプロンプトとは別に、プロンプトの中だけで指定できます。数字と「打ち消しの強さ」が大きいほど強く外します。")}
+        <summary>マイナスプロンプト<span> (beta)</span> <span class="onoff" data-onoff="neg"></span>${ib("neg")}</summary>${ibox("neg", "プロンプトの中に (red:-1.0) のように「単語:-数字」と書くと、その要素を絵から外そうとします。ネガティブプロンプトとは別に、プロンプトの中だけで指定できます。数字と「打ち消しの強さ」が大きいほど強く外します。")}
         <label class="row" style="margin-bottom:8px" data-field="negw_enable"><input type="checkbox" data-w="negw_enable"> <b>マイナスプロンプトを使う</b></label>
         ${field("negw_preset", sel("negw_preset"))}
         <div class="hint" style="margin:4px 0 8px">「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div>
@@ -678,7 +682,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </details>
 
       <details class="card" id="cca-sec-reg" data-sec="reg" data-remember>
-        <summary>範囲別指定${ib("reg")}</summary>${ibox("reg", '<div><b>範囲別指定</b></div><div>画像に範囲(四角・円・三角)を枠で描き、範囲ごとに別のプロンプトを使います。通常のプロンプトは、どの範囲にも入っていない部分を埋めます。</div><div><b>枠の指定</b></div><div id="cca-layout-text"></div><div>何も書いていない範囲は使われません。範囲別指定をオフにすると、枠があっても領域としては使われません。</div><div>枠の使い方を選んでください。MOSS / FLUX.3 では、CCAの範囲別指定とモデル本来の配置指示を切り替えられます。</div><div><b>おすすめ設定</b></div><div>「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div><div><b>枠の中に収める強さ(%)</b></div><div>上げるほど、はみ出しにくくなります。0 ははみ出ることがあります(初期値)。100 は枠の中に収まります。</div><div><b>範囲別指定からメインプロンプトの切り替え位置(%)</b></div><div><b>メインプロンプトから範囲別指定の切り替え位置(%)</b></div><div>上の2つで、範囲別 → メインプロンプト → 範囲別 の順に切り替えます。1つ目の位置までは範囲ごとに描き、そこから2つ目の位置までは画像全体をメインのプロンプトで描き、残りは範囲ごとに描きます。2つ目が1つ目以下のときは、メインプロンプトだけの区間はありません(初期値はどちらも 0)。</div><div><b>範囲別指定の適用率(%)</b></div><div>100 は枠の指定がそのまま効きます(初期値)。下げるほど通常のプロンプトが強くなり、0 は範囲別指定を使わないのと同じになります。</div><div>範囲の参照画像は、適用率を下げても弱くなりません(0 を除く)。</div><div><b>範囲の縁のぼかし</b></div><div>境界線だけをなじませます。上げるほど、境目がなめらかになります。</div>')}
+        <summary>範囲別指定 <span class="onoff" data-onoff="reg"></span>${ib("reg")}</summary>${ibox("reg", '<div><b>範囲別指定</b></div><div>画像に範囲(四角・円・三角)を枠で描き、範囲ごとに別のプロンプトを使います。通常のプロンプトは、どの範囲にも入っていない部分を埋めます。</div><div><b>枠の指定</b></div><div id="cca-layout-text"></div><div>何も書いていない範囲は使われません。範囲別指定をオフにすると、枠があっても領域としては使われません。</div><div>枠の使い方を選んでください。MOSS / FLUX.3 では、CCAの範囲別指定とモデル本来の配置指示を切り替えられます。</div><div><b>おすすめ設定</b></div><div>「おすすめ」は、このモデルの標準の処理方法と数値です。下の項目を変えると「自分の設定」になり、モデルごとに保存されます(書き出し・生成情報にも入ります)。「おすすめ」を選ぶと、このモデルのおすすめに戻ります。</div><div><b>枠の中に収める強さ(%)</b></div><div>上げるほど、はみ出しにくくなります。0 ははみ出ることがあります(初期値)。100 は枠の中に収まります。</div><div><b>範囲別指定からメインプロンプトの切り替え位置(%)</b></div><div><b>メインプロンプトから範囲別指定の切り替え位置(%)</b></div><div>上の2つで、範囲別 → メインプロンプト → 範囲別 の順に切り替えます。1つ目の位置までは範囲ごとに描き、そこから2つ目の位置までは画像全体をメインのプロンプトで描き、残りは範囲ごとに描きます。2つ目が1つ目以下のときは、メインプロンプトだけの区間はありません(初期値はどちらも 0)。</div><div><b>範囲別指定の適用率(%)</b></div><div>100 は枠の指定がそのまま効きます(初期値)。下げるほど通常のプロンプトが強くなり、0 は範囲別指定を使わないのと同じになります。</div><div>範囲の参照画像は、適用率を下げても弱くなりません(0 を除く)。</div><div><b>範囲の縁のぼかし</b></div><div>境界線だけをなじませます。上げるほど、境目がなめらかになります。</div>')}
           <div id="cca-layout-modes" class="hide" role="radiogroup" aria-label="枠の使い方">
             <label class="row" style="margin-bottom:8px"><input type="radio" name="cca-layout-mode" data-layout-mode="off"> <b>機能オフ</b></label>
             <label class="row" style="margin-bottom:8px" data-layout-option="region"><input type="radio" name="cca-layout-mode" data-layout-mode="region"> <b>CCAの範囲別指定として利用</b></label>
@@ -692,7 +696,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
         <label class="row" style="margin-bottom:8px" data-field="regional_enable"><input type="checkbox" data-w="regional_enable"> <b>範囲別指定を使う</b></label>
         ${field("regional_preset", sel("regional_preset"))}
         <label class="row" style="margin-bottom:8px" data-field="regional_common"><input type="checkbox" data-w="regional_common"> <span>各場所のプロンプトの前に、メインのプロンプトを付ける</span></label>
-        <div class="hint" style="margin:4px 0 8px">枠の中に収める強さ: 上げるほど、はみ出しにくくなります。<br>範囲の縁のぼかし: 境界線だけをなじませます。</div>
+        <div class="hint" id="cca-reg-hint" style="margin:4px 0 8px">枠の中に収める強さ: 上げるほど、はみ出しにくくなります。<br>範囲の縁のぼかし: 境界線だけをなじませます。</div>
         <div class="grid">${rangeField("regional_switch", 0, 100, 1)}${rangeField("regional_main_start", 0, 100, 1)}${rangeField("regional_main_first", 0, 100, 1)}${rangeField("regional_rate", 0, 100, 1)}${rangeField("regional_feather", 0.5, 32, 0.5)}${field("regional_margin", num("regional_margin", 1, 'min="0" max="64"'))}</div>
       </details>
 
@@ -755,7 +759,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </section>
 
       <section class="card" id="cca-sec-refer" data-sec="refer">
-        <h3>参照画像 ${ib("refer")}</h3>${ibox("refer", '<div id="cca-refer-help"></div>')}
+        <h3>参照画像 <span class="onoff" data-onoff="refer"></span> ${ib("refer")}</h3>${ibox("refer", '<div id="cca-refer-help"></div>')}
         <label class="row" style="margin-bottom:8px" data-field="refer_enable"><input type="checkbox" data-w="refer_enable"> <b>参照画像を使う</b> <span id="cca-refer-note"></span></label>
         <div class="code" id="cca-refer-box"><code id="cca-refer-text"></code><button id="cca-refer-add">プロンプトに追加</button></div>
         <div class="slots">${slotHtml("refer_image", 0)}
@@ -792,7 +796,7 @@ ${wildcardHtml()}${ttsTagsHtml()}
       </section>
 
       <details class="card" id="cca-sec-models2" data-sec="models2" data-remember open>
-        <summary>その他モデル</summary>
+        <summary>その他モデル <span class="onoff" data-onoff="pe"></span></summary>
         <div style="margin-bottom:8px">${field("sn_pe", `<label class="row"><input type="checkbox" data-w="sn_pe"> <span>テキストエンコーダーでプロンプトを書き直す(PE)</span></label>`)}</div>
         <div class="grid">
           ${field("clip_name", sel("clip_name"))}
@@ -2057,14 +2061,36 @@ function refreshLight() {
     sp.textContent = T(l);
     return [...(i ? [document.createTextNode(" / ")] : []), sp, document.createTextNode(` ${previewPrefix(W(n, k)?.value)}`)];
   }));
-  const hOn = !!W(n, "hires_enable")?.value;
-  $("#cca-hires-sum").textContent = hOn
-    ? `オン: ×${W(n, "hires_scale")?.value} / ${W(n, "hires_upscaler")?.value} / Denoise ${W(n, "hires_denoise")?.value}`
-    : "オフ";
+  refreshOnOff(n, vis, turboOn);
   refreshSize(n, vis);
   refreshSlots(n, vis);
   refreshImageNames(n, vis);
   $("#cca-chip").textContent = textType ? T(TEXT_TYPES.find((x) => x.v === textType)?.label || "") : `${T(CCA.SPEC.types_info[W(n, "model_type").value]?.label || "") || W(n, "model_type").value} / ${CCA.SPEC.task_labels[W(n, "task").value] || W(n, "task").value}`;
+}
+
+// 見出しに、その機能がオンかオフかを出す(折りたたんでいても見える)。on が null のときは出さない
+function setOnOff(key, on, detail = "", name = "") {
+  const el = $(`[data-onoff="${key}"]`);
+  if (!el) return;
+  const key2 = on == null ? "" : `${on}|${name}|${detail}`;
+  if (el._v === key2) return;
+  el._v = key2;
+  el.textContent = on == null ? "" : name ? `${name} ` : "";
+  if (on != null) { const b = document.createElement("span"); b.className = "sw"; b.textContent = T(on ? "オン" : "オフ"); el.append(b, on ? detail : ""); }
+  el.classList.toggle("on", !!on);
+}
+function refreshOnOff(n, vis, turboOn) {
+  const v = (k) => W(n, k)?.value, img = (k) => !!v(k) && v(k) !== NONE;
+  setOnOff("hires", !!v("hires_enable"), `×${v("hires_scale")} / ${T(v("hires_upscaler") || "")} / Denoise ${v("hires_denoise")}`);
+  setOnOff("neg", !!v("negw_enable"), T(v("negw_preset") || ""));
+  const native = vis.has("layout_native") && !!v("layout_native"), reg = native || !!v("regional_enable");
+  setOnOff("reg", reg, `${native ? T("標準の配置指示") : T("CCAの範囲別指定")} / ${T("枠 {0} 個", parseLayout(v("layout_boxes")).length)}`);
+  const pics = ["refer_image", "refer_image_2", "refer_image_3"].filter(img).length;
+  setOnOff("refer", !!v("refer_enable"), [pics ? T("画像 {0} 枚", pics) : "", img("refer_pose") ? T("ポーズ") : ""].filter(Boolean).join(" / ") || T("画像がまだありません"));
+  const lo = vis.has("loras") ? parseLoras(v("loras")).filter((l) => l.on !== false && l.name && l.name !== NONE).length : 0;
+  setOnOff("loras", vis.has("loras") ? lo > 0 : null, T("{0} 個を使用", lo), "LoRA");
+  setOnOff("turbo", vis.has("turbo_lora_name") ? turboOn : null, "", "Turbo");
+  setOnOff("pe", vis.has("sn_pe") ? !!v("sn_pe") : null, "", "PE");
 }
 
 const miniIds = new Set();
@@ -3263,7 +3289,8 @@ function refresh() {
   }
   $("#cca-sec-hires").classList.toggle("hide", !vis.has("hires_enable"));
   $("#cca-sec-neg").classList.toggle("hide", !vis.has("negw_enable"));
-  $("#cca-sec-reg").classList.toggle("hide", !vis.has("regional_enable"));
+  $("#cca-sec-reg").classList.toggle("hide", !vis.has("regional_enable") && !vis.has("layout_boxes"));
+  for (const el of $$('#cca-reg-hint, [data-field="regional_common"]')) el.classList.toggle("hide", !vis.has("regional_enable"));
   const std = CCA.SPEC.standard_files?.[key] || {};
   for (const k of MODEL_INFO_KEYS) {
     const rows = std[k] || [];
@@ -4196,6 +4223,7 @@ function addResult(f, extra = {}) {
   if (root && history[0]) show(history[0]);
 }
 const UICTX = {
+  onoff: setOnOff,
   get root() { return root; }, CCA, W, setW, esc, addWord, insertWord, addResult,
   node: () => node(), notify: (...a) => notify(...a),
   saveIds: () => { const n = node(); return n ? saveNodeIds(n).image : []; },
@@ -5087,7 +5115,7 @@ function openGuide(pref) {
   const ti = n ? CCA.SPEC.types_info[W(n, "model_type").value] : null;
   const base = ti ? (types.includes(ti.base) ? ti.base : ti.family) : types[0];
   const sel = g.querySelector("#cca-guide-sel");
-  sel.innerHTML = types.map((t) => `<option value="${esc(t)}">${esc(T(t))}</option>`).join("");
+  sel.innerHTML = types.map((t) => `<option value="${esc(t)}">${esc(T(CCA.SPEC.types_info[t]?.label || t))}</option>`).join("");
   sel.value = types.includes(pref) ? pref : types.includes(base) ? base : types[0];
   g.querySelector(".md").innerHTML = mdToHtml(CCA.SPEC.guides?.types?.[sel.value] || CCA.SPEC.guides?.usage || "");
   g.classList.add("open");

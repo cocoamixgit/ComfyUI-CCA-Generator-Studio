@@ -2037,7 +2037,7 @@ function bind() {
   $('[data-k="emode"]').onchange = (e) => { switchMode(e.target.value).catch((er) => msg(er.message, "error")); };
   on('[data-c="pundo"]', doUndo);
   on('[data-c="predo"]', doRedo);
-  fontApi.onChange(() => { if (ui) { fToUi(); later(); } });
+  fontApi.onChange((i) => { if (ui) { if (i?.face) fvPreview(); else fToUi(); later(); } });
   on('[data-c="fontgoogle"]', () => fontApi.google());
   on('[data-c="fontre"]', () => fontApi.load(true).then(() => { fToUi(); later(); }));
   for (const el of $$("[data-cv]")) el.oninput = el.onchange = () => {

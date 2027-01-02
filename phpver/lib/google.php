@@ -137,7 +137,7 @@ class Drive
         $tok = '';
         do {
             $q = "'" . self::q($parent) . "' in parents and trashed = false" . ($foldersOnly ? " and mimeType = 'application/vnd.google-apps.folder'" : '');
-            $url = G_DRIVE . '/files?' . http_build_query(['q' => $q, 'fields' => 'nextPageToken,files(id,name,mimeType,modifiedTime)', 'pageSize' => 1000,
+            $url = G_DRIVE . '/files?' . http_build_query(['q' => $q, 'fields' => 'nextPageToken,files(id,name,mimeType,modifiedTime,size)', 'pageSize' => 1000,
                 'orderBy' => 'name', 'supportsAllDrives' => 'true', 'includeItemsFromAllDrives' => 'true', 'pageToken' => $tok]);
             $j = json_decode($this->call('GET', $url)[1], true);
             foreach ($j['files'] ?? [] as $f) {
@@ -163,6 +163,32 @@ class Drive
         $j = json_decode($this->call('GET', G_DRIVE . '/files?' . http_build_query(['q' => $q, 'fields' => 'files(id,name,mimeType)', 'pageSize' => 10,
             'supportsAllDrives' => 'true', 'includeItemsFromAllDrives' => 'true']))[1], true);
         return $this->ids[$k] = ($j['files'][0] ?? null);
+    }
+
+    // writes the file to a path on this server without keeping it in memory (large videos and PDF files)
+    public function save(string $id, string $path): bool
+    {
+        for ($try = 0; $try < 2; $try++) {
+            $out = fopen($path, 'wb');
+            if (!$out) {
+                return false;
+            }
+            $ch = curl_init(G_DRIVE . '/files/' . rawurlencode($id) . '?alt=media&supportsAllDrives=true');
+            curl_setopt_array($ch, [CURLOPT_FILE => $out, CURLOPT_HTTPHEADER => ['Authorization: Bearer ' . g_access_token($this->u, $try > 0)], CURLOPT_FAILONERROR => true,
+                CURLOPT_CONNECTTIMEOUT => 20, CURLOPT_LOW_SPEED_LIMIT => 1, CURLOPT_LOW_SPEED_TIME => 60]);
+            $ok = curl_exec($ch);
+            $c = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+            curl_close($ch);
+            fclose($out);
+            if ($ok && $c === 200) {
+                return true;
+            }
+            @unlink($path);
+            if ($c !== 401) {
+                return false;
+            }
+        }
+        throw new AuthExpired('Google ドライブへの許可が切れました。もう一度ログインしてください。');
     }
 
     public function read(string $id): string

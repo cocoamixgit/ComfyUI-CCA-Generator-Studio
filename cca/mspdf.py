@@ -399,6 +399,45 @@ def build(pages, title="", author="", families=None, font_key="", fontmap=None, 
     return w.dump(catalog, info)
 
 
+def pdf_font(key, text):
+    """使う字だけのフォントと、字ごとの番号・幅を返す(画像編集の「文字のまま」の PDF 用)。"""
+    from . import videoedit
+    TTFont, subset = _fonttools()
+    entry = videoedit.font_entry(key)
+    if not entry:
+        raise PdfError(tr("フォントが見つかりません"))
+    face = Face(entry, TTFont)
+    if "OS/2" in face.tt and (face.tt["OS/2"].fsType & 0x000F) == 2:
+        raise PdfError(tr("このフォントは、埋め込みが許可されていません"))
+    chars = {ch: face.cmap[ord(ch)] for ch in dict.fromkeys(text) if ord(ch) in face.cmap}
+    if not chars:
+        raise PdfError(tr("フォントが見つかりません"))
+    if "fvar" in face.tt:
+        # 太さなどを変えられるフォントは、画面と同じふつうの太さに固定する
+        from fontTools.varLib import instancer
+        opt = subset.Options()
+        opt.retain_gids = True
+        opt.hinting = False
+        opt.layout_features = []
+        opt.glyph_names = True
+        s = subset.Subsetter(opt)
+        s.populate(glyphs=list(chars.values()))
+        s.subset(face.tt)
+        buf = io.BytesIO()
+        face.tt.save(buf)
+        buf.seek(0)
+        tt = TTFont(buf)
+        loc = {a.axisTag: max(a.minValue, min(a.maxValue, 400)) if a.axisTag == "wght" else a.defaultValue for a in tt["fvar"].axes}
+        face.tt = instancer.instantiateVariableFont(tt, loc)
+        face.hmtx = face.tt["hmtx"]
+    cids = {ch: [face.cid(g), round(face.adv(g) * 1000, 2)] for ch, g in chars.items()}
+    head, sc = face.tt["head"], 1000 / face.upem
+    bbox = [int(head.xMin * sc), int(head.yMin * sc), int(head.xMax * sc), int(head.yMax * sc)]
+    asc, desc = int(face.asc * sc), int(-face.desc * sc)
+    data = _subset_bytes(face, [(c[0], chars[ch]) for ch, c in cids.items()], subset)
+    return {"data": data, "cff": face.cff, "cids": cids, "bbox": bbox, "asc": asc, "desc": desc}
+
+
 def subset_font(key, text):
     import io
     from . import videoedit

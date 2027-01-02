@@ -18,6 +18,7 @@ function guest_api(string $route, string $method): void
         case '/cca_generator/themes/font':
         case '/cca_generator/videoedit/fonts':
         case '/cca_generator/videoedit/gfonts':
+        case '/cca_generator/videoedit/gfont_file':
             return;
         case '/cca_shelf/list':
             ok(['root' => '', 'default' => '', 'exists' => true, 'series' => [], 'tags' => Shelf::DEFAULT_TAGS, 'default_tags' => Shelf::DEFAULT_TAGS]);

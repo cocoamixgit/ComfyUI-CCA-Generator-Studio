@@ -418,8 +418,9 @@ GUIDES.update({
              tag="4 ステップ", size=0.81, use="もっと速く(ステップ数を 4 にする)", src=HF + "sensenova/SenseNova-U1.6-8B-MoT-LoRAs/tree/main"),
     ]),
     "TRELLIS.2": dict(license="mit", source=HF + "Comfy-Org/TRELLIS.2", note=(
-        "TRELLIS.2(microsoft/TRELLIS.2)は MIT です。画像エンコーダーの DINOv3 は Meta の DINOv3 License で、"
-        "使う前に条件を確認してください。"), rows=[
+        "TRELLIS.2(microsoft/TRELLIS.2)は MIT です。画像エンコーダーの DINOv3 は Meta の DINOv3 License"
+        "(無料で使え、商用も禁止されていません。軍事・核・諜報・武器に関わる用途、輸出入の規制に反する用途、リバースエンジニアリングは禁止です。配布するときはライセンスの文を付け、研究を発表するときは DINOv3 を使ったことを書きます)"
+        "で、使う前に条件を確認してください。"), rows=[
         dict(field="unet_name", file="trellis_2_int8_convrot.safetensors", tag="int8", size=4.89, star=True,
              use="3D にする本体(テンプレートと同じ)", src=HF + "Comfy-Org/TRELLIS.2/tree/main/diffusion_models"),
         dict(field="vae_name", file="trellis_2_shape_vae_bf16.safetensors", tag="形の VAE", size=1.02, star=True,

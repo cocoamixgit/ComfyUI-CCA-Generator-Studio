@@ -12,7 +12,7 @@ export const BROWSER_ITEMS = {
   watermark: ["cca_generator.watermark"],
   layout: ["cca_generator.layout.", "cca_generator.details", "cca_generator.layoutpreset.", "cca_generator.layoutcustom."],
   blockopt: ["cca_generator.blockopt."],
-  splits: ["cca_generator.sidew.", "cca_generator.areah.", "cca_generator.narrowtop"],
+  splits: ["cca_generator.sidew.", "cca_generator.sideleft.", "cca_generator.areah.", "cca_generator.narrowtop"],
   text: ["cca_ms_prefs"],
 };
 const OLD_CATS = { editor: ["imgedit", "vedit", "watermark"], layout: ["layout", "blockopt", "splits"] };

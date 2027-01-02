@@ -920,7 +920,7 @@ function renderOpts() {
 function mkTextBox() {
   const d = document.createElement("div"); d.dataset.tx = "txbox"; const put = (e) => { const el = e.target.closest("[data-k]"); if (!el) return; if (applyTextField(O.txt, el.dataset.k, el)) { saveO(); retext(); } };
   d.addEventListener("input", put); d.addEventListener("change", put); d.addEventListener("click", (e) => { const a = e.target.closest("[data-ta]")?.dataset.ta; if (a === "swapcol") { const o = O.txt; [o.color, o.stroke] = [o.stroke, o.color]; [o.colorA, o.strokeAlpha] = [o.strokeAlpha ?? 1, o.colorA ?? 1]; saveO(); renderText(); retext(); } });
-  fontApi.use(H.ctx()); fontApi.onChange(() => { if (S.on && O.tool === "text") { renderText(); retext(); } }); return d;
+  fontApi.use(H.ctx()); fontApi.onChange((i) => { if (S.on && O.tool === "text") { if (!i?.face) renderText(); retext(); } }); return d;
 }
 function renderText() { if (document.activeElement && txBox.contains(document.activeElement) && isTextField(document.activeElement)) return; const op = {}; for (const s of txBox.querySelectorAll("details[data-sec]")) op[s.dataset.sec] = s.open; txBox.innerHTML = textSectionsHtml(O.txt, { fontOptions: (c) => fontApi.options(c), size: O.txt.size, open: (k) => op[k] ?? k === "main", sizeLabel: "置く時の大きさ(%)", swap: true }); }
 

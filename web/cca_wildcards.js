@@ -48,7 +48,7 @@ async function load() {
     const r = await api.fetchApi("/cca_generator/wildcards", { cache: "no-store" });
     const j = await r.json();
     if (!r.ok || j.ok === false) throw new Error(j.error || r.status);
-    items = j.items || [];
+    items = (j.items || []).sort((a, b) => !!a.builtin - !!b.builtin); // 自分で作ったものを先に
     hiddenN = j.hidden || 0;
   } catch (e) {
     console.warn("[CCA Generator] ワイルドカードを読めませんでした", e);

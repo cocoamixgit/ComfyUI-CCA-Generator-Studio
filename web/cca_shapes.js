@@ -482,14 +482,15 @@ export function sideSplitter(main, key, side, { gap = 0, minSide = 240, minMain 
 .cca-split:hover,.cca-split.on{background:#3db4a655}`;
     document.head.appendChild(st);
   }
-  const LS = `cca_generator.sidew.${key}`;
+  const LS = `cca_generator.sidew.${key}`, atLeft = () => left || main.classList.contains("sidel");
   const bar = document.createElement("div");
   bar.className = "cca-split";
   bar.dataset.sk = key;
-  bar.title = left ? "ドラッグで左の欄の幅を変えます(ダブルクリックで元の幅)" : "ドラッグで右の欄の幅を変えます(ダブルクリックで元の幅)";
+  const name = () => { bar.title = atLeft() ? "ドラッグで左の欄の幅を変えます(ダブルクリックで元の幅)" : "ドラッグで右の欄の幅を変えます(ダブルクリックで元の幅)"; };
+  name();
   if (getComputedStyle(main).position === "static") main.style.position = "relative";
   main.appendChild(bar);
-  const place = () => { bar.style.left = `${left ? side.offsetLeft + side.offsetWidth + gap / 2 : side.offsetLeft - gap / 2}px`; };
+  const place = () => { bar.style.left = `${atLeft() ? side.offsetLeft + side.offsetWidth + gap / 2 : side.offsetLeft - gap / 2}px`; };
   const mS = () => (typeof minSide === "function" ? minSide() : minSide), mM = () => (typeof minMain === "function" ? minMain() : minMain);
   const fit = (w) => Math.max(mS(), Math.min(w, (main.clientWidth || 4000) - mM()));
   const H = host || main;
@@ -509,14 +510,15 @@ export function sideSplitter(main, key, side, { gap = 0, minSide = 240, minMain 
   };
   new ResizeObserver(() => { place(); requestAnimationFrame(refit); }).observe(main);
   new ResizeObserver(place).observe(side);
-  window.addEventListener("resize", () => requestAnimationFrame(refit));
+  window.addEventListener("resize", () => requestAnimationFrame(() => { place(); refit(); }));
+  main.addEventListener("cca-side", () => { name(); place(); });
   bar.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     bar.setPointerCapture(e.pointerId);
     bar.classList.add("on");
     const move = (ev) => {
       const r = main.getBoundingClientRect(), pr = parseFloat(getComputedStyle(main).paddingRight) || 0;
-      set(fit(left ? ev.clientX - r.left - (parseFloat(getComputedStyle(main).paddingLeft) || 0) - gap / 2 : r.right - pr - ev.clientX - gap / 2));
+      set(fit(atLeft() ? ev.clientX - r.left - (parseFloat(getComputedStyle(main).paddingLeft) || 0) - gap / 2 : r.right - pr - ev.clientX - gap / 2));
     };
     const up = () => {
       bar.classList.remove("on");

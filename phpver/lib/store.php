@@ -5,7 +5,9 @@ interface ShelfStore
 {
     public function dirs(): array;               // folder names directly under the shelf root
     public function files(string $dir): array;   // file names in a folder ('' = root)
+    public function listing(string $dir): array; // [['name' => , 'size' => , 'mtime' => ], ...]
     public function read(string $dir, string $name): ?string;
+    public function pathOf(string $dir, string $name, string $tmp): ?string; // a readable file on this server ($tmp: where a copy may be made)
     public function write(string $dir, string $name, string $data): void;
     public function delete(string $dir, string $name): void;
     public function isDir(string $dir): bool;
@@ -56,6 +58,17 @@ class LocalStore implements ShelfStore
         }
         sort($o);
         return $o;
+    }
+
+    public function listing(string $dir): array
+    {
+        return array_map(fn($n) => ['name' => $n, 'size' => (int)filesize($this->p($dir, $n)), 'mtime' => (int)filemtime($this->p($dir, $n))], $this->files($dir));
+    }
+
+    public function pathOf(string $dir, string $name, string $tmp): ?string
+    {
+        $p = $this->p($dir, $name);
+        return is_file($p) ? $p : null;
     }
 
     public function read(string $dir, string $name): ?string
@@ -173,6 +186,29 @@ class DriveStore implements ShelfStore
         }
         sort($o);
         return $o;
+    }
+
+    public function listing(string $dir): array
+    {
+        $id = $this->dirId($dir);
+        $o = [];
+        foreach ($id ? $this->d->children($id) : [] as $f) {
+            if (!str_starts_with($f['mimeType'], 'application/vnd.google-apps.')) {
+                $o[] = ['name' => $f['name'], 'size' => (int)($f['size'] ?? 0), 'mtime' => (int)strtotime((string)($f['modifiedTime'] ?? ''))];
+            }
+        }
+        return $o;
+    }
+
+    public function pathOf(string $dir, string $name, string $tmp): ?string
+    {
+        $id = $this->dirId($dir);
+        $f = $id ? $this->d->find($id, $name) : null;
+        if (!$f || !$this->d->save($f['id'], $tmp . '.tmp')) {
+            return null;
+        }
+        rename($tmp . '.tmp', $tmp);
+        return $tmp;
     }
 
     public function read(string $dir, string $name): ?string
@@ -366,8 +402,10 @@ function media_stream(string $path, string $name): void
     $b = $size - 1;
     header('Content-Type: ' . file_mime($name));
     header('X-Content-Type-Options: nosniff');
-    header("Content-Security-Policy: default-src 'none'; media-src 'self'");
-    header('Cache-Control: private, max-age=60');
+    if (file_mime($name) !== 'application/pdf') {
+        header("Content-Security-Policy: default-src 'none'; media-src 'self'");
+    }
+    header('Cache-Control: private, max-age=' . ((int)($_GET['v'] ?? 0) > 0 ? 604800 : 60));
     header('Accept-Ranges: bytes');
     if (preg_match('/^bytes=(\d*)-(\d*)$/', trim((string)($_SERVER['HTTP_RANGE'] ?? '')), $m) && ($m[1] !== '' || $m[2] !== '')) {
         if ($m[1] === '') {

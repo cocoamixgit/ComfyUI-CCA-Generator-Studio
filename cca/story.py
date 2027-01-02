@@ -1703,6 +1703,19 @@ def register(routes, web):
         except Exception as e:  # noqa: BLE001
             return bad(e, 500)
 
+    @routes.post("/cca_story/pdf_font")
+    async def _pdf_font(request):
+        try:
+            import base64
+            from . import mspdf
+            d = await request.json()
+            loop = asyncio.get_running_loop()
+            r = await loop.run_in_executor(None, lambda: mspdf.pdf_font(d.get("key") or "", str(d.get("text") or "")))
+            data = r.pop("data")
+            return web.json_response({"ok": True, "b64": base64.b64encode(data).decode("ascii"), **r})
+        except Exception as e:  # noqa: BLE001
+            return bad(e, 500)
+
     @routes.post("/cca_story/font_subset")
     async def _font_subset(request):
         try:

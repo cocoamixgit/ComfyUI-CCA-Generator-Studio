@@ -41,8 +41,8 @@ A web version of CCA Generator Studio's text editor that edits the shelf (text f
    "画像編集" (Edit images) opens the image editor. "💾 Save" saves to the `image` folder. "Make with the image editor" in the free pages of the text editor also works.
    「動画編集」で動画編集の画面が開きます。編集と書き出しはブラウザの中で行います。ログインしているときは、挿入した動画・音声・画像をサーバーのライブラリにも保存し、次からは一覧から選べます(ゲストのファイルは送りません)(iPhone・iPad は iOS 26 以降、Android は Chrome)。
    "動画編集" (Edit video) opens the video editor. Editing and exporting are done inside the browser. While signed in, inserted videos, audio and images are also saved in your library on the server and can be chosen from the list next time (guests' files are not sent) (iOS 26 or later on iPhone and iPad, Chrome on Android).
-   「ライブラリを開く」で、アップロードした画像・動画・音声と、画像編集で保存した画像の一覧が開き、名前の変更と削除ができます(Google ドライブの画像は、削除するとゴミ箱に入ります)。
-   "ライブラリを開く" (Open the library) lists the uploaded images, videos and audio, and the images saved by the image editor, where they can be renamed and deleted (deleted Google Drive images go to the trash).
+   「ライブラリを開く」で、アップロードしたファイルと、画像編集で保存したファイルの一覧が開きます。画像・動画・音声・PDF・SVG は、押すとその場で見られます。ファイル名・場所・種類・形式・日付で絞り込めます(カレンダーに、ファイルのある日と数が出ます)。名前の変更と削除もできます(Google ドライブのファイルは、削除するとゴミ箱に入ります)。
+   "ライブラリを開く" (Open the library) lists the uploaded files and the files saved by the image editor. Press an image, video, sound, PDF or SVG to view it there. Filter by file name, place, kind, format and date (the calendar shows the days that have files and how many). Files can also be renamed and deleted (deleted Google Drive files go to the trash).
 5. スマホなど幅の狭い画面では、編集画面の下の「ツール・本文・プレビュー」で表示を切り替えます。題名の横の「⋯」で、ほかの操作(新規・一時保存・履歴など)を表示します。 動画編集は、下の「ツール・タイムライン」で切り替えます。
    On narrow screens such as phones, switch between Tools, Text and Preview with the bar at the bottom of the editor. "⋯" next to the title shows the other actions (New, Save temporarily, History and so on). In the video editor, switch between "ツール" (Tools) and "タイムライン" (Timeline) at the bottom.
 

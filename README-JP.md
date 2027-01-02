@@ -245,7 +245,8 @@ git clone https://github.com/cocoamixgit/ComfyUI-cca-generator-ui.git
 **機能**
 
 - 入力画像1〜10枚（モデルによる）
-- 複数画像を混ぜて1枚に（Qwen Image / FLUX）
+- 複数画像を混ぜて1枚に（Qwen Image / FLUX / SenseNova-U1.6）
+- 画像をSVGに変換（Unlimited-SVG）
 - 画像の合成（配置・切り抜き・背景を消す）
 - マスクを描いて部分だけ描き直す
 - ノイズ除去強度、大きさの合わせ方（そのまま・切り抜いて・余白を埋めて）
@@ -259,7 +260,7 @@ git clone https://github.com/cocoamixgit/ComfyUI-cca-generator-ui.git
 **機能**
 
 - 最初・最後・中間のフレーム指定
-- 音・セリフの追加（LTX-2.5 / Kandinsky 6）
+- 音・セリフの追加（LTX-2.5 / Kandinsky 6 / Prism-T8）
 - 動画の長さ（フレーム数）・fps・シフト
 
 ## 画像編集 — 編集して、また生成する
@@ -322,11 +323,12 @@ CCA Generatorで編集した例：
 
 ![音楽・音声](assets/music-audio.jpg)
 
-CCA Generatorで音楽や音声も作れます。Qwen3-TTSはテキストの読み上げ・声の文章指定・ボイスクローン、HeartMuLaは歌入りの曲、ACE-Step 1.5は曲、LatentSync 1.6はリップシンク、RVCは音声の声を変えます。動画・音声のプレビューにはレベルメーターが付いています。
+CCA Generatorで音楽や音声も作れます。Qwen3-TTSとIrodori-TTSはテキストの読み上げ・声の文章指定・ボイスクローン、HeartMuLaは歌入りの曲、ACE-Step 1.5は曲、LatentSync 1.6はリップシンク、RVCは音声の声を変えます。動画・音声のプレビューにはレベルメーターが付いています。
 
 **機能**
 
 - Qwen3-TTS：テキスト読み上げ・ボイスクローン・声の文章指定
+- Irodori-TTS：日本語の読み上げ・ボイスクローン・声の文章指定
 - HeartMuLa：歌入りの曲、ACE-Step 1.5：曲
 - LatentSync 1.6：リップシンク
 - RVC：音声の声を変える（Qwen3-TTSの読み上げにも使える）
@@ -344,13 +346,29 @@ CCA Generatorで音楽や音声も作れます。Qwen3-TTSはテキストの読�
 
 ## 対応モデル
 
-**画像：** MOSS、MOSS Turbo、SD1.5、SDXL、Illustrious、Anima、Krea 2、Qwen Image、Qwen Image Turbo、FLUX.2 Klein（4B / 9B / Base）、FLUX.3 Klein、FLUX.3 Klein Distilled
+**画像：** MOSS、MOSS Turbo、SD1.5、SDXL、Illustrious、Anima、Krea 2、Qwen Image、Qwen Image Turbo、FLUX.2 Klein（4B / 9B / Base）、FLUX.3 Klein、FLUX.3 Klein Distilled、SenseNova-U1.6、SenseNova-U1.6 Turbo
 
-**動画：** Wan2.2 14B / 14B Turbo / 5B / 5B Turbo、LTX-2.5、Kandinsky 6
+**画像→SVG：** Unlimited-SVG
 
-**音声：** Qwen3-TTS、LatentSync 1.6、HeartMuLa、ACE-Step 1.5、RVC
+**動画：** Wan2.2 14B / 14B Turbo / 5B / 5B Turbo、LTX-2.5、Kandinsky 6、Prism-T8、Prism-T8 Turbo
 
-Qwen3-TTSには追加ノード「ComfyUI-QwenTTS」が必要です。ComfyUI Managerからのインストールに失敗したときは、PowerShellでComfyUIのフォルダに移動し、`.\venv\Scripts\python.exe -m pip install qwen-tts` を実行してください。
+**音声：** Qwen3-TTS、Irodori-TTS、LatentSync 1.6、HeartMuLa、ACE-Step 1.5、RVC
+
+**3D：** TRELLIS.2、っぽい子3D（CCAオリジナル。AIモデルではなく、画像を識別してキャラクターの3Dを作ります）
+
+次のモデルには追加ノードが必要です。入れ方は、CCA Generatorでモデルを選ぶと「入れ方を見る」から確認できます。
+
+| モデル | 追加ノード |
+|---|---|
+| SenseNova-U1.6 | ComfyUI-SenseNova-U1 |
+| Unlimited-SVG | ComfyUI-UnlimitedSVG |
+| Kandinsky 6 | kandinsky6 |
+| Prism-T8 | Comfyui-Prism-T8（NVIDIAのGPUが必要） |
+| Qwen3-TTS | ComfyUI-QwenTTS |
+| LatentSync 1.6 | ComfyUI-LatentSyncWrapper |
+| HeartMuLa | ComfyUI_FL-HeartMuLa |
+
+Qwen3-TTSの追加ノードの、ComfyUI Managerからのインストールに失敗したときは、PowerShellでComfyUIのフォルダに移動し、`.\venv\Scripts\python.exe -m pip install qwen-tts` を実行してください。
 
 ## CCA Generatorができる、ほかのこと
 
@@ -362,15 +380,15 @@ Qwen3-TTSには追加ノード「ComfyUI-QwenTTS」が必要です。ComfyUI Man
 
 ## モデルについて
 
-このノードにモデルは同梱されていません。モデルをまだ用意していない場合は、CCA Generatorのモデルセットアップ補助がダウンロードと配置場所を案内します。モデルの選び方やライセンス条件は、CCA Generator内のモデルガイドをご覧ください。
+このノードに生成用のAIモデルは同梱されていません（「っぽい子3D」で使う3Dモデル「CCA(標準Lite)」は同梱しています）。モデルをまだ用意していない場合は、CCA Generatorのモデルセットアップ補助がダウンロードと配置場所を案内します。モデルの選び方やライセンス条件は、CCA Generator内のモデルガイドをご覧ください。
 
 ## 使い方
 
 1. **ワークフローを開く** — ComfyUIのテンプレート一覧（Workflow → Browse Workflow Templates）からCCA Generatorのワークフローを開くか、`example_workflows/cca_generator_workflow_jp.json`（日本語）／`example_workflows/cca_generator_workflow_en.json`（英語）をキャンバスにドラッグ＆ドロップしてください。
 2. **モデルを選ぶ** — モデルのドロップダウンから使うモデル（例：MOSS、LTX-2.5）を選びます。モデルの保存場所はモデルフォルダ設定で指定できます。
-3. **タスクを選ぶ** — テキスト→画像、画像→画像、テキスト→動画、画像→動画のいずれかを選びます。
+3. **タスクを選ぶ** — テキスト→画像、画像→画像、テキスト→動画、画像→動画、画像→3D、音楽・音声など、選んだモデルで使えるものから選びます。
 4. **プロンプトを入れる** — プリセットから選ぶか、直接入力します。動画では音・セリフも書けます。
-5. **入力画像を指定する** — 画像→画像・画像→動画の場合。入力画像1が最初のフレーム、入力画像2が最後のフレーム（任意）です。クリックで選ぶか、ドラッグ＆ドロップで追加できます。
+5. **入力画像を指定する** — 画像→画像・画像→動画・画像→3Dの場合。動画では、入力画像1が最初のフレーム、入力画像2が最後のフレーム（任意）です。クリックで選ぶか、ドラッグ＆ドロップで追加できます。
 6. **「生成」を押す** — 中断したいときは「中断」を押してください。生成中の進捗が表示されます。
 7. **結果を編集する** — 画像は画像編集（背景切り抜き・部分削除）、動画は動画編集（結合・字幕・重ね合わせ）で開けます。
 8. **結果を確認する** — ギャラリーで画像や動画をプレビューし、拡大したり出力フォルダを開いたりできます。
@@ -385,7 +403,7 @@ CCA GeneratorはGPL-3.0です — [LICENSE](LICENSE)をご覧ください。
 
 ### モデルのライセンス
 
-このノードにモデルは同梱されていません。ダウンロードするモデルにはそれぞれ独自のライセンスがあり、モデルの重み（モデルによっては製品での利用方法にも）適用されます。下の一覧は2026年11月時点のまとめです。商用利用の前には、ダウンロードするチェックポイントのモデルページにあるライセンスを必ず確認してください。
+このノードに生成用のAIモデルは同梱されていません。ダウンロードするモデルにはそれぞれ独自のライセンスがあり、モデルの重み（モデルによっては製品での利用方法にも）適用されます。下の一覧は2027年1月時点のまとめです。商用利用の前には、ダウンロードするチェックポイントのモデルページにあるライセンスを必ず確認してください。
 
 | モデル | ライセンス | 商用利用 |
 |---|---|---|
@@ -400,20 +418,30 @@ CCA GeneratorはGPL-3.0です — [LICENSE](LICENSE)をご覧ください。
 | FLUX.2 Klein 4B / 4B Base | Apache-2.0 | 可 |
 | FLUX.2 Klein 9B / 9B Base | FLUX Non-Commercial License | モデル自体の商用利用：不可、生成した画像の商用利用：可 |
 | FLUX.3 Klein / FLUX.3 Klein Distilled | FLUX Kommunity License v1.0 | 生成画像のみ、年間売上$5M未満のユーザーに限る |
+| SenseNova-U1.6 / SenseNova-U1.6 Turbo | Apache-2.0 | 可 |
+| Unlimited-SVG | MIT（追加ノード：Apache-2.0） | 可 |
 | Wan2.2（14B / 14B Turbo / 5B / 5B Turbo） | Apache-2.0 | 可 |
 | LTX-2.5 | LTX-2.x Community License | 年間売上$10M未満なら無料で可 |
 | Kandinsky 6 | MIT（モデル本体）。HunyuanVideoのVAEはTencent Hunyuan Community License（EU・イギリス・韓国では適用されない） | 可、ただし下の注記参照 |
+| Prism-T8 / Prism-T8 Turbo | MIT（一部はApache-2.0） | 可 |
 | Qwen3-TTS | Apache-2.0 | 可 |
+| Irodori-TTS | MIT | 可、ただし下の注記参照 |
 | LatentSync 1.6 | CreativeML Open RAIL++-M（コード：Apache-2.0） | 可（用途制限あり） |
 | HeartMuLa | Apache-2.0 | 可 |
 | ACE-Step 1.5 | MIT | 可 |
 | RVC | MIT | 可 |
+| TRELLIS.2 | MIT（画像エンコーダー：DINOv3 License、背景除去のBiRefNet：MIT） | 可、ただし下の注記参照 |
+| っぽい子3D（CCAの3Dモデル） | GPL-3.0以降 | 可、ただし下の注記参照 |
+| っぽい子3D（追加データの人物） | CC0 | 可 |
 
 注記：
 
 - **Qwen Image Turbo：** 初代Qwen-ImageにLightX2VのQwen-Image-Lightning 8ステップLoRA（`Qwen-Image-Lightning-8steps-V1.1.safetensors`）を組み合わせたものです。Qwen-Image-2.1-Turbo（Qwen Research License・非商用）とは別物です。
 - **Illustrious：** バージョンによってライセンスが違い、コミュニティのマージは元になったものの条件を引き継ぎます。ダウンロードするチェックポイントのページを確認してください。
 - **Kandinsky 6：** モデル自体はMITですが、使っている動画VAEはHunyuanVideoのもので、Tencent Hunyuan Community Licenseがかかります。このライセンスはEU・イギリス・韓国では適用されず、月間アクティブユーザー1億人を超える製品はTencentとの別途契約が必要です。ほかの部品（Qwen2.5-VLテキストエンコーダー、CLIP、MMAudio VAE、BigVGANボコーダー）はゆるいライセンスです。
+- **Irodori-TTS：** 本人の同意のない声のクローンやなりすまし、人をだます目的の音声には使えません。
+- **TRELLIS.2：** モデル本体はMITですが、一緒に使う画像エンコーダーDINOv3にはMetaの[DINOv3 License](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m/blob/main/LICENSE.md)（無料で使え、商用も禁止されていません。軍事・核・諜報・武器に関わる用途、輸出入の規制に反する用途、リバースエンジニアリングは禁止です。配布するときはライセンスの文を付け、研究を発表するときはDINOv3を使ったことを書きます）がかかります。
+- **っぽい子3D：** できたVRMを使ってよい範囲は、「元にするモデル」で選んだ3Dモデルの条件で決まります。CCAの3Dモデルは、使うだけなら表示も条件もありません。VRMのファイルを人に配るときだけ、著作権の表示を残してGPL-3.0以降のまま配ってください。追加データの人物はShino・Shibu・Vita・Fumiriya・HairSample Maleです。手持ちのVRMを使ったときは、そのモデルの条件に従ってください。
 - このまとめは法的な助言ではありません。判断に迷う場合は、モデルに付属するライセンス本文をお読みください。
 
 ## 応援

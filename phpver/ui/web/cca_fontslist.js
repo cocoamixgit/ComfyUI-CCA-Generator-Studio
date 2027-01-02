@@ -35,6 +35,11 @@ const fontNote = (...a) => fontCtx?.notify?.(...a);
 function fontChanged(info) {
   for (const fn of fontListeners) { try { fn(info || {}); } catch { } }
 }
+// 書体のファイルを読み終えたとき。一覧は変わらないので、描き直しだけを知らせる(続けて読み終えた分は 1 回にまとめる)
+let faceWait = 0;
+function faceReady() {
+  if (!faceWait) faceWait = requestAnimationFrame(() => { faceWait = 0; fontChanged({ face: true }); });
+}
 function loadFonts(refresh = false) {
   if (fontsLoading && !refresh) return fontsLoading;
   fontsLoading = (async () => {
@@ -75,11 +80,13 @@ function fontOptions(cur) {
 function fontCss(key) {
   const f = key && st.fonts?.find((x) => x.key === key);
   if (!f) return { fontFamily: "", fontWeight: "", fontStyle: "" };
+  const own = st.fontFaces.get(f.key);
+  if (own?.file) return { fontFamily: `"${own.name}", sans-serif`, fontWeight: "normal", fontStyle: "normal" };  // CCA のファイルに入っていたフォント
   if (f.css) {
     if (!document.querySelector(`link[data-cca-gf="${CSS.escape(f.css)}"]`)) {
       const l = document.createElement("link"); l.rel = "stylesheet"; l.href = f.css; l.dataset.ccaGf = f.css; document.head.appendChild(l);
-      l.onload = () => { document.fonts.load(`${f.weight || 400} 16px "${f.family}"`).then(() => fontChanged()).catch(() => {}); };
-      if (!st.gfWatch) { st.gfWatch = true; document.fonts.addEventListener?.("loadingdone", () => fontChanged()); }
+      l.onload = () => { document.fonts.load(`${f.weight || 400} 16px "${f.family}"`).then(faceReady).catch(() => {}); };
+      if (!st.gfWatch) { st.gfWatch = true; document.fonts.addEventListener?.("loadingdone", faceReady); }
     }
     return { fontFamily: `"${f.family}", sans-serif`, fontWeight: String(f.weight || 400), fontStyle: "normal" };
   }
@@ -89,7 +96,7 @@ function fontCss(key) {
       face = { name: `cca-vf-${st.fontFaces.size + 1}`, ok: false };
       st.fontFaces.set(f.key, face);
       const ff = new FontFace(face.name, `url(${api.apiURL(`/cca_generator/videoedit/font_file?key=${encodeURIComponent(f.key)}`)})`);
-      face.p = ff.load().then((x) => { document.fonts.add(x); face.ok = true; fontChanged(); }).catch(() => { face.bad = true; fontChanged(); });
+      face.p = ff.load().then((x) => { document.fonts.add(x); face.ok = true; faceReady(); }).catch(() => { face.bad = true; faceReady(); });
     }
     if (face.ok) return { fontFamily: `"${face.name}", sans-serif`, fontWeight: "normal", fontStyle: "normal" };
   }
@@ -179,8 +186,25 @@ export const fontApi = {
   load: (refresh = false) => loadFonts(refresh),
   options: (cur) => fontOptions(cur),
   css: (key) => fontCss(key),
+  entry: (key) => st.fonts?.find((f) => f.key === (key || st.fontDefault?.key)) || null,
   google: () => openGoogleFonts(),
   onChange: (fn) => { fontListeners.add(fn); return () => fontListeners.delete(fn); },
   defaultKey: () => st.fontDefault?.key || "",
+  // CCA のファイルに入れる/取り出すフォント
+  fileOf: async (key) => {
+    const f = st.fonts?.find((x) => x.key === key);
+    if (!f) return null;
+    const r = await api.fetchApi(f.css ? `/cca_generator/videoedit/gfont_file?${new URLSearchParams({ family: f.family, weight: String(f.weight || 400) })}` : `/cca_generator/videoedit/font_file?key=${encodeURIComponent(key)}`);
+    return r.ok ? { info: f, blob: await r.blob() } : null;
+  },
+  addFile: async (info, data) => {
+    await loadFonts();
+    if (st.fonts?.some((x) => x.key === info.key)) return;
+    const face = { name: `cca-vf-${st.fontFaces.size + 1}`, ok: true, file: true }, ff = new FontFace(face.name, data);
+    await ff.load();
+    document.fonts.add(ff);
+    st.fonts = [...(st.fonts || []), info];
+    st.fontFaces.set(info.key, face);
+  },
   faceKey: (name) => { for (const [k, v] of st.fontFaces) if (v.name === name) return k; return ""; },
 };

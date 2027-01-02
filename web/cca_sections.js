@@ -677,11 +677,35 @@ export function setupAreas(body, { name, head = (el) => el.querySelector(":scope
   reg.set(name, api);
   return api;
 }
-export function sectionEditBar(bar, parts, { onSet, noReset = false } = {}) {
+// メニュー(.side)を画面の左右どちらに置くか。編集画面ごとに覚える
+const SIDE_LS = "cca_generator.sideleft.";
+export const sideCss = (scope, width, not = "") => `
+${scope}${not} .main.sidel{grid-template-columns:var(--sidew,${width}) minmax(0,1fr)}
+${scope}${not} .main.sidel > .side{order:-1;border-left:0;border-right:1px solid #303744}`;
+function sideButton(bar, main, name) {
+  const put = (on) => { main.classList.toggle("sidel", on); main.dispatchEvent(new CustomEvent("cca-side")); };
+  const b = document.createElement("button");
+  b.type = "button";
+  b.dataset.sideSwitch = "";
+  b.textContent = T("⇄ メニュー左右切替");
+  b.title = T("メニューの位置を、画面の右と左で入れ替えます(編集画面ごとに覚えます)");
+  b.onclick = () => {
+    const on = !main.classList.contains("sidel");
+    put(on);
+    try { localStorage.setItem(SIDE_LS + name, on ? "1" : "0"); } catch { }
+    window.dispatchEvent(new Event("resize"));
+  };
+  bar.append(b);
+  let left = false;
+  try { left = localStorage.getItem(SIDE_LS + name) === "1"; } catch { }
+  put(left);
+}
+export function sectionEditBar(bar, parts, { onSet, noReset = false, main = null, name = "" } = {}) {
   bar.innerHTML = `<button class="sec-edit" data-sec-edit title="押すと、項目の見出し(⠿)をドラッグして位置を変えられます。もう一度押すと固定します">⇅ 並べ替え</button>`
     + `<button data-sec-cancel hidden title="並べ替えをやめて、始める前の並びに戻します">キャンセル</button>`
     + `<button data-sec-undo hidden title="並べ替えを始める前の並びに戻します">移動を戻す</button>`
     + `<button data-sec-reset hidden title="項目の並び(生成パネルでは枠の大きさも)を最初の状態に戻します">デフォルトの状態に戻す</button>`;
+  if (main) sideButton(bar, main, name);
   const btn = bar.querySelector("[data-sec-edit]"), rst = bar.querySelector("[data-sec-reset]"), und = bar.querySelector("[data-sec-undo]"), cnl = bar.querySelector("[data-sec-cancel]");
   const set = (on) => {
     for (const p of parts) p.setEdit(on);
@@ -699,3 +723,21 @@ export function sectionEditBar(bar, parts, { onSet, noReset = false } = {}) {
   return { set };
 }
 export function reloadAllSections() { for (const p of reg.values()) p.reload(); }
+// 上のボタンを、メニューのブロックの中にも出す。処理は持たず、上のボタンを押すだけ。文字・説明・押せるか・表示も上のボタンに合わせる
+export function mirrorButtons(row, tops) {
+  for (const top of tops) {
+    const b = document.createElement("button");
+    b.type = "button";
+    const sync = () => {
+      b.className = top.className;
+      if (b.textContent !== top.textContent) b.textContent = top.textContent;
+      b.title = top.title;
+      b.disabled = top.disabled;
+      b.hidden = top.hidden || getComputedStyle(top).display === "none";
+    };
+    b.onclick = () => top.click();
+    new MutationObserver(sync).observe(top, { attributes: true, childList: true, characterData: true, subtree: true });
+    sync();
+    row.append(b);
+  }
+}

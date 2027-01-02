@@ -4,11 +4,15 @@ import { T } from "./cca_i18n.js";
 
 const LIB = new URL("../../third_party/pdfjs/", import.meta.url).href;
 let pdfjs = null;
-async function lib() {
-  if (pdfjs) return pdfjs;
-  pdfjs = await import(`${LIB}pdf.min.mjs`);
-  pdfjs.GlobalWorkerOptions.workerSrc = `${LIB}pdf.worker.min.mjs`;
-  return pdfjs;
+// The only place that loads pdf.js. The files end in ".js" because many web servers do not send ".mjs" files as JavaScript, and the browser then refuses them.
+// src: { data } or { url }
+export async function openPdf(src) {
+  if (!pdfjs) {
+    const P = await import(`${LIB}pdf.min.js`);
+    P.GlobalWorkerOptions.workerSrc = `${LIB}pdf.worker.min.js`;
+    pdfjs = P;
+  }
+  return pdfjs.getDocument({ ...src, cMapUrl: `${LIB}cmaps/`, cMapPacked: true, standardFontDataUrl: `${LIB}standard_fonts/`, isEvalSupported: false }).promise;
 }
 export const isPdf = (f) => !!f && (f.type === "application/pdf" || /\.pdf$/i.test(f.name || ""));
 export const PDF_ACCEPT = ".pdf,application/pdf";
@@ -131,10 +135,8 @@ function pickPages(doc, name, single) {
   });
 }
 
-export async function pdfToImages(file, { single = false, busy } = {}) {
-  const P = await lib();
-  const data = new Uint8Array(await file.arrayBuffer());
-  const doc = await P.getDocument({ data, cMapUrl: `${LIB}cmaps/`, cMapPacked: true, standardFontDataUrl: `${LIB}standard_fonts/`, isEvalSupported: false }).promise;
+export async function pdfToImages(file, { single = false, busy, split = null } = {}) {
+  const doc = await openPdf({ data: new Uint8Array(await file.arrayBuffer()) });
   try {
     const base = String(file.name || "pdf").replace(/\.pdf$/i, "") || "pdf";
     let pick = { pages: [1], dpi: 150 };
@@ -145,6 +147,7 @@ export async function pdfToImages(file, { single = false, busy } = {}) {
     for (let i = 0; i < pick.pages.length; i++) {
       const p = pick.pages[i];
       busy?.(T("PDF を画像にしています… {0} / {1}", i + 1, pick.pages.length));
+      if (split) { const page = await doc.getPage(p); out.push(await split(pdfjs, page, pick.dpi)); page.cleanup(); continue; }
       const cv = await renderPage(doc, p, pick.dpi / 72);
       out.push(await toPng(cv, doc.numPages > 1 ? `${base}_p${p}.png` : `${base}.png`));
     }
@@ -159,58 +162,39 @@ async function deflate(u8) {
   const out = new Response(new Blob([u8]).stream().pipeThrough(cs));
   return new Uint8Array(await out.arrayBuffer());
 }
-export async function canvasToPdf(cv, quality = 92) {
-  const W = cv.width, H = cv.height;
-  const d = cv.getContext("2d", { willReadFrequently: true }).getImageData(0, 0, W, H).data;
+// PDF に入れる絵のデータにする。大きな絵でもメモリを使いすぎないよう、帯に分けて読む
+export async function pdfImage(cv, quality = 92) {
+  const W = cv.width, H = cv.height, BAND = Math.max(16, Math.floor(4e6 / W));
+  const src = cv.getContext("2d");
+  const bands = function* () { for (let y = 0; y < H; y += BAND) { const h = Math.min(BAND, H - y); yield { y, h, im: src.getImageData(0, y, W, h) }; } };
+  const pack = async (n, put) => {
+    const cs = new CompressionStream("deflate"), out = new Response(cs.readable).arrayBuffer(), w = cs.writable.getWriter();
+    for (const { h, im } of bands()) { const u = new Uint8Array(W * h * n); put(im.data, u); await w.write(u); }
+    await w.close();
+    return new Uint8Array(await out);
+  };
   let alpha = false;
-  for (let i = 3; i < d.length; i += 4) if (d[i] < 255) { alpha = true; break; }
+  for (const { im } of bands()) { const d = im.data; for (let i = 3; i < d.length; i += 4) if (d[i] < 255) { alpha = true; break; } if (alpha) break; }
   let img, filter;
   if (quality >= 100) {
-    const rgb = new Uint8Array(W * H * 3);
-    for (let i = 0, j = 0; i < d.length; i += 4, j += 3) { rgb[j] = d[i]; rgb[j + 1] = d[i + 1]; rgb[j + 2] = d[i + 2]; }
-    img = await deflate(rgb); filter = "/FlateDecode";
+    img = await pack(3, (d, u) => { for (let i = 0, j = 0; i < d.length; i += 4, j += 3) { u[j] = d[i]; u[j + 1] = d[i + 1]; u[j + 2] = d[i + 2]; } });
+    filter = "/FlateDecode";
   } else {
-    const t = document.createElement("canvas");
-    t.width = W; t.height = H;
-    const tg = t.getContext("2d");
-    const im = tg.createImageData(W, H);
-    im.data.set(d);
-    for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255;
-    tg.putImageData(im, 0, 0);
+    let t = cv;
+    if (alpha) {
+      t = document.createElement("canvas");
+      t.width = W; t.height = H;
+      const tg = t.getContext("2d");
+      for (const { y, im } of bands()) { for (let i = 3; i < im.data.length; i += 4) im.data[i] = 255; tg.putImageData(im, 0, y); }
+    }
     const b = await new Promise((res, rej) => t.toBlob((x) => (x ? res(x) : rej(new Error(T("画像を作れませんでした")))), "image/jpeg", Math.max(0.01, Math.min(1, quality / 100))));
     img = new Uint8Array(await b.arrayBuffer()); filter = "/DCTDecode";
   }
-  let mask = null;
-  if (alpha) {
-    const a = new Uint8Array(W * H);
-    for (let i = 3, j = 0; i < d.length; i += 4, j++) a[j] = d[i];
-    mask = await deflate(a);
-  }
-  const pw = +(W * 0.75).toFixed(2), ph = +(H * 0.75).toFixed(2);
-  const enc = new TextEncoder();
-  const parts = [], offs = [];
-  let len = 0;
-  const push = (x) => { const u = typeof x === "string" ? enc.encode(x) : x; parts.push(u); len += u.length; };
-  const obj = (n, head, stream) => {
-    offs[n] = len;
-    push(`${n} 0 obj\n${head}\n`);
-    if (stream) { push("stream\n"); push(stream); push("\nendstream\n"); }
-    push("endobj\n");
-  };
-  push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  const content = enc.encode(`q ${pw} 0 0 ${ph} 0 0 cm /Im0 Do Q`);
-  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
-  obj(2, "<< /Type /Pages /Kids [3 0 R] /Count 1 >>");
-  obj(3, `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ${pw} ${ph}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>`);
-  obj(4, `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter ${filter}${mask ? " /SMask 6 0 R" : ""} /Length ${img.length} >>`, img);
-  obj(5, `<< /Length ${content.length} >>`, content);
-  if (mask) obj(6, `<< /Type /XObject /Subtype /Image /Width ${W} /Height ${H} /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length ${mask.length} >>`, mask);
-  const n = mask ? 7 : 6, xref = len;
-  push(`xref\n0 ${n}\n0000000000 65535 f \n`);
-  for (let i = 1; i < n; i++) push(`${String(offs[i]).padStart(10, "0")} 00000 n \n`);
-  push(`trailer\n<< /Size ${n} /Root 1 0 R >>\nstartxref\n${xref}\n%%EOF\n`);
-  return new Blob(parts, { type: "application/pdf" });
+  let mask = null, empty = alpha;
+  if (alpha) mask = await pack(1, (d, u) => { for (let i = 3, j = 0; i < d.length; i += 4, j++) if ((u[j] = d[i])) empty = false; });
+  return { W, H, img, filter, mask, empty };
 }
+// scale: 96 dpi の何倍で描いた絵か(紙の大きさは変えない)
 
 export async function canvasesToPdf(canvases, sizes, info = {}) {
   const enc = new TextEncoder();
@@ -269,7 +253,7 @@ export async function pdfFromPages(pages, info = {}) {
   const hex = (t) => { let h = "FEFF"; for (let i = 0; i < t.length; i++) h += t.charCodeAt(i).toString(16).padStart(4, "0"); return `<${h}>`; };
   const N = pages.length;
   push("%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
-  obj(1, "<< /Type /Catalog /Pages 2 0 R >>");
+  obj(1, `<< /Type /Catalog /Pages 2 0 R >>`);
   obj(2, `<< /Type /Pages /Kids [${pages.map((_, i) => `${4 + i * 3} 0 R`).join(" ")}] /Count ${N} >>`);
   obj(3, `<< /Title ${hex(String(info.title || ""))} /Author ${hex(String(info.author || ""))} /Producer ${hex("CCA Generator")} >>`);
   for (let i = 0; i < N; i++) {

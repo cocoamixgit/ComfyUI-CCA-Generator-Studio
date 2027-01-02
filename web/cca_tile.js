@@ -57,7 +57,7 @@ const colorSel = (key) => `<select data-tk="${key}Color">${COLORS.map(([v, l]) =
 export function tileHtml(ib, ibox) {
   return `
       <section class="card" id="cca-sec-tile" data-sec="tile">
-        <h3><span id="cca-tile-title">複数画像タイル生成</span> ${ib("tile")}</h3>${ibox("tile", "「生成」1 回で続けて作る数(生成回数)と作り方、できた画像を横 × 縦に並べて 1 枚(またはページごと)にまとめる設定です。文字の置き換えは、まとめなくても使えます。まとめた画像は 1 枚目の画像と同じフォルダに保存し、結果の一覧にも入ります。まとめる前の 1 枚ずつの画像もそのまま残ります。")}
+        <h3><span id="cca-tile-title">複数画像タイル生成</span> <span class="onoff" data-onoff="tile"></span> ${ib("tile")}</h3>${ibox("tile", "「生成」1 回で続けて作る数(生成回数)と作り方、できた画像を横 × 縦に並べて 1 枚(またはページごと)にまとめる設定です。文字の置き換えは、まとめなくても使えます。まとめた画像は 1 枚目の画像と同じフォルダに保存し、結果の一覧にも入ります。まとめる前の 1 枚ずつの画像もそのまま残ります。")}
         <div class="row" style="align-items:flex-end;gap:14px">
           <div class="f"><label class="l">生成回数</label><input type="number" id="cca-batch" min="1" max="100" step="1" value="1" style="width:90px"></div>
           <div class="f"><label class="l">作り方</label>
@@ -222,6 +222,8 @@ export function refreshTile() {
   const name = video ? "複数動画生成" : "複数画像タイル生成";
   if (title && title.dataset.ccaLabel !== name) { title.dataset.ccaLabel = name; title.textContent = name; }
   $("#cca-tile-box").classList.toggle("hide", !combine);
+  const did = [batchCount() > 1 ? T("{0} 回", batchCount()) : "", cfg.mode === "sr" ? T("文字の置き換え") : "", combine ? T("1 枚にまとめる({0} × {1})", cfg.cols, cfg.rows) : ""].filter(Boolean);
+  ctx.onoff?.("tile", did.length > 0, did.join(" / "));
   $("#cca-tile-labels").classList.toggle("hide", cfg.mode !== "sr");
   for (const b of $$("[data-tmode]")) b.classList.toggle("on", b.dataset.tmode === cfg.mode);
   for (const b of $$("[data-paging]")) b.classList.toggle("on", b.dataset.paging === cfg.paging);

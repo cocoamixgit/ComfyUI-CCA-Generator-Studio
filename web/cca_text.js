@@ -216,6 +216,8 @@ const hexRgb = (hex, d = [255, 255, 255]) => {
   const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})/i.exec(hex || "");
   return m ? [parseInt(m[1], 16), parseInt(m[2], 16), parseInt(m[3], 16)] : d;
 };
+// 文字を弓なりに曲げる(curve は両端の間の角度。+ で上にふくらむ)
+const curveSag = (deg, w) => { const a = (deg * Math.PI) / 180; return (w / a) * (1 - Math.cos(a / 2)); };
 export function textLayout(g, o, px, font, wrapW = 0) {
   g.font = font;
   const lines = wrapW > 0 ? wrapLines(o.text, (s) => g.measureText(s).width, wrapW) : String(o.text ?? "").split("\n");
@@ -235,11 +237,13 @@ export function textLayout(g, o, px, font, wrapW = 0) {
   const padx = (o.bgPadX ?? 0.3) * px, pady = (o.bgPadY ?? 0.3) * px, bgx = (o.bgOffX || 0) * px, bgy = (o.bgOffY || 0) * px;
   let ex = tw / 2 + Math.abs(sdx) + 2 + sb * 3, ey = th / 2 + Math.abs(sdy) + 2 + sb * 3;
   if (ba > 0) { ex = Math.max(ex, tw / 2 + padx + Math.abs(bgx) + 2); ey = Math.max(ey, th / 2 + pady + Math.abs(bgy) + 2); }
+  const curve = Number(o.curve) || 0;
+  if (curve) ey += Math.abs(curveSag(curve, Math.max(...widths))) / 2 + px * 0.25;
   return { lines, asc, desc, lineH, widths, sw, gap, ow, front, fa, tw, th, sdx, sdy, sb, ba, padx, pady, bgx, bgy, w: ex * 2, h: ey * 2 };
 }
 export const ALIGNS = [["left", "左寄せ"], ["center", "中央寄せ"], ["right", "右寄せ"]];
 export const alignOf = (o) => (o?.align === "left" || o?.align === "right" ? o.align : "center");
-// 文字を打つ・大きさや書体を変えるときに動かさない辺: 指定なしと左寄せは左、中央寄せは中央、右寄せは右。上の辺は動かさない
+// 文字を打つときに動かさない辺(大きさ・書体・テンプレートは中央のまま変える): 指定なしと左寄せは左、中央寄せは中央、右寄せは右。上の辺は動かさない
 //  w0, h0 → w1, h1: 変わる前と後の箱の大きさ。返り値: 箱の中心をずらす量(傾きも見る)
 export function holdShift(o, w0, h0, w1, h1) {
   const s = o?.align === "right" ? -1 : o?.align === "center" ? 0 : 1, a = ((Number(o?.rot) || 0) * Math.PI) / 180, x = (s * (w1 - w0)) / 2, y = (h1 - h0) / 2;
@@ -262,18 +266,28 @@ export function textItems(g, o, L, opt = {}) {
     k -= cs.length;
     const x0 = lineX(L, o, li), y = base0 + li * lineH;
     if (!shown.length) return;
-    if (!opt.fx) { out.push({ s: shown.join(""), x: x0, y }); return; }
+    const curve = Number(o.curve) || 0;
+    if (!opt.fx && !curve) { out.push({ s: shown.join(""), x: x0, y }); return; }
     let pre = "";
     const ow = L.ow ?? L.sw, hh = L.asc + (L.desc ?? 0);
     for (const ch of shown) {
       if (!/\s/.test(ch)) {
         const x = x0 + g.measureText(pre).width, w = g.measureText(ch).width;
-        out.push({ s: ch, x, y, w, h: hh, cx: x + w / 2, cy: y + ((L.desc ?? 0) - L.asc) / 2, box: [x - ow, y - L.asc - ow, w + 2 * ow, hh + 2 * ow] });
+        const it = { s: ch, x, y, w, h: hh, cx: x + w / 2, cy: y + ((L.desc ?? 0) - L.asc) / 2, box: [x - ow, y - L.asc - ow, w + 2 * ow, hh + 2 * ow] };
+        if (curve) {
+          const total = L.widths[li] || 1, R = total / ((curve * Math.PI) / 180), u = it.cx - (x0 + total / 2), a = u / R;
+          it.bend = { dx: R * Math.sin(a) - u, dy: R * (1 - Math.cos(a)) - curveSag(curve, total) / 2, rot: (a * 180) / Math.PI };
+          it.tf = it.bend;
+        }
+        out.push(it);
       }
       pre += ch;
     }
   });
-  if (opt.fx) out.forEach((it, i) => { it.tf = opt.fx(i, out.length, it); });
+  if (opt.fx) out.forEach((it, i) => {
+    const f = opt.fx(i, out.length, it), b = it.bend;
+    it.tf = b ? { ...f, dx: (f?.dx || 0) + b.dx, dy: (f?.dy || 0) + b.dy, rot: (f?.rot || 0) + b.rot } : f;
+  });
   return out;
 }
 export function clipShape(c, tr, p, x, y, w, h) {
@@ -328,6 +342,22 @@ function prep(c, it, dx = 0, dy = 0) {
   const b = it.tf?.blur || 0;
   if (b > 0.3) { const m = c.getTransform(); c.filter = `blur(${b * Math.hypot(m.a, m.b)}px)`; }
 }
+// テンプレートの見本を canvas に描く。base: 今選んでいる文字(テンプレートに無い項目は、当てはめたときと同じく今のまま)
+export function styleSample(cv, base, style, fontApi) {
+  const o = { ...(base || {}), ...STYLE_RESET, ...(style || {}), text: "あいう Abc 123", rot: 0, curve: 0, wrap: 0, boxW: 0, opacity: 1, align: "center" };
+  if (style?.font === "") delete o.font;
+  const paint = () => {
+    const w = cv.clientWidth || 320, h = cv.clientHeight || 46, d = window.devicePixelRatio || 1, px = 24;
+    cv.width = Math.round(w * d); cv.height = Math.round(h * d);
+    const g = cv.getContext("2d"), c = fontApi.css(o.font || fontApi.defaultKey?.() || "");
+    const font = `${c.fontStyle || "normal"} ${c.fontWeight || 700} ${px}px ${c.fontFamily || '"Hiragino Sans","Yu Gothic UI",Meiryo,"Noto Sans CJK JP",sans-serif'}`;
+    const L = textLayout(g, o, px, font), k = Math.min(1.4, (w - 8) / L.w, (h - 4) / L.h);
+    g.setTransform(d * k, 0, 0, d * k, cv.width / 2, cv.height / 2);
+    drawTextAt(g, o, L, font);
+  };
+  paint();
+  const off = fontApi.onChange(() => { if (cv.isConnected) paint(); else off(); });
+}
 export function drawTextAt(g, o, L, font, opt = {}) {
   g.save();
   g.font = font;
@@ -363,7 +393,7 @@ export function drawTextAt(g, o, L, font, opt = {}) {
   if (layered) {
     const m = g.getTransform(), k0 = Math.hypot(m.a, m.b) || 1;
     const bw = Math.ceil(L.w) + 4 + (opt.margin || 0) * 2, bh = Math.ceil(L.h) + 4 + (opt.margin || 0) * 2;
-    const k = clamp(Math.min(k0, 8192 / bw, 8192 / bh), 0.05, 8);
+    const k = clamp(Math.min(k0, 16384 / bw, 16384 / bh, Math.sqrt(67e6 / (bw * bh))), 0.05, 8);
     const cv = document.createElement("canvas");
     cv.width = Math.max(1, Math.ceil(bw * k)); cv.height = Math.max(1, Math.ceil(bh * k));
     const s = cv.getContext("2d");
@@ -510,6 +540,7 @@ export function textSectionsHtml(o, h) {
       <label class="fl">${T("文字の色")}<input type="color" data-k="color" value="${o.color || "#ffffff"}"></label>
       ${num("colorA", "文字の色の不透明度(%)", r3((o.colorA ?? 1) * 100), 0, 100, 5, `title="${esc(T("文字の色だけを透かします(縁・影・背景はそのまま)。0 で縁だけの文字"))}"`)}
       ${num("wrap", "折り返す幅(%)", pv(o, "wrap"), 0, 200, 1, `title="${esc(T("0 = 折り返さない。画面(画像)の幅に対しての %。枠の左右の □ をドラッグしても変えられます"))}"`)}
+      ${h.curve ? num("curve", "文字の曲げ(度)", o.curve || 0, -180, 180, 1, `title="${esc(T("0 = まっすぐ。+ で上に、- で下にふくらみます"))}"`) : ""}
       <label class="fl">${T("文字の寄せ")}<select data-k="align">${ALIGNS.map(([v, l]) => `<option value="${v}" ${alignOf(o) === v ? "selected" : ""}>${T(l)}</option>`).join("")}</select></label>`, open("main"))
     + sec("stk", T("縁(ずらすと影)"), `<label class="fl">${T("縁の色")}<input type="color" data-k="stroke" value="${o.stroke || "#000000"}"></label>
       ${h.swap ? `<button data-ta="swapcol" title="${esc(T("色と不透明度を、文字と縁で入れ替えます"))}">${esc(T("文字の色と縁の色を入れ替える"))}</button>` : ""}
@@ -729,4 +760,22 @@ export function bboxDrag(e, o) {
   const up = () => { window.removeEventListener("pointermove", move); window.removeEventListener("pointerup", up); o.onEnd?.(); };
   window.addEventListener("pointermove", move);
   window.addEventListener("pointerup", up);
+}
+
+// 編集画面の表示する所(はみ出しを隠している箱)は、長い文字を打つとブラウザが中身ごとずらすことがある。ずらさせない(on() が false の間はそのまま)
+export function keepInPlace(el, on = () => true) {
+  el.addEventListener("scroll", () => { if (on() && (el.scrollLeft || el.scrollTop)) el.scrollLeft = el.scrollTop = 0; });
+}
+
+// ドラッグで動かせる位置(画面の幅・高さを 1 とした中心の位置)。half: 箱の半分の大きさ。大きい物ほど遠くまで動かせて、今の位置 v0 からはいつでも動かせる
+export const dragPos = (v0, d, half) => clamp(v0 + d, Math.min(v0, -0.5 - half), Math.max(v0, 1.5 + half));
+
+// 欄を作り直す(fn)とき、打っている欄があれば、作り直した後も続けて打てるようにする
+export function keepTyping(box, fn) {
+  const a = document.activeElement, k = box.contains(a) ? a.dataset.k : null, r = k && isTextField(a) ? [a.selectionStart, a.selectionEnd] : null;
+  fn();
+  const n = k && !a.isConnected ? box.querySelector(`[data-k="${CSS.escape(k)}"]`) : null;
+  if (!n) return;
+  n.focus({ preventScroll: true });
+  if (r && r[0] != null) try { n.setSelectionRange(r[0], r[1]); } catch { }
 }

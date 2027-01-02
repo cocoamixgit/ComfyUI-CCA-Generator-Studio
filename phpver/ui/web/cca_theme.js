@@ -272,6 +272,9 @@ function fontPv(select, v, el) {
   if (select.getAttribute("data-font-preview") === "family") { el.style.fontFamily = (v ? `"${v}",` : "") + '"Yu Mincho","Hiragino Mincho ProN","MS Mincho",serif'; return; }
   if (fontPreviewFn) fontPreviewFn(v, el);
 }
+// 一覧の項目に、見た目の見本の絵を出す(data-draw-preview="名前" の選択欄)。fn(項目の値, canvas)
+const drawPvs = new Map();
+export function setDrawPreview(name, fn) { drawPvs.set(name, fn); }
 const FONT_SAMPLE = "あいうえお 永 Abc 123";
 
 const noExt = (t) => String(t ?? "").replace(/\.(safetensors|ckpt|pt|pth|gguf|bin|sft|onnx)(?=$|[\s(（\[])/gi, "");
@@ -336,6 +339,7 @@ function initCustomSelects() {
       .cca-select-menu.fontpv { max-height: min(460px, 70vh); }
       .cca-select-menu.fontpv .cca-select-option { display: block; }
       .cca-select-fname { display: block; font-size: 11px; line-height: 1.3; }
+      .cca-select-dsample { display: block; width: 100%; height: 46px; margin-top: 3px; border-radius: 5px; background: color-mix(in srgb, var(--sel-menu-fg, var(--text, CanvasText)) 50%, var(--sel-menu-bg, var(--card, Canvas))); }
       .cca-select-fsample { display: block; font-size: 21px; line-height: 1.35; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
       .cca-select-menu {
         position: fixed;
@@ -523,16 +527,17 @@ function initCustomSelects() {
       let hasNote = false;
       let filter = null;
       const fontPvOn = select.hasAttribute("data-font-preview") && (!!fontPreviewFn || ["family", "edge"].includes(select.getAttribute("data-font-preview")));
-      menu.classList.toggle("fontpv", fontPvOn);
+      const drawPv = drawPvs.get(select.getAttribute("data-draw-preview")) || null, pvOn = fontPvOn || !!drawPv;
+      menu.classList.toggle("fontpv", pvOn);
       menu._io?.disconnect();
-      menu._io = fontPvOn ? new IntersectionObserver((ents) => {
+      menu._io = pvOn ? new IntersectionObserver((ents) => {
         for (const en of ents) {
           if (!en.isIntersecting) continue;
           menu._io.unobserve(en.target);
-          try { fontPv(select, en.target.dataset.fv, en.target); } catch { }
+          try { if (drawPv) drawPv(en.target.dataset.fv, en.target); else fontPv(select, en.target.dataset.fv, en.target); } catch { }
         }
       }, { root: menu, rootMargin: "120px 0px" }) : null;
-      if (select.closest("#cca-ui, #cca-dirs, #cca-guide") || fontPvOn) {
+      if (select.closest("#cca-ui, #cca-dirs, #cca-guide") || pvOn) {
         filter = document.createElement("input");
         filter.type = "text";
         filter.className = "cca-select-filter";
@@ -571,6 +576,16 @@ function initCustomSelects() {
             item.title = `${option.textContent} — ${note}`;
             hasNote = true;
           }
+        } else if (drawPv && option.value) {
+          const name = document.createElement("span");
+          name.className = "cca-select-fname";
+          name.textContent = option.textContent;
+          const pic = document.createElement("canvas");
+          pic.className = "cca-select-dsample";
+          pic.dataset.fv = option.value;
+          item.append(name, pic);
+          item.title = option.textContent;
+          menu._io.observe(pic);
         } else if (fontPvOn) {
           const name = document.createElement("span");
           name.className = "cca-select-fname";
@@ -631,7 +646,7 @@ function initCustomSelects() {
 
       const r = button.getBoundingClientRect();
       menu.style.minWidth = `${r.width}px`;
-      if (fontPvOn) {
+      if (pvOn) {
         const nw = Math.min(window.innerWidth - 16, Math.max(r.width, 360));
         menu.style.width = `${nw}px`;
         menu.style.maxWidth = `${nw}px`;

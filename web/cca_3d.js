@@ -4,7 +4,7 @@ import "./cca_dbg.js";
 import { api } from "../../scripts/api.js";
 import { T, confirm, prompt, lang } from "./cca_i18n.js";
 import { askClose, sideSplitter, askYesNo, askNotice } from "./cca_shapes.js";
-import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss } from "./cca_sections.js";
+import { setupSections, sectionEditBar, SECTIONS_CSS, cardCss, sideCss } from "./cca_sections.js";
 import { saveEntry, openHistory, historyKey, makeThumb, newSid, fmtTime, fileUrl, HIST_EVERY } from "./cca_history.js";
 import { enhanceNotes, isField, isTextField } from "./cca_text.js";
 import { LIB, LIB_CATS, LIB_MAP, buildLib, LIB_GLB_IDS, initLibGlb, ensureLibGlb, libGlbReady, SCENES, ASSET_SCENES, LIGHT_DEF, syncLight, lightDefaults, lightMax } from "./cca_3d_lib.js";
@@ -257,7 +257,7 @@ function css() {
 #cca-3d.pro .pro-only{display:inline-flex}
 ${SECTIONS_CSS("#cca-3d")}
 ${cardCss("#cca-3d .side", "> section[data-sec]", { add: "blue", scene: "teal", obj: "cyan", person: "pink", pose: "orange", ops: "blue", sway: "teal", mesh: "purple", path: "lime", camera: "yellow", out: "red" })}
-#cca-3d .secbar{gap:6px;order:999;margin-top:6px}
+#cca-3d .secbar{gap:6px;order:999;margin-top:6px}${sideCss("#cca-3d", "380px", ":not(.texmode)")}
 #cca-3d .secbar button{font-size:12px;padding:3px 8px}
 @container (max-width:300px){#cca-3d label.rg,#cca-3d label.fl{display:flex;flex-wrap:wrap;gap:2px 6px}#cca-3d label.rg>input[type=range]{flex:1 1 0;min-width:0}#cca-3d label.rg>input:not([type=range]){width:4.5em}#cca-3d label.fl>*{flex:1 1 100%;min-width:0}}
 `;
@@ -300,7 +300,7 @@ ${ck("lt.walk", "歩く", !!st.light.walk, "人物を歩かせます")}<input ty
             <button data-tool="translate" title="動かす(G)">✥</button><button data-tool="rotate" title="回す(R)">⟳</button><button data-tool="scale" title="大きさ(S)">⤢</button>
             <button data-c="dup" title="複製(Ctrl+D)">⧉</button><button data-c="hide" title="隠す(H)">👁</button><button data-c="del" title="削除(Delete)">🗑</button><button data-c="fit" title="選んだ物にカメラを合わせます(F)">🎯</button></div>
           <div class="brushc" data-c="brushc"></div><svg class="lasso" data-c="lasso"><path></path></svg>
-          <div class="empty" data-c="empty"><div><b>右の「配置」から人物や物を置きます</b>3D ファイル(GLB・glTF・OBJ・STL)はここへドラッグ&ドロップでも読み込めます。</div></div>
+          <div class="empty" data-c="empty"><div><b>メニューの「配置」から人物や物を置きます</b>3D ファイル(GLB・glTF・OBJ・STL)はここへドラッグ&ドロップでも読み込めます。</div></div>
           <div class="vhint" data-c="vhint"></div><div class="busy"></div></div>
         <div class="tl" data-c="tl">
           <div class="row">
@@ -452,7 +452,7 @@ ${ck("lt.walk", "歩く", !!st.light.walk, "人物を歩かせます")}<input ty
   document.body.appendChild(ui);
   enhanceNotes(ui);
   sideSplitter($(".main"), "model3d", $(".side"));
-  sectionEditBar($('[data-c="secbar"]'), [setupSections($(".side"), { name: "model3d", foldDefault: true, onChange: () => renderSide() })]);
+  sectionEditBar($('[data-c="secbar"]'), [setupSections($(".side"), { name: "model3d", foldDefault: true, onChange: () => renderSide() })], { main: $(".main"), name: "model3d" });
   const fixHost = { get THREE() { return THREE; }, D, refill, esc, rg, ck, fl, sel, col, setBox, selObj, box: (k) => $(`[data-c="${k}"]`), panel: () => $(".main") || ui, objs: () => st.objs, alive: (o) => st.objs.includes(o), meshesOf, lsGet, lsSet, pushUndo, gesture, applyMats, touch, need, notify: (m, k) => ctx.notify(T(m), k), swapNode, renderer: () => g.renderer,
     // 絵を画像編集で開き、「適用」や保存をしたら put(canvas) に渡す
     editImage: async (cv, name, put, hist = "", opt = {}) => {

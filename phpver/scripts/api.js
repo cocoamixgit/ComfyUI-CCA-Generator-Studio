@@ -58,14 +58,16 @@ function queueLibrary(f, name) {
   });
 }
 if (LIBRARY) window.addEventListener("beforeunload", (e) => { if (nSend) { e.preventDefault(); e.returnValue = ""; } });
-const MEDIA_EXT = { video: /\.(mp4|m4v|mov|webm|mkv)$/i, audio: /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i, image: /\.(png|jpe?g|webp|gif|bmp|svg)$/i };
-const kindOfName = (n) => Object.keys(MEDIA_EXT).find((k) => MEDIA_EXT[k].test(n)) || "";
-const serverView = (it, thumb) => url(`/view?${new URLSearchParams({ filename: it.name, subfolder: "", type: it.type, ...(thumb ? { thumb: "1" } : {}) })}`);
-// the library list: [{ name, type, kind, size, src, thumb }]
+const MEDIA_EXT = { video: /\.(mp4|m4v|mov|webm|mkv)$/i, audio: /\.(mp3|wav|m4a|aac|ogg|oga|opus|flac)$/i, image: /\.(png|jpe?g|webp|gif|bmp|svg)$/i, pdf: /\.pdf$/i };
+const kindOfName = (n) => Object.keys(MEDIA_EXT).find((k) => MEDIA_EXT[k].test(n)) || "other";
+const serverView = (it, thumb) => url(`/view?${new URLSearchParams({ filename: it.name, subfolder: "", type: it.type, ...(it.mtime ? { v: it.mtime } : {}), ...(thumb ? { thumb: "1" } : {}) })}`);
+// the library list: [{ name, type, kind, ext, size, mtime, src, thumb (the small picture), hasThumb }], "folder": where the saved images are
 async function libraryList() {
   const r = await fetch(url("/cca_editor/library"), { credentials: "same-origin", cache: "no-store" }), j = await r.json().catch(() => ({}));
   if (!r.ok || !j.ok) throw new Error(j.error || `${r.status}`);
-  return j.items.map((it) => ({ ...it, kind: kindOfName(it.name), src: serverView(it), thumb: serverView(it, true) })).filter((it) => it.kind);
+  const L = j.items.map((it) => ({ ...it, kind: kindOfName(it.name), ext: (/\.([^.]+)$/.exec(it.name)?.[1] || "").toLowerCase(), src: serverView(it), hasThumb: !!it.thumb, thumb: serverView(it, true) }));
+  L.folder = j.folder || "";
+  return L;
 }
 async function libraryOpen(it) {
   const r = await fetch(it.src, { credentials: "same-origin" });
@@ -132,7 +134,8 @@ const VIDEO_ROUTES = /^\/cca_generator\/(videoedit\/(media|probe|peaks|styles|fo
 function local(route, opts) {
   if (!LOCAL) return null;
   const path = String(route || "").split("?")[0];
-  if (VIDEO && VIDEO_ROUTES.test(path)) return videoRoute(path, route, opts);
+  // guests: the list of added Google Fonts is kept in this browser (shared by the image, video and text editors)
+  if ((VIDEO && VIDEO_ROUTES.test(path)) || (GUEST && /^\/cca_generator\/videoedit\/(fonts|gfont)$/.test(path))) return videoRoute(path, route, opts);
   if (path === "/upload/image") {
     const f = opts.body.get("image"), name = addFile(api.lastFile || f, opts.body.get("overwrite") === "true");
     if (!api.lastMade) queueLibrary(api.lastFile || f, name);
@@ -155,7 +158,7 @@ export const api = {
   initialClientId: "",
   apiURL: (route) => localUrl(route) || url(route),
   // the library of a signed-in user (null for guests)
-  library: LIBRARY ? { list: libraryList, open: libraryOpen } : null,
+  library: !GUEST ? { list: libraryList, open: libraryOpen } : null,
   lastMade: false,
   lastFile: null, // the original File of the upload that is running (FormData makes a copy of it)
   fileOf: (value) => blobs.get(nameOf(value)) || null,

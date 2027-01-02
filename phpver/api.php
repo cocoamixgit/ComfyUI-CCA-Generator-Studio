@@ -160,13 +160,31 @@ function shelf_cache_clear(array $u): void
 const VIEW_TTL = 600;
 function view_cache_file(array $u, string $name, string $kind): string
 {
-    return user_data_dir($u, 'viewcache') . '/' . sha1($kind . '|' . $name) . '.bin';
+    return user_data_dir($u, 'viewcache') . '/' . sha1($kind . '|' . $name) . ($kind === 'output' ? '.full' : '.bin');
 }
 // called when the image is saved, renamed or deleted from this site
 function view_cache_drop(array $u, string $name): void
 {
     foreach (['output', 'input', 'thumb:output', 'thumb:input'] as $k) {
         @unlink(view_cache_file($u, $name, $k));
+    }
+}
+function view_is_image(string $name): bool
+{
+    return (bool)preg_match('/\.(png|jpe?g|webp|gif|bmp|svg)$/i', $name);
+}
+// small pictures are made here for these. For PDF files and videos the browser makes them and sends them (/cca_editor/library/thumb)
+function view_has_thumb(string $name): bool
+{
+    return view_is_image($name);
+}
+// copies of whole files are kept for a day
+function view_cache_sweep(array $u): void
+{
+    foreach (glob(user_data_dir($u, 'viewcache') . '/*.full*') ?: [] as $f) {
+        if (filectime($f) < time() - 86400) {
+            @unlink($f);
+        }
     }
 }
 function view_thumb(string $data, int $max): ?string
@@ -346,41 +364,36 @@ try {
             $type = (string)($_GET['type'] ?? 'input');
             $name = clean_file_name((string)($_GET['filename'] ?? ''));
             $thumb = !empty($_GET['thumb']);
-            if ($type === 'input' && $name !== '' && media_type($name) !== '' && is_file(user_data_dir($u, 'uploads') . '/' . $name)) {
-                media_stream(user_data_dir($u, 'uploads') . '/' . $name, $name);
-            }
+            // v: the date of the file in the list. While it is the same, the copies made before are used
+            $v = (int)($_GET['v'] ?? 0);
+            $fresh = fn(string $p) => is_file($p) && ($v > 0 ? filemtime($p) === $v : filemtime($p) >= time() - VIEW_TTL);
+            $put = function (string $p, string $d) use ($v): void {
+                file_put_contents($p, $d, LOCK_EX);
+                if ($v > 0) {
+                    touch($p, $v);
+                }
+            };
             $data = null;
-            $fresh = fn(string $p, int $since) => is_file($p) && filemtime($p) >= $since;
-            if ($name !== '' && $type === 'input') {
-                $p = user_data_dir($u, 'uploads') . '/' . $name;
-                if (is_file($p)) {
-                    $tf = view_cache_file($u, $name, 'thumb:input');
-                    if ($thumb && $fresh($tf, filemtime($p))) {
-                        $data = (string)file_get_contents($tf);
-                    } else {
+            if ($name !== '' && in_array($type, ['input', 'output'], true)) {
+                $up = user_data_dir($u, 'uploads') . '/' . $name;
+                $tf = view_cache_file($u, $name, "thumb:$type");
+                if ($thumb && ($type === 'input' && !$v ? is_file($tf) && is_file($up) && filemtime($tf) >= filemtime($up) : $fresh($tf))) {
+                    $data = (string)file_get_contents($tf);
+                } elseif (!$thumb || view_has_thumb($name)) {
+                    $cf = view_cache_file($u, $name, 'output');
+                    $p = $type === 'input' ? (is_file($up) ? $up : null) : ($fresh($cf) ? $cf : image_store($u)->pathOf('', $name, $cf));
+                    if ($p === $cf && $v > 0) {
+                        touch($cf, $v);
+                    }
+                    if ($p !== null && !$thumb && !view_is_image($name)) {
+                        media_stream($p, $name);
+                    }
+                    if ($p !== null) {
                         $data = (string)file_get_contents($p);
                         if ($thumb && ($t = view_thumb($data, 256)) !== null) {
-                            file_put_contents($tf, $t, LOCK_EX);
+                            $put($tf, $t);
                             $data = $t;
                         }
-                    }
-                }
-            } elseif ($name !== '' && $type === 'output') {
-                $cf = view_cache_file($u, $name, 'output'); $tf = view_cache_file($u, $name, 'thumb:output');
-                if ($thumb && $fresh($tf, time() - VIEW_TTL)) {
-                    $data = (string)file_get_contents($tf);
-                } else {
-                    if ($fresh($cf, time() - VIEW_TTL)) {
-                        $data = (string)file_get_contents($cf);
-                    } else {
-                        $data = image_store($u)->read('', $name);
-                        if ($data !== null) {
-                            file_put_contents($cf, $data, LOCK_EX);
-                        }
-                    }
-                    if ($data !== null && $thumb && ($t = view_thumb($data, 256)) !== null) {
-                        file_put_contents($tf, $t, LOCK_EX);
-                        $data = $t;
                     }
                 }
             }
@@ -390,7 +403,7 @@ try {
             }
             $etag = '"' . md5($data) . '"';
             header('ETag: ' . $etag);
-            header('Cache-Control: private, max-age=60');
+            header('Cache-Control: private, max-age=' . ($v > 0 ? 604800 : 60));
             header('X-Content-Type-Options: nosniff');
             if (trim((string)($_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) === $etag) {
                 http_response_code(304);
@@ -448,19 +461,34 @@ try {
             ok(['images' => $vals]);
         // ---- image library: uploaded images (uploads) and images saved by the image editor (the "image" folder)
         case '/cca_editor/library':
+            view_cache_sweep($u);
+            $st = image_store($u);
             $items = [];
-            foreach (image_store($u)->files('') as $n) {
-                if (preg_match('/\.(png|jpe?g|webp|gif|bmp)$/i', $n)) {
-                    $items[] = ['type' => 'output', 'name' => $n];
+            foreach (['output' => $st, 'input' => new LocalStore(user_data_dir($u, 'uploads'))] as $type => $from) {
+                foreach ($from->listing('') as $it) {
+                    $tf = view_cache_file($u, $it['name'], "thumb:$type");
+                    $items[] = ['type' => $type, 'thumb' => view_has_thumb($it['name']) || (is_file($tf) && filemtime($tf) === $it['mtime'])] + $it;
                 }
             }
-            $ud = user_data_dir($u, 'uploads');
-            foreach (scandir($ud) ?: [] as $n) {
-                if ($n[0] !== '.' && is_file("$ud/$n")) {
-                    $items[] = ['type' => 'input', 'name' => $n, 'size' => filesize("$ud/$n"), 'mtime' => filemtime("$ud/$n")];
-                }
+            ok(['items' => $items, 'folder' => $st->label()]);
+        // the small picture of a PDF file or a video, made in the browser
+        case '/cca_editor/library/thumb':
+            $f = $_FILES['image'] ?? null;
+            $type = (string)($_POST['type'] ?? '');
+            $name = clean_file_name((string)($_POST['name'] ?? ''));
+            $v = (int)($_POST['v'] ?? 0);
+            if (!$f || is_array($f['tmp_name'] ?? null) || ($f['error'] ?? 1) !== UPLOAD_ERR_OK || !is_uploaded_file($f['tmp_name']) || (int)$f['size'] > 2097152
+                || $name === '' || $v < 1 || !in_array($type, ['input', 'output'], true)) {
+                throw new RuntimeException('画像を送れませんでした');
             }
-            ok(['items' => $items, 'folder' => image_store($u)->label()]);
+            $t = view_thumb((string)file_get_contents($f['tmp_name']), 256);
+            if ($t === null) {
+                throw new RuntimeException('画像として読めませんでした');
+            }
+            $tf = view_cache_file($u, $name, "thumb:$type");
+            file_put_contents($tf, $t, LOCK_EX);
+            touch($tf, $v);
+            ok();
         case '/cca_editor/library/rename':
             $type = (string)(body()['type'] ?? '');
             $name = clean_file_name((string)(body()['name'] ?? ''));
@@ -683,6 +711,26 @@ try {
         // ---- Google Fonts: 一覧(1 週間ためておく)と、使うフォントの追加(名前だけをユーザーのデータに入れ、ブラウザが Google Fonts の CSS から読む)
         case '/cca_generator/videoedit/gfonts':
             json_out(gfont_families(($_GET['refresh'] ?? '') === '1'));
+        // PDF に入れるフォントのファイル(ブラウザに送るだけで、サーバーには残さない)
+        case '/cca_generator/videoedit/gfont_file':
+            $fam = trim((string)($_GET['family'] ?? ''));
+            $w = (int)($_GET['weight'] ?? 400);
+            if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 \-]{0,63}$/', $fam) || $w < 1 || $w > 1000) {
+                throw new RuntimeException('フォントの名前が正しくありません: ' . $fam);
+            }
+            [$code, $css] = http_req('GET', 'https://fonts.googleapis.com/css2?family=' . str_replace('%20', '+', rawurlencode($fam)) . ':wght@' . $w, ['User-Agent: Wget/1.21']);
+            if ($code !== 200 || !preg_match('~url\((https://fonts\.gstatic\.com/[^)\s]+\.ttf)\)~', $css, $m)) {
+                throw new RuntimeException('Google Fonts に見つかりません: ' . $fam);
+            }
+            [$code, $ttf] = http_req('GET', $m[1]);
+            if ($code !== 200) {
+                throw new RuntimeException('Google Fonts に見つかりません: ' . $fam);
+            }
+            header('Content-Type: font/ttf');
+            header('Content-Length: ' . strlen($ttf));
+            header('Cache-Control: private, max-age=86400');
+            echo $ttf;
+            exit;
         case '/cca_generator/videoedit/gfont':
             $fam = trim((string)(body()['family'] ?? ''));
             if (!preg_match('/^[A-Za-z0-9][A-Za-z0-9 \-]{0,63}$/', $fam)) {

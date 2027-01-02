@@ -1,5 +1,6 @@
 // The image editor of CCA Generator Studio on this site: what it needs from the page (ctx) and the parts that need ComfyUI hidden.
 import { api } from "./scripts/api.js";
+import { libraryForSelects, pictureGrid } from "./scripts/library.js";
 import { T } from "./ui/web/cca_i18n.js";
 import { openImageEditor } from "./ui/web/cca_imgedit.js";
 
@@ -25,6 +26,7 @@ async function upload(file) {
   if (!saved.includes(v)) saved = [...saved, v];
   return v;
 }
+libraryForSelects();
 let saved = [];
 export const libraryImages = () => saved;
 export async function refreshImages() {
@@ -41,6 +43,7 @@ export async function openImageEditorHere({ value = "", file = null, apply = nul
   await openImageEditor({
     value, file, applyImage: apply, histId: hist,
     images: () => saved,
+    pictureGrid: api.library ? pictureGrid : null,
     imageUrl: (v) => viewUrl(v),
     upload,
     notify: (msg, kind, el, opts) => notify(T(String(msg)), kind, el, opts),

@@ -247,7 +247,8 @@ Not just one image in, one image out. With Qwen Image and FLUX, bring several im
 **Features**
 
 - 1–10 input images (model-dependent)
-- Blend several images into one (Qwen Image / FLUX)
+- Blend several images into one (Qwen Image / FLUX / SenseNova-U1.6)
+- Convert an image to SVG (Unlimited-SVG)
 - Compositing: placement, cutout, background removal
 - Painted masks to redraw only part of an image
 - Denoise strength and size matching (keep / as-is / crop / pad)
@@ -261,7 +262,7 @@ Generate video from an image, with first / last / middle frame control and optio
 **Features**
 
 - First / last / middle frame control
-- Audio and dialogue lines (LTX-2.5 / Kandinsky 6)
+- Audio and dialogue lines (LTX-2.5 / Kandinsky 6 / Prism-T8)
 - Length (frames), fps, shift
 
 ## Edit images — then generate from them again
@@ -325,11 +326,12 @@ Edit it in CCA Generator: join, trim, split, subtitles, picture-in-picture overl
 
 ![Music and voice](assets/music-audio-en.jpg)
 
-Generate music and voice in CCA Generator: Qwen3-TTS reads text aloud, clones a voice from a sample, or takes a voice description; HeartMuLa makes songs with vocals; ACE-Step 1.5 makes music; LatentSync 1.6 syncs lips to audio; RVC changes the voice of any audio. A level meter shows the left / right levels on video and audio previews.
+Generate music and voice in CCA Generator: Qwen3-TTS and Irodori-TTS read text aloud, clone a voice from a sample, or take a voice description; HeartMuLa makes songs with vocals; ACE-Step 1.5 makes music; LatentSync 1.6 syncs lips to audio; RVC changes the voice of any audio. A level meter shows the left / right levels on video and audio previews.
 
 **Features**
 
 - Qwen3-TTS: text-to-speech, voice cloning, voice by description
+- Irodori-TTS: Japanese text-to-speech, voice cloning, voice by description
 - HeartMuLa: songs with vocals; ACE-Step 1.5: music
 - LatentSync 1.6: lip sync for video
 - RVC: change the voice of any audio (also on Qwen3-TTS output)
@@ -348,13 +350,29 @@ Choosing a model is guided too: each type lists its officially distributed files
 
 ## Supported models
 
-**Image:** MOSS, MOSS Turbo, SD1.5, SDXL, Illustrious, Anima, Krea 2, Qwen Image, Qwen Image Turbo, FLUX.2 Klein (4B / 9B / Base), FLUX.3 Klein, FLUX.3 Klein Distilled
+**Image:** MOSS, MOSS Turbo, SD1.5, SDXL, Illustrious, Anima, Krea 2, Qwen Image, Qwen Image Turbo, FLUX.2 Klein (4B / 9B / Base), FLUX.3 Klein, FLUX.3 Klein Distilled, SenseNova-U1.6, SenseNova-U1.6 Turbo
 
-**Video:** Wan2.2 14B / 14B Turbo / 5B / 5B Turbo, LTX-2.5, Kandinsky 6
+**Image → SVG:** Unlimited-SVG
 
-**Audio:** Qwen3-TTS, LatentSync 1.6, HeartMuLa, ACE-Step 1.5, RVC
+**Video:** Wan2.2 14B / 14B Turbo / 5B / 5B Turbo, LTX-2.5, Kandinsky 6, Prism-T8, Prism-T8 Turbo
 
-Qwen3-TTS needs the ComfyUI-QwenTTS custom node. If the install from ComfyUI Manager fails, open PowerShell in the ComfyUI folder and run `.\venv\Scripts\python.exe -m pip install qwen-tts`.
+**Audio:** Qwen3-TTS, Irodori-TTS, LatentSync 1.6, HeartMuLa, ACE-Step 1.5, RVC
+
+**3D:** TRELLIS.2, Poiko3D_cocoamix (CCA original — not an AI model; it analyzes a picture and builds a 3D character from it)
+
+The models below need a custom node. Select the model in CCA Generator and press "How to install" to see the steps.
+
+| Model | Custom node |
+|---|---|
+| SenseNova-U1.6 | ComfyUI-SenseNova-U1 |
+| Unlimited-SVG | ComfyUI-UnlimitedSVG |
+| Kandinsky 6 | kandinsky6 |
+| Prism-T8 | Comfyui-Prism-T8 (NVIDIA GPU required) |
+| Qwen3-TTS | ComfyUI-QwenTTS |
+| LatentSync 1.6 | ComfyUI-LatentSyncWrapper |
+| HeartMuLa | ComfyUI_FL-HeartMuLa |
+
+For the Qwen3-TTS custom node: if the install from ComfyUI Manager fails, open PowerShell in the ComfyUI folder and run `.\venv\Scripts\python.exe -m pip install qwen-tts`.
 
 ## More of what CCA Generator does
 
@@ -366,15 +384,15 @@ Qwen3-TTS needs the ComfyUI-QwenTTS custom node. If the install from ComfyUI Man
 
 ## Models
 
-This node does not bundle any models. If you don't have models yet, CCA Generator's model setup assistance helps you download them and place them in the right folders. See the model guide in CCA Generator for how to choose a model and its license terms.
+This node does not bundle any generative AI models (the 3D model "CCA (Standard Lite)" used by Poiko3D_cocoamix is included). If you don't have models yet, CCA Generator's model setup assistance helps you download them and place them in the right folders. See the model guide in CCA Generator for how to choose a model and its license terms.
 
 ## Usage
 
 1. **Open the workflow** — Open the CCA Generator workflow from ComfyUI's template browser (Workflow → Browse Workflow Templates), or drag `example_workflows/cca_generator_workflow_jp.json` (Japanese) or `example_workflows/cca_generator_workflow_en.json` (English) onto the canvas.
 2. **Choose a model** — Pick a model type (e.g. MOSS, LTX-2.5) from the model dropdown. Use the model folder settings to point to where your models are stored.
-3. **Choose a task** — Text-to-image, image-to-image, text-to-video, or image-to-video.
+3. **Choose a task** — Text-to-image, image-to-image, text-to-video, image-to-video, image-to-3D, music or voice — whatever the selected model supports.
 4. **Enter a prompt** — Pick a preset or type your own. For video, you can also add audio or dialogue lines.
-5. **Set input images** — For image-to-image and image-to-video. The first image is the opening frame; the second is the optional ending frame. Click to select, or drag and drop.
+5. **Set input images** — For image-to-image, image-to-video and image-to-3D. For video, the first image is the opening frame; the second is the optional ending frame. Click to select, or drag and drop.
 6. **Press Generate** — Press Stop to interrupt. Progress is shown during generation.
 7. **Edit the result** — Open an image in the image editor (background removal, object removal) or a video in the video editor (join, subtitles, overlays).
 8. **Check the results** — Preview images and videos in the gallery, enlarge them, or open the output folder.
@@ -389,7 +407,7 @@ This node is provided "as is", without warranty of any kind. Use it at your own 
 
 ### Model licenses
 
-This node does not bundle any models. Each model you download has its own license, which applies to the model weights (and, for some models, to how the model itself may be used in a product). The table below is a summary as of November 2026 — always check the license file on the model page of the exact checkpoint you download before commercial use.
+This node does not bundle any generative AI models. Each model you download has its own license, which applies to the model weights (and, for some models, to how the model itself may be used in a product). The table below is a summary as of January 2027 — always check the license file on the model page of the exact checkpoint you download before commercial use.
 
 | Model | License | Commercial use |
 |---|---|---|
@@ -404,20 +422,30 @@ This node does not bundle any models. Each model you download has its own licens
 | FLUX.2 Klein 4B / 4B Base | Apache-2.0 | Yes |
 | FLUX.2 Klein 9B / 9B Base | FLUX Non-Commercial License | Commercial use of the model itself: no; commercial use of generated images: yes |
 | FLUX.3 Klein / FLUX.3 Klein Distilled | FLUX Kommunity License v1.0 | Generated images only, for users under $5M annual revenue |
+| SenseNova-U1.6 / SenseNova-U1.6 Turbo | Apache-2.0 | Yes |
+| Unlimited-SVG | MIT (custom node: Apache-2.0) | Yes |
 | Wan2.2 (14B / 14B Turbo / 5B / 5B Turbo) | Apache-2.0 | Yes |
 | LTX-2.5 | LTX-2.x Community License | Free under $10M annual revenue |
 | Kandinsky 6 | MIT for the model itself; the HunyuanVideo VAE is under the Tencent Hunyuan Community License (not valid in the EU, UK, or South Korea) | Yes, but see the note below |
+| Prism-T8 / Prism-T8 Turbo | MIT (some parts Apache-2.0) | Yes |
 | Qwen3-TTS | Apache-2.0 | Yes |
+| Irodori-TTS | MIT | Yes, but see the note below |
 | LatentSync 1.6 | CreativeML Open RAIL++-M (code: Apache-2.0) | Yes, with use-based restrictions |
 | HeartMuLa | Apache-2.0 | Yes |
 | ACE-Step 1.5 | MIT | Yes |
 | RVC | MIT | Yes |
+| TRELLIS.2 | MIT (image encoder: DINOv3 License; BiRefNet background removal: MIT) | Yes, but see the note below |
+| Poiko3D_cocoamix (CCA 3D models) | GPL-3.0 or later | Yes, but see the note below |
+| Poiko3D_cocoamix (additional characters) | CC0 | Yes |
 
 Notes:
 
 - **Qwen Image Turbo:** first-generation Qwen-Image with the LightX2V Qwen-Image-Lightning 8-step LoRA (`Qwen-Image-Lightning-8steps-V1.1.safetensors`). It is not Qwen-Image-2.1-Turbo, which is under the Qwen Research License (non-commercial).
 - **Illustrious:** licenses differ by version, and community merges inherit the terms of what they were merged from. Read the page of the exact checkpoint you download.
 - **Kandinsky 6:** the model itself is MIT, but the video VAE it uses comes from HunyuanVideo, under the Tencent Hunyuan Community License. That license does not apply in the EU, the UK, or South Korea, and products with over 100M monthly active users need a separate agreement with Tencent. The other components (Qwen2.5-VL text encoder, CLIP, MMAudio VAE, BigVGAN vocoder) are under permissive licenses.
+- **Irodori-TTS:** not for cloning a voice without the person's consent, impersonation, or audio meant to deceive.
+- **TRELLIS.2:** the model itself is MIT, but the DINOv3 image encoder used with it is under Meta's [DINOv3 License](https://huggingface.co/facebook/dinov3-vitl16-pretrain-lvd1689m/blob/main/LICENSE.md) (free to use, and commercial use is not prohibited; military, nuclear, espionage and weapons uses, uses that violate trade controls, and reverse engineering are prohibited; include the license text when you distribute it, and acknowledge DINOv3 when you publish research that uses it).
+- **Poiko3D_cocoamix:** what you may do with the VRM you make depends on the 3D model chosen under "Base model". The CCA 3D models need no credit and have no conditions if you only use them. Only when you distribute the VRM file, keep the copyright notice and keep it under GPL-3.0 or later. The additional characters are Shino, Shibu, Vita, Fumiriya and HairSample Male. If you use your own VRM, follow that model's terms.
 - This summary is not legal advice. When in doubt, read the license text that ships with the model.
 
 ## Support

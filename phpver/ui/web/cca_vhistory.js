@@ -1,4 +1,4 @@
-// Temporary saves of the video editor, kept in this browser (IndexedDB) together with the files that were used.
+// Temporary saves of the video editor, and of the image and text editors for guests, kept in this browser (IndexedDB) together with the files that were used.
 import { newSid } from "./cca_history.js";
 import { T } from "./cca_i18n.js";
 
@@ -10,8 +10,8 @@ const open = () => (db ||= new Promise((res, ng) => {
   q.onsuccess = () => res(q.result);
   q.onerror = () => { db = null; ng(q.error); };
 }));
-async function run(store, mode, fn) {
-  const d = await open();
+async function run(store, mode, fn, db = open) {
+  const d = await db();
   return new Promise((res, ng) => {
     const t = d.transaction(store, mode), r = fn(t.objectStore(store));
     t.oncomplete = () => res(r?.result);
@@ -19,17 +19,18 @@ async function run(store, mode, fn) {
   });
 }
 const all = () => run("entries", "readonly", (s) => s.getAll());
-const meta = ({ data, thumb, files, ...e }) => ({ ...e, thumb: !!thumb });
+const meta = ({ data, thumb, files, pics, ...e }) => ({ ...e, thumb: !!thumb });
 const keyOf = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 const used = (data) => [...new Set([...String(data).matchAll(/"src":"((?:[^"\\]|\\.)*?) \[input\]"/g)].map((m) => JSON.parse(`"${m[1]}"`)))];
 async function sweep() {
-  const keep = new Set((await all()).flatMap((e) => Object.values(e.files))), keys = await run("files", "readonly", (s) => s.getAllKeys());
+  const keep = new Set((await all()).flatMap((e) => [...Object.values(e.files), ...Object.values(e.pics || {})])), keys = await run("files", "readonly", (s) => s.getAllKeys());
   const old = keys.filter((k) => !keep.has(k));
   if (old.length) await run("files", "readwrite", (s) => { for (const k of old) s.delete(k); });
 }
 
-// io: { fileOf(name), add(file) -> name, setThumb(id, blob) }
+// io: { fileOf(name), add(file) -> name, setThumb(id, blob), setPic(id, name, blob) }
 export async function historyRoute(path, q, opts, io) {
+  const kind = opts.body instanceof FormData ? String(opts.body.get("kind") || "video") : q.get("kind") || "video";
   const body = opts.method === "POST" && typeof opts.body === "string" ? JSON.parse(opts.body) : {};
   if (path.endsWith("/save")) {
     const fd = opts.body, data = String(fd.get("data")), now = Date.now() / 1000, auto = fd.get("auto") === "1", files = {};
@@ -43,15 +44,23 @@ export async function historyRoute(path, q, opts, io) {
       if (!have.has(k)) await run("files", "readwrite", (s) => s.put(f, k));
       files[n] = k; size += f.size;
     }
-    const e = { id, kind: "video", name: fd.get("name") || old?.name || "", title: fd.get("title") || "", auto, created: old?.created || now, updated: now, info: JSON.parse(fd.get("info") || "{}"), bytes: size, data, files, thumb: fd.get("thumb") || null };
+    // the pictures of an entry of the image editor (file:L<id>.png, img, orig)
+    const pics = {};
+    for (const [k, f] of fd.entries()) {
+      if (!(f instanceof Blob) || k === "thumb") continue;
+      const n = k.startsWith("file:") ? k.slice(5) : `${k}.png`, key = `${id}|${now}|${n}`;
+      await run("files", "readwrite", (s) => s.put(f, key));
+      pics[n] = key; size += f.size;
+    }
+    const e = { id, kind, name: fd.get("name") || old?.name || "", title: fd.get("title") || "", auto, created: old?.created || now, updated: now, info: JSON.parse(fd.get("info") || "{}"), bytes: size, data, files, pics, thumb: fd.get("thumb") || null };
     await run("entries", "readwrite", (s) => s.put(e));
-    if (auto) { const a = (await all()).filter((x) => x.auto).sort((x, y) => y.updated - x.updated).slice(MAX_AUTO); if (a.length) await run("entries", "readwrite", (s) => { for (const x of a) s.delete(x.id); }); }
+    if (auto) { const a = (await all()).filter((x) => x.auto && x.kind === kind).sort((x, y) => y.updated - x.updated).slice(MAX_AUTO); if (a.length) await run("entries", "readwrite", (s) => { for (const x of a) s.delete(x.id); }); }
     await sweep();
     io.setThumb(id, e.thumb);
     return { ok: true, item: meta(e) };
   }
   if (path.endsWith("/history")) {
-    const l = (await all()).sort((a, b) => b.updated - a.updated);
+    const l = (await all()).filter((e) => e.kind === kind).sort((a, b) => b.updated - a.updated);
     for (const e of l) io.setThumb(e.id, e.thumb);
     return { ok: true, items: l.map(meta), max_auto: MAX_AUTO, dir: "" };
   }
@@ -69,7 +78,46 @@ export async function historyRoute(path, q, opts, io) {
       const to = now && keyOf(now) === keyOf(f) ? n : io.add(f);
       if (to !== n) data = data.replaceAll(`"src":${JSON.stringify(`${n} [input]`)}`, `"src":${JSON.stringify(`${to} [input]\u0000`)}`);
     }
-    return { ok: true, ...meta(e), data: JSON.parse(data.replaceAll("\\u0000", "")), missing };
+    const names = Object.keys(e.pics || {});
+    for (const n of names) io.setPic?.(e.id, n, await run("files", "readonly", (s) => s.get(e.pics[n])));
+    return { ok: true, ...meta(e), data: JSON.parse(data.replaceAll("\\u0000", "")), missing, ...(names.length ? { files: names } : {}) };
   }
   throw new Error(T("この機能は使えません"));
+}
+
+// Watermarks registered by guests, kept in this browser
+let wdb = null;
+const openMarks = () => (wdb ||= new Promise((res, ng) => {
+  const q = indexedDB.open("cca_watermarks", 1);
+  q.onupgradeneeded = () => q.result.createObjectStore("items", { keyPath: "name" });
+  q.onsuccess = () => res(q.result);
+  q.onerror = () => { wdb = null; ng(q.error); };
+}));
+async function toPng(f) {
+  const u = URL.createObjectURL(f);
+  try {
+    const im = new Image(); im.src = u;
+    await im.decode().catch(() => { throw new Error(T("画像を読み込めませんでした")); });
+    if (f.type === "image/png") return f;
+    const c = document.createElement("canvas"); c.width = im.naturalWidth; c.height = im.naturalHeight;
+    c.getContext("2d").drawImage(im, 0, 0);
+    return await new Promise((res) => c.toBlob(res, "image/png"));
+  } finally { URL.revokeObjectURL(u); }
+}
+export async function watermarkRoute(path, opts, setMark) {
+  const marks = (mode, fn) => run("items", mode, fn, openMarks), list = async () => (await marks("readonly", (s) => s.getAll())).sort((a, b) => b.time - a.time);
+  let item = null;
+  if (path.endsWith("/delete")) {
+    const { name } = JSON.parse(opts.body);
+    await marks("readwrite", (s) => s.delete(name)); setMark(name, null);
+  } else if (opts.method === "POST") {
+    const f = opts.body.get("image"), blob = await toPng(f), have = new Set((await list()).map((x) => x.name)), stem = String(f.name || "image").replace(/\.[^.]*$/, "") || "image";
+    let name = `${stem}.png`;
+    for (let n = 1; have.has(name); n++) name = `${stem}_${n}.png`;
+    await marks("readwrite", (s) => s.put({ name, blob, time: Date.now() }));
+    item = { name, value: `${name} [cca_wm]` };
+  }
+  const L = await list();
+  for (const x of L) setMark(x.name, x.blob);
+  return { ok: true, items: L.map((x) => ({ name: x.name, value: `${x.name} [cca_wm]` })), ...(item ? { item } : {}) };
 }

@@ -97,7 +97,7 @@ function build() {
       <div class="wl" data-wl>
         <div class="wlh"><b>登録した透かし</b><button data-up title="ロゴなどの画像を透かしとして登録します">＋ 画像を登録</button></div>
         <div class="grid" data-grid></div>
-        <div class="note">透明な所のある PNG(ロゴ・サインなど)が向いています。ここへ画像をドラッグ&ドロップしても登録できます(ComfyUI の user/default/cca_generator/watermarks に入ります)。</div>
+        <div class="note">透明な所のある PNG(ロゴ・サインなど)が向いています。ここへ画像をドラッグ&ドロップしても登録できます。</div>
       </div>
       <div class="wr">
         <canvas data-pv width="360" height="200"></canvas>

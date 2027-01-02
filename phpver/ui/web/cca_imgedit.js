@@ -897,12 +897,12 @@ async function askDiscard(why = "close") {
 async function askDiscardRun(why) {
   let keep = true;
   if (st.dirty) {
-    const a = await askClose(T("web版・ゲストでは保存がされません。終了しますか？"), T, { exit: true });
+    const a = await askClose(T(why !== "close" ? "保存していない変更があります。別の画像を開く前に、どうしますか?" : api.guest ? "ゲストの一時保存は、お使いのブラウザに残ります。ブラウザのデータを消すと、一時保存も無くなります。終了しますか？" : "一時保存していない変更があります。終了しますか？"), T);
     if (a === "back") return false;
     keep = a === "keep";
   }
   const saved = keep ? await histSave(true) : null;
-  if (keep && saved === false && !await confirm("web版・ゲストでは保存がされません。終了しますか？")) return false;
+  if (keep && saved === false && !await confirm("一時保存できませんでした。それでも続けますか?")) return false;
   if (saved && why === "close") ctx.notify(T("編集の内容を一時保存しました(🕘 履歴から開き直せます)"), "info");
   return true;
 }

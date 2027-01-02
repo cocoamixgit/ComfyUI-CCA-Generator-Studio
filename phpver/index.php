@@ -38,7 +38,7 @@ if (!$u) {
       <h4>ログイン</h4>
       <form method="get" action="oauth/oauth.php"><input type="hidden" name="start" value="1"><button class="pri" type="submit">Google でログイン</button></form>
       <form method="post" action="guest.php"><button type="submit">ゲストで使う</button></form>
-      <div class="note">ゲストは保存できません。ダウンロードだけできます。</div>
+      <div class="note">ゲストの一時保存は、お使いのブラウザに残ります。ブラウザのデータを消すと、一時保存も無くなります。</div>
       <div class="note">ゲストで使う場合は、画像編集で開いた画像は、サーバーにアップロードされません。画像の処理は、すべてお使いのブラウザの中(ローカル)で行います。</div><div class="note">※文章編集では編集処理で必要なため一時的にサーバーに送りますが、保存はしません。</div>
     </div>
     <div class="note"><a href="privacy.php">プライバシーポリシー</a> · <a href="terms.php">利用規約</a> · <?= $langLink ?></div>
@@ -59,7 +59,7 @@ echo page_head($app);
 <img class="logo" src="img/logo.png" alt="<?= h($app) ?>" onerror="this.remove()">
 <div class="row"><h3><?= h($app) ?></h3><span style="flex:1"></span><span class="note" style="margin:0"><?= h(($u['name'] ?? '') ?: $u['email']) ?></span>
   <?php if (!guest_only()): ?><form method="post" action="logout.php"><input type="hidden" name="t" value="<?= $t ?>"><button type="submit"><?= $guest ? 'ゲストを終了' : 'ログアウト' ?></button></form><?php endif; ?></div>
-<?php if ($guest): ?><p class="lead"><?= guest_only() ? 'ゲストモードのみの公開です。※ゲストは保存できません。ダウンロードだけできます。' : '※ゲストは保存できません。ダウンロードだけできます。' ?></p><?php endif; ?>
+<?php if ($guest): ?><p class="lead"><?= guest_only() ? 'ゲストモードのみの公開です。※ゲストの一時保存は、お使いのブラウザに残ります。ブラウザのデータを消すと、一時保存も無くなります。' : '※ゲストの一時保存は、お使いのブラウザに残ります。ブラウザのデータを消すと、一時保存も無くなります。' ?></p><?php endif; ?>
 <div class="sec">
   <h4>メニュー</h4>
   <div class="mi">

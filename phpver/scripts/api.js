@@ -16,7 +16,7 @@ const VIDEO = !!document.querySelector('meta[name="cca-video"]');
 const LOCAL = GUEST || VIDEO;
 // signed-in users: files inserted in the video editor are also sent to the library on the server
 const LIBRARY = VIDEO && !GUEST;
-const files = new Map(), blobs = new Map(), thumbs = new Map();
+const files = new Map(), blobs = new Map(), thumbs = new Map(), pics = new Map(), marks = new Map();
 function addFile(f, overwrite = false) {
   const full = f.name || "image.png", dot = full.lastIndexOf(".");
   const stem = dot > 0 ? full.slice(0, dot) : full, ext = dot > 0 ? full.slice(dot) : ".png";
@@ -82,7 +82,8 @@ function localUrl(route) {
   const [path, q] = String(route || "").split("?");
   if (!LOCAL) return "";
   const p = new URLSearchParams(q);
-  if (VIDEO && path === "/cca_generator/history/file") return thumbs.get(p.get("id")) || "";
+  if (path === "/cca_generator/history/file") { const f = p.get("f") || "thumb.jpg"; return (f === "thumb.jpg" ? thumbs.get(p.get("id")) : pics.get(`${p.get("id")}|${f}`)) || ""; }
+  if (GUEST && path === "/cca_generator/watermarks/file") return marks.get(p.get("name")) || "";
   if (path !== "/view") return "";
   return (p.get("type") || "input") === "input" ? files.get(p.get("filename")) || "" : "";
 }
@@ -100,12 +101,22 @@ async function videoRoute(path, route, opts) {
     try { const m = await import("../ui/web/cca_vmedia.js"); return json(await (path.endsWith("probe") ? m.probe : m.peaks)(q.get("value"))); } catch (e) { return err(e); }
   }
   if (path.startsWith("/cca_generator/history")) {
-    const io = { fileOf: (n) => blobs.get(n), add: (f) => addFile(f), setThumb: (id, b) => { if (thumbs.has(id)) URL.revokeObjectURL(thumbs.get(id)); if (b) thumbs.set(id, URL.createObjectURL(b)); else thumbs.delete(id); } };
+    const io = { fileOf: (n) => blobs.get(n), add: (f) => addFile(f), setThumb: (id, b) => { if (thumbs.has(id)) URL.revokeObjectURL(thumbs.get(id)); if (b) thumbs.set(id, URL.createObjectURL(b)); else thumbs.delete(id); },
+      setPic: (id, n, b) => { const k = `${id}|${n}`; if (pics.has(k)) URL.revokeObjectURL(pics.get(k)); if (b) pics.set(k, URL.createObjectURL(b)); else pics.delete(k); } };
     try { return json(await (await import("../ui/web/cca_vhistory.js")).historyRoute(path, q, opts, io)); } catch (e) { return err(e); }
   }
   if (path === "/cca_generator/videoedit_eq") {
     if (opts.method === "POST") { store(`${LS}eq`, JSON.parse(opts.body).custom || null); return json({ ok: true }); }
     return json({ custom: store(`${LS}eq`) });
+  }
+  if (path.startsWith("/cca_generator/watermarks")) {
+    const setMark = (n, b) => { if (marks.has(n)) URL.revokeObjectURL(marks.get(n)); if (b) marks.set(n, URL.createObjectURL(b)); else marks.delete(n); };
+    try { return json(await (await import("../ui/web/cca_vhistory.js")).watermarkRoute(path, opts, setMark)); } catch (e) { return err(e); }
+  }
+  if (path === "/cca_generator/ms_data") {
+    const d = store("cca_generator.ms_data") || {};
+    if (opts.method === "POST") { store("cca_generator.ms_data", { ...d, ...JSON.parse(opts.body) }); return json({ ok: true }); }
+    return json({ ok: true, prefs: d.prefs || {}, presets: d.presets || {}, ignored: d.ignored || [] });
   }
   if (path === "/cca_generator/videoedit/styles") {
     const d = store(`${LS}styles`) || { user: [], hidden: [] }, b = opts.method === "POST" ? JSON.parse(opts.body) : {};
@@ -134,15 +145,14 @@ const VIDEO_ROUTES = /^\/cca_generator\/(videoedit\/(media|probe|peaks|styles|fo
 function local(route, opts) {
   if (!LOCAL) return null;
   const path = String(route || "").split("?")[0];
-  // guests: the list of added Google Fonts is kept in this browser (shared by the image, video and text editors)
-  if ((VIDEO && VIDEO_ROUTES.test(path)) || (GUEST && /^\/cca_generator\/videoedit\/(fonts|gfont)$/.test(path))) return videoRoute(path, route, opts);
+  // guests: the list of added Google Fonts, the text templates, the temporary saves, the watermarks and the presets of the text editor are kept in this browser
+  if ((VIDEO && VIDEO_ROUTES.test(path)) || (GUEST && /^\/cca_generator\/(videoedit\/(styles|fonts|gfont)|history(\/(save|get|delete|rename))?|watermarks(\/delete)?|ms_data)$/.test(path))) return videoRoute(path, route, opts);
   if (path === "/upload/image") {
     const f = opts.body.get("image"), name = addFile(api.lastFile || f, opts.body.get("overwrite") === "true");
     if (!api.lastMade) queueLibrary(api.lastFile || f, name);
     return json({ name, subfolder: "", type: "input" });
   }
   if (path === "/cca_editor/images") return json({ ok: true, images: [...files.keys()].map((n) => `${n} [input]`) });
-  if (path === "/cca_generator/history/save") return json({ ok: false, error: "ゲストは保存できません。ダウンロードしてください。" });
   const u = localUrl(route);
   return u ? fetch(u) : null;
 }
@@ -157,6 +167,7 @@ export const api = {
   clientId: "",
   initialClientId: "",
   apiURL: (route) => localUrl(route) || url(route),
+  guest: GUEST,
   // the library of a signed-in user (null for guests)
   library: !GUEST ? { list: libraryList, open: libraryOpen } : null,
   lastMade: false,

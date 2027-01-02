@@ -6,7 +6,7 @@ import { fontApi } from "./cca_fontslist.js";
 import { enhanceNotes, fieldInfo, sectionCss, viewBg, setViewBg } from "./cca_text.js";
 import { mountShelf, shelfHtml, shelfCurrent } from "./cca_shelf.js";
 import { saveEntry, openHistory, newSid, fmtTime, HIST_EVERY } from "./cca_history.js";
-import { sideSplitter, askYesNo, askText, askNotice } from "./cca_shapes.js";
+import { sideSplitter, askClose, askYesNo, askText, askNotice } from "./cca_shapes.js";
 import { HL, createWordEditor, wordCss, wordPaperCss, fromText, toNotation, cleanHtml, bindShift, bindTake, defWf, defMargins, WPAGES, pageMm } from "./cca_word.js";
 import { docxParts, readDocx, office, plainText } from "./cca_docx.js";
 
@@ -73,8 +73,14 @@ let ui = null, ctx = null, M = blank(), pid = "", undo = [], redo = [], issues =
 const $ = (s) => ui.querySelector(s);
 const $$ = (s) => [...ui.querySelectorAll(s)];
 const close = async () => {
-  const saved = await histSave(true);
-  if (saved === false && !(await askYesNo(T("web版・ゲストでは保存がされません。終了しますか？"), { T }))) return;
+  let keep = true;
+  if (api.guest && histHas() && histSnap() !== hist.sig) {
+    const a = await askClose(T("ゲストの一時保存は、お使いのブラウザに残ります。ブラウザのデータを消すと、一時保存も無くなります。終了しますか？"), T);
+    if (a === "back") return;
+    keep = a === "keep";
+  }
+  const saved = keep ? await histSave(true) : null;
+  if (saved === false && !(await askYesNo(T("一時保存できませんでした。それでも閉じますか?"), { T }))) return;
   if (saved) msg(T("編集の内容を一時保存しました(🕘 履歴から開き直せます)"));
   histTimer(false); ui.classList.remove("open");
 };

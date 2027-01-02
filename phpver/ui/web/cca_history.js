@@ -228,7 +228,7 @@ async function renameItem(it, btn) {
   const v = await prompt("名前(名前を付けると、自動保存でも消えずに残ります)", it.name || it.title || "");
   if (v === null) return;
   try {
-    const item = await post("/cca_generator/history/rename", { kind: it.kind, id: it.id, name: v });
+    const { item } = await post("/cca_generator/history/rename", { kind: it.kind, id: it.id, name: v });
     Object.assign(it, item);
     render();
   } catch (e) { notify(`${T("名前を変えられませんでした")}: ${e.message}`, "error", btn); }

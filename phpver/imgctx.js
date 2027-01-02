@@ -10,7 +10,7 @@ st.textContent = `
 #cca-imged [data-c="use"],#cca-imged [data-c="bg"],#cca-imged [data-rg="thr"],#cca-imged [data-rg="grow"],#cca-imged [data-rg="feather"],
 #cca-imged [data-c="bgnote"],#cca-imged [data-c="bgguide"],#cca-imged [data-c="rmguide"]{display:none !important}
 `;
-if (document.querySelector('meta[name="cca-guest"]')) st.textContent += `#cca-imged [data-c="save"],#cca-imged [data-c="hist"],#cca-imged [data-c="hsave"]{display:none !important}`;
+if (document.querySelector('meta[name="cca-guest"]')) st.textContent += `#cca-imged [data-c="save"],#cca-hbox [data-open]{display:none !important}`;
 document.head.appendChild(st);
 
 // values are "name [input]" (opened from this device) or "name [output]" (saved in the image folder), as in ComfyUI

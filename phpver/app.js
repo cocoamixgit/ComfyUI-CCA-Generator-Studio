@@ -52,7 +52,7 @@ html #cca-ms .ed-pane button{flex:1 1 0;padding:8px 4px}
 #ed-toast .ed-busy::before{content:"";display:inline-block;width:12px;height:12px;margin-right:8px;vertical-align:-1px;border:2px solid currentColor;border-right-color:transparent;border-radius:50%;animation:ed-spin .8s linear infinite}
 @keyframes ed-spin{to{transform:rotate(360deg)}}
 `;
-if (GUEST) st.textContent += `#cca-ms [data-t="shelf"],#cca-ms [data-tab="shelf"],#cca-ms [data-c="hist"],#cca-ms [data-c="hsave"]{display:none !important}`;
+if (GUEST) st.textContent += `#cca-ms [data-t="shelf"],#cca-ms [data-tab="shelf"],#cca-hbox [data-open]{display:none !important}`;
 document.head.appendChild(st);
 
 // messages in the middle of the screen; drag them anywhere (the place is remembered on this device)

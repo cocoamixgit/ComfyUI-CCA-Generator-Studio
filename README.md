@@ -58,6 +58,11 @@ For updates other than version 2.0 -> 2.1, simply overwrite all existing files.
 If you want to perform a clean installation, make sure to back up any custom themes you have created. They are stored in:
 `ComfyUI-CCA-Generator-Studio\web\themes`
 
+### Version 2.4 – Changes & Fixes - 2027/01/02
+- Added a library panel to the image editor, allowing created library assets to be placed by drag and drop
+- Added previews to font templates
+- Fixed performance issues in the image editor when the number of layers increased
+
 ### Version 2.3 – Changes & Fixes - 2027/01/02
 - Added image reference functionality to region-specific settings (compatible with MOSS, Anima, and Krea2)
 - Fixed an issue that prevented Hires. Fix from being used.
